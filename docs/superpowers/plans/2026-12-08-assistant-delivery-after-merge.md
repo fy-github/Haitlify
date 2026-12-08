@@ -23,6 +23,27 @@
 - 定义持久 intent/outbox、事务边界和重启对账：外部 I/O 在 DB 提交后；丢 ACK、过期、身份不一致和 crash-left 均保留 UNKNOWN/QUARANTINED，不以容器退出、数据库标志或代理撤销代替物理清理。会话 requestId 与 generation requestId 不假设相同；grant 只签发一次。
 - 先核对目标 VM 的 SSH/空间/镜像/隔离网络和已有资源归属。`utmctl ip-address` 缺 guest agent 不是网络故障；以已知主机密钥的 SSH 连接和只读宿主观察为准。无需 VM 的源码契约和负向测试可先做。
 
+### H0 设计复核阻断与必要契约（实现前关闭）
+
+独立只读设计复核判 `CHANGES_REQUIRED`，指出以下三处生产者/消费者不相容。此处是待实现的契约决定，不代表已经改动协议、迁移或生产接线。
+
+1. **能力交接顺序。** 当前 `protocol.py` 的 edge `configure` 要求 capability，而 `GenerationExecutionCoordinator.configure` 在双端 configure/readback **后**才由 `ExecutionBindingService.issueGrant` 取得唯一原始 token，原顺序不可执行。采用两阶段协议目标：先由可信宿主以完整公开身份对两端执行无 token 的 `prepare/readback`，此时 edge 必须保持 `ready=false` 且拒绝业务请求；双端身份和策略精确一致、DB 中唯一 grant 已提交后，协调器只向该身份的两端各执行一次受控 `activate`/交接并精确读回 `ready=true`，**然后**允许本轮 Hermes 派发。这里的“两端各一次”共享同一笔已签发 grant，不能另行 `issueGrant`；原始 token 只经宿主可信控制通道传递，不写配置/日志/回执。任一阶段失败、部分成功或 ACK 丢失，先撤销已签发 grant、隔离并读回两端/物理资源；不重放不确定的交接。实现前用真实 edge 配对实验和 DB 状态测试证明 prepare 时无请求可过、激活前无派发；若固定协议无法实现两阶段，则重新审查顺序，不通过造第二张 grant 或假回执绕行。
+2. **完整资源清理。** 当前 `WorkerCleanupReceiptService.ResourceIdentities` 和 `V80` 只容纳单 containerId、networkId 与两个 absent 布尔值，无法表达拟建的 Worker、MCP edge、provider edge、网络和宿主控制资源。可信宿主在 provision 时封存资源清单（每项类型/完整 ID/标签、pool/slot/incarnation、owner、镜像/策略身份），在 allocation 时将 generation/binding/leaseGeneration 与该清单持久绑定，在 cleanup 请求时附上 cleanupEpoch；这些身份不能在创建资源时凭空预填。清理时逐项删除并从宿主再次查询确实消失。新版本回执/verifier 与**新增迁移**须绑定清单摘要和每项删除读回，不改写 V80；任何项缺失、标识不匹配或无法验证均保留 `UNKNOWN`/`QUARANTINED`，不能提交 CLEANED、释放单元或复用。现有 `provisioner.py cleanup --dry-run` 只校验 pool/slot/incarnation，不能充当此清理证明。宿主控制 socket/目录若在该生命周期内创建，也须列入资源清单与验证，不以布尔值概括。
+3. **任务轮来源与唯一 grant 消费。** R2-A 在 `assistant_conversation_generation_requests` 中存公开 `(conversationId, requestId) → generationId`，而 generation 自用另一 requestId；当前 `AssistantConversationService` 只接受普通文本/`QUERY_CASES`，`AssistantConversationLeaseProvisioner.arm` 按文本轮 requestId 查 generation 且另行签发 grant，不能原样作为生成任务消费者。新任务入口必须持久绑定指定 message/turn 到该 link、generation、actor/project/tenant、binding、授权单元和不可变草稿 revision；发送方按 link 查 generation，不再假定两个 requestId 相等。授权协调器是**唯一** grant 签发者；会话侧仅消费已经提交、按本轮绑定且范围有效的一次 capability/不透明 lease，不调用第二次 `issueGrant`。普通聊天与只读查询仍按现有隔离路径；任务型调用在未就绪、无链接或任何归属不一致时不发无工具 Hermes 请求。终态必须由同一 generation 的 MCP 草稿写入及不可变版本回读成立，文本 `COMPLETED` 不证明草稿成功。
+
+上述三项先在 H0 做普通成功路径和失败补偿的生产者→消费者表、迁移/兼容性评审与源码契约测试；独立复核将 H0 判为可实现后才进入 H1 写入/真实主机 Gate。
+
+| 边界 | 持久状态/唯一责任方 | 下一步许可与回读 | 不确定/失败的停止状态 |
+| --- | --- | --- | --- |
+| 会话受理 | `conversation_id + public_request_id → generation_id`；平台创建，初态 `WAITING_WORKER` | 只读状态；不能调用 Hermes | 保留原键对账；不得再生成一份 |
+| 资源 provision | 受控宿主封存完整资源 ID/标签与 owner/incarnation；平台记录清单摘要 | 精确资源与隔离读回后才可注册；首次注册仍不可直接复用 | 未知资源归属必须隔离；不能以现有 query-gate 容器代用 |
+| 绑定/准备 | DB 原子分配一笔 generation/binding/lease；宿主两端仅接收公开身份 | 两端 `ready=false`、拒绝转发，精确身份读回 | 部分准备/ACK 丢失不发 grant，持久隔离并撤销已准备的边 |
+| 唯一能力提交/激活 | 协调器在一笔 DB 事务签发唯一 grant；提交后原始 token 由可信控制通道一次性交给每个指定 edge | 两端独立读回 `ready=true` 且完整身份一致，才允许任务轮派发；回执不含 token | 一端失败/超时：先撤销 DB grant，隔离并处理两端；不得重签或盲重投 |
+| 任务轮/草稿 | 会话持久 link 指向指定消息轮、generation、binding 与既有授权；不二次签发 | Hermes 受控工具实际写入草稿；按同一 generation 读回不可变 revision 才展示待确认 | 模型回复/空工具集不能宣告草稿；未知轮次先读账本对账 |
+| 撤权/清理 | 宿主按 owner/incarnation 和 cleanupEpoch 清点全量资源；可信 verifier 对每项删除后读回 | 撤销能力与两个 edge 后删除三容器、网络及归属控制资源；完整回执与单元释放同事务 | 任一资源未证实消失则 `UNKNOWN`/`QUARANTINED`，禁止复用 |
+
+此表描述目标协议，不是当前已实现的状态机；正式字段、迁移及幂等序列要由 H0 契约测试收敛。两端 capability 的消费动作虽各执行一次，但必须引用同一已提交 grant，不能把它们误解为一次网络发送或两张 grant。
+
 ### H0 只读现场核对回执（未进入 H1）
 
 - 已通过已知主机密钥的 SSH 连接 UTM Linux；Docker daemon 可读。当前 4 个在运行的容器为 query-gate 三服务及既有 containerlab，均未停止、修改或复用。VM 根分区 30G、已用 25G、剩余约 3.7G；内存 7.7Gi、可用约 5.5Gi。镜像清单尚无独立 Worker/双 edge 的固定摘要镜像，不能凭现有 query 镜像宣称 H1 就绪。
@@ -32,12 +53,12 @@
 ### H1 最小真实单槽
 
 - 在 VM 上另建受控 Worker、MCP edge、provider edge；镜像固定摘要，专用用户、只读/最小挂载、独立网络与凭据通道。默认禁止生成开关，先用受控单槽演练并读回真实身份和状态；任何一端未证明就不得授权模型工具。
-- 按同一身份验收配置与读回、发 grant、撤销、精确物理清理、第二次复用；注入超时、错身份、ACK 丢失、并发、崩溃和清理失败。主机不确定时保持不可复用并给出负责人/处置状态。
+- 按 H0 两阶段身份准备→唯一 grant 提交→双端激活/读回→派发的顺序验收，随后撤销、完整清单逐项物理清理和第二次复用；注入超时、错身份、ACK 丢失、并发、崩溃和清理失败。主机不确定时保持不可复用并给出负责人/处置状态。
 - H1 真实 Linux 宿主/网络/清理和 MCP/provider 分别签署；macOS 测试、mock、健康状态不能代替。没有经用户明确授权的新增 VM 容器/网络、模型预算或清理动作时只进行预检和非破坏性探测。
 
 ### H2 生产接线
 
-- 由真实 host adapter 接入 Spring 的 generation 分配→binding→双代理配置/精确读回→一次授权→按轮 MCP→Hermes 派发。草稿只接受工具实际写入、归属和不可变 revision 的回读；无单槽保持 `WAITING_WORKER` 或明确失败，绝不降级无工具文本成功。
+- 由真实 host adapter 接入 Spring 的 generation 分配→binding→双代理无能力准备/精确读回→唯一授权提交→双端激活/精确读回→按持久 link 的任务轮 MCP→Hermes 派发。草稿只接受工具实际写入、归属和不可变 revision 的回读；无单槽保持 `WAITING_WORKER` 或明确失败，绝不降级无工具文本成功。原 coordinator 的 configure-before-grant、edge 的 capability-required configure 和会话侧二次签发均需按 H0 契约联动改造，不得仅改装配让旧路径误过。
 - 测试按行为 RED→GREEN：越用户/项目/租户、撤权、重复请求、双代理错身份、重复 grant、响应丢失、过期、重启、隔离/清理失败；先相关测试，再前端全量/类型构建、后端 clean 回归、目标 MySQL、VM 真实 Gate。每次独立复核冻结候选，FAIL 修复后重新复核。
 
 ## 2. R2-C/D：确认、确定性执行、报告
