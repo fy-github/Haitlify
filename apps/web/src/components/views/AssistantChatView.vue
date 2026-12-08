@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{
 // mount (tests, storybook-like isolation) still gets its own internal state.
 const workspace = props.workspace ?? createAssistantWorkspace({ getUser: () => props.user })
 const { projects, selectedProjectId, projectError, projectLoading, conversations, selectedConversationId, conversationError, conversationLoading, chat } = workspace
-const { input, pendingText, messages, state, busy, error, receipt, contextError, canSend, canRetry, unresolved, conversationId, hasOlder, taskMode } = chat
+const { input, pendingText, messages, state, busy, error, contextError, canSend, canRetry, unresolved, conversationId, hasOlder, taskMode } = chat
 type ParsedToolResult = { total: number; items: Array<{ caseId: string; libraryId: string; title: string; module: string; caseType: string }>; truncated: boolean; keyword: string; limit: number }
 const parseToolResult = (value: string): ParsedToolResult | null => {
   try {
@@ -58,7 +58,6 @@ const status = computed(() => busy.value ? '正在请求，请稍候…' : ({
   REJECTED: '本次请求被拒绝，请修正输入或检查服务后再发送。',
   COMPLETED: '助手回复已完成；这不代表测试通过，请以业务执行记录为准。'
 }[state.value] ?? '结果未确认'))
-const displayError = computed(() => error.value || (receipt.value?.detail && state.value === 'FAILED' ? receipt.value.detail : ''))
 const shortcuts = [
   { label: '分析需求', text: '请帮我分析以下需求，梳理需要澄清的问题：' },
   { label: '梳理测试思路', text: '请和我一起梳理这个需求的测试思路：' },
@@ -120,7 +119,7 @@ const cancelQueryTask = async () => {
     </div>
     <footer class="composer">
       <p id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p>
-      <p v-if="displayError" role="alert" class="error">{{ displayError }}</p>
+      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button v-if="canRetry" :disabled="busy" @click="chat.retry">重试原请求</button>
       <p v-if="contextError" class="context-hint" role="status">{{ contextError }}</p>
       <form @submit.prevent="chat.send">

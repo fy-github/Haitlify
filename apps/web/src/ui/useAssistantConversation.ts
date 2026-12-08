@@ -10,6 +10,14 @@ export interface AssistantConversationContext {
   fetchImpl?: FetchLike
 }
 
+// A valid receipt shape does not make arbitrary upstream detail safe to display.
+const safeQueryRefusals = new Set([
+  '查询工具未配置，未派发',
+  '查询工具授权不可用，未派发',
+  '查询工具配置/回读失败，未派发',
+  '查询工具没有返回结构化结果，不能把模型文本当作查询事实'
+])
+
 export const useAssistantConversation = (context: AssistantConversationContext) => {
   const input = ref('')
   const pendingText = ref('')
@@ -82,8 +90,9 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       if (value instanceof AssistantConversationRequestError && value.receipt) publishReceipt(value.receipt)
       else { state.value = 'UNKNOWN'; unresolved.value = true }
       if (state.value !== 'COMPLETED') error.value = state.value === 'FAILED'
-        ? (value instanceof AssistantConversationRequestError && value.receipt?.detail
-          ? value.receipt.detail
+        ? (payload.task === 'QUERY_CASES' && value instanceof AssistantConversationRequestError
+          && safeQueryRefusals.has(value.receipt?.detail ?? '')
+          ? value.receipt!.detail!
           : '助手本轮处理失败，不代表业务执行结果。请核对消息后再继续。')
         : '请求结果未确认或服务不可用。请刷新消息核对，或重试原请求；不会自动重复提交。'
     } finally {

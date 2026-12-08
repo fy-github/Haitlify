@@ -84,6 +84,24 @@ describe('AssistantChatView', () => {
     await wrapper.get('form').trigger('submit'); await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('查询工具未配置，未派发')
   })
+  it('does not render arbitrary upstream detail in a failed query receipt', async () => {
+    const secret = 'UPSTREAM-CANARY private-payload'
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      const body = JSON.parse(String(init?.body))
+      if ('projectId' in body) return response({ conversationId: 'c1', projectId: 8, requestId: body.requestId, createdAt: now, created: true })
+      return response({ conversationId: 'c1', messageId: 'm1', turnId: 't1', state: 'FAILED', reconcileRequired: false, detail: secret }, 503)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await button(wrapper, '查询接口用例').trigger('click')
+    await wrapper.get('textarea').setValue('查询登录接口')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('处理失败')
+    expect(wrapper.text()).not.toContain(secret)
+  })
   it('routes assistant navigation to the chat rather than the legacy debug page', () => {
     const wrapper = shallowMount(AppRouteView, { props: { model: { activeNav: 'assistant', currentUser: user } as AppRouteViewModel }, global: { stubs: { 'el-button': true, 'el-tag': true } } })
     expect(wrapper.findComponent(AssistantChatView).exists()).toBe(true)
