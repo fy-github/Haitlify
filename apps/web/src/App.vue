@@ -9,11 +9,12 @@ import LoginScreen from './components/auth/LoginScreen.vue'
 import GlobalTopbar from './components/shell/GlobalTopbar.vue'
 import PrimarySidebar from './components/shell/PrimarySidebar.vue'
 import HelpDrawer from './components/shell/HelpDrawer.vue'
+import AssistantChatPanel from './components/shell/AssistantChatPanel.vue'
 import DefectFailureBanner from './components/defects/DefectFailureBanner.vue'
 
 const { presentation, testAccess } = createAppWorkspace()
 defineExpose({ testAccess })
-const { authStatus, onLoginSuccess, isNarrowViewport, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef } = presentation
+const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, toggleAssistantPanel, closeAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef } = presentation
 </script>
 
 <template>
@@ -25,7 +26,7 @@ const { authStatus, onLoginSuccess, isNarrowViewport, narrowNavigationVisible, r
     v-else-if="authStatus === 'authenticated'"
     :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
     :sidebar-visible="!isNarrowViewport"
-    :inspector-visible="false"
+    :inspector-visible="!isCompactDesktop && assistantPanelOpen && activeNav !== 'assistant'"
   >
     <template #sidebar>
       <PrimarySidebar
@@ -56,9 +57,17 @@ const { authStatus, onLoginSuccess, isNarrowViewport, narrowNavigationVisible, r
         @toggle-sidebar="toggleStudioNavigation"
         @open-task="openActiveLongTask"
         @select-primary="selectPrimaryArea"
-        @open-assistant="openAssistantPage"
+        @open-assistant="toggleAssistantPanel"
         @logout="handleLogout"
         @change-password="openChangePasswordDialog"
+      />
+    </template>
+
+    <template #inspector>
+      <AssistantChatPanel
+        :user="currentUser"
+        :workspace="assistantWorkspace"
+        @close="closeAssistantPanel"
       />
     </template>
 
@@ -140,6 +149,21 @@ const { authStatus, onLoginSuccess, isNarrowViewport, narrowNavigationVisible, r
   </ResponsiveDrawer>
 
   <HelpDrawer v-if="authStatus === 'authenticated'" v-model="helpVisible" />
+
+  <ResponsiveDrawer
+    v-if="isCompactDesktop && activeNav !== 'assistant'"
+    v-model="assistantPanelOpen"
+    class="studio-assistant-drawer"
+    title="项目助手"
+    size="min(440px, 94vw)"
+    direction="rtl"
+  >
+    <AssistantChatPanel
+      :user="currentUser"
+      :workspace="assistantWorkspace"
+      @close="closeAssistantPanel"
+    />
+  </ResponsiveDrawer>
 
   <AppOverlays
     :case-editor="caseEditorModel"

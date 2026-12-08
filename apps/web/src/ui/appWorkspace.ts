@@ -18,7 +18,7 @@ import { createCaseEditor } from './useCaseEditor'
 import { createWebLoginVerification } from './useWebLoginVerification'
 import { createWebLoginDiscoveryState } from './useWebLoginDiscovery'
 import { createJiraSettings } from './useJiraSettings'
-import { proxyRefs, computed, nextTick, reactive, ref, watch } from 'vue'
+import { proxyRefs, computed, markRaw, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { defaultWebExecutionEnvironmentLibrary, type SavedExecutionEnvironment } from '../domain/executionEnvironmentRepository'
 import { listWebRunSuites } from '../domain/webRunSuiteRepository'
@@ -41,6 +41,7 @@ import { provideCases, useCases } from './useCases'
 import { type ImportedOpenApiProject } from '../domain/openapiProjectRepository'
 import { loadJiraCsvTemplate } from '../domain/jiraCsvTemplateRepository'
 import { primaryAreas } from './navigation/appSidebar'
+import { createAssistantWorkspace } from './useAssistantWorkspace'
 
 export function createAppWorkspace() {
 
@@ -65,6 +66,8 @@ const { downloadTextFile, executeBrowserRequest } = createBrowserExecution({})
 const authStatus = ref<AuthStatus>('checking')
 
 const currentUser = ref<AuthUser | null>(null)
+
+const assistantWorkspace = createAssistantWorkspace({ getUser: () => currentUser.value })
 
 let authDisposed = false
 
@@ -147,7 +150,7 @@ const appShell = createAppShell({
   get homeViewRef() { return homeViewRef },
 })
 
-const { savedCollapsed, railCollapsed, viewportMode, isOnline, isCompactDesktop, isNarrowViewport, narrowNavigationVisible, helpVisible, compactContextVisible, compactInspectorVisible, globalSearch, homeSection, activeProject, globalProjectLabel, studioProjectLabel, studioSectionLabel, isSettingsCenterNav, isQualityWorkbenchNav, isCaseLibraryNav, isCaseWorkbenchNav, isWorkbenchNav, globalLongTaskLabel, openActiveLongTask, currentNav, activeSidebarItemId, activePrimaryId, sidebarBadges, toggleRail, toggleStudioNavigation, selectSidebarItem, selectPrimaryArea, openAssistantPage, expandStudioNavigation } = appShell
+const { savedCollapsed, railCollapsed, viewportMode, isOnline, isCompactDesktop, isNarrowViewport, narrowNavigationVisible, helpVisible, compactContextVisible, compactInspectorVisible, assistantPanelOpen, globalSearch, homeSection, activeProject, globalProjectLabel, studioProjectLabel, studioSectionLabel, isSettingsCenterNav, isQualityWorkbenchNav, isCaseLibraryNav, isCaseWorkbenchNav, isWorkbenchNav, globalLongTaskLabel, openActiveLongTask, currentNav, activeSidebarItemId, activePrimaryId, sidebarBadges, toggleRail, toggleStudioNavigation, selectSidebarItem, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, expandStudioNavigation } = appShell
 
 const appNavigation = createAppNavigation({
   guards: [
@@ -198,6 +201,12 @@ const appNavigation = createAppNavigation({
 
 const { activeNav, automationKind, navigateToNav, syncNavWithLocation,
   restoreLocationForActiveNav, handlePopState, writeWebMonitorQuery, applyNavChange } = appNavigation
+
+// /assistant deep links and history navigation present the expanded page, not
+// a second docked copy of the same conversation.
+watch(activeNav, (nav) => {
+  if (nav === 'assistant') closeAssistantPanel()
+})
 
 const importedProjects = ref<ImportedOpenApiProject[]>([])
 
@@ -700,6 +709,7 @@ const { webAutomationPreflight, webRunStatusMessage, webAutomationWorkspaceHeade
 const homeNavigation = createHomeNavigation({
   get automationKind() { return automationKind },
   get navigateToNav() { return navigateToNav },
+  get openAssistantPanel() { return openAssistantPanel },
   get savedWebCases() { return savedWebCases },
   get openWebEdit() { return openWebEdit },
   get savedCases() { return savedCases },
@@ -873,6 +883,7 @@ const { currentUserInitials, canEdit, sidebarGroups, changePasswordDialogVisible
 
 function resetWorkspaceState(): void {
   templateConfigModule.invalidateWorkspace()
+  assistantWorkspace.reset()
   for (const feature of [jiraSettings, webExecutionController, apiExecutionController, caseEditor,
     executionEvidence, loginVerification, loginDiscovery, appShell, executionCatalog, workspaceSync,
     webPreparation, environmentController, environmentEditor, executionAssets]) feature.reset()
@@ -934,13 +945,13 @@ const executionLogModel = reactive({ automationLogVisible, selectedAutomationRes
 
 const webExecutionPageModel = reactive({ webAutomationWorkspaceMode, isCompactDesktop, webAutomationWorkspaceHeader, webAutomationWorkspacePreparation, webAutomationWorkspaceScope, webAutomationWorkspaceTable, webAutomationPreflight, webRunStatusMessage, activeWebAutomationWorkspaceRun, webRunSuites, webAutomationRunning, webRunRetryFailedCount, openReportsModule, openAutomationGenerateDialog, exportAutomationJson, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, openEnvironmentEditor, startVisualWebAutomationRun, switchAutomationProject, switchWebAutomationModule, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, clearWebAutomationFilters, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, deleteWebAutomationCase, loadWebRunCapabilities, enterWebRunMonitor, returnWebRunWorkbench, pauseActiveWebRun, resumeActiveWebRun, stopActiveWebRun, openActiveWebRunReport, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases })
 
-const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav })
+const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace: markRaw(assistantWorkspace) })
   const testAccess = import.meta.env.MODE === 'test'
-    ? proxyRefs({ authStatus, currentUser, workspaceStorage, localStorage, beginWorkspaceOperation, handleSessionExpired, onLoginSuccess, activeSidebarItemId, activeNav, navigateToNav, automationCases, webAutomationCases, automationFilter, automationRunMode, apiAutomationLoopCount, apiRunSnapshot, apiRunMonitor, apiAutomationWorkspaceMode, apiRunConfirming, apiAutomationRunning, automationSelection, automationRunReport, webAutomationRunning, webAutomationLoopCount, activeWebRunId, activeWebRunSnapshot, activeWebRunCases, webRunCapabilities, webRunConnectionState, webRunControlLoading, webAutomationSelectedIds, webAutomationStatusFilter, webAutomationWorkspaceMode, webRunInterruptionMessage, startVisualWebAutomationRun, monitorActiveWebRun, recoverWebRunSession, resumeActiveWebRun, apiPreparationScroll, returnApiRunPreparation, executeAllAutomationCases, jiraConfigForm, jiraConfigLoading, jiraConfigTesting, jiraProjectJqlRows, jiraConfigValidationError, addJiraProjectJqlRow, removeJiraProjectJqlRow, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, templateOperationAdapter, templateConfigModule, templateConfig, casesModule, savedCases, editRow, webEditRow, environmentVisible, curlImportText, openEnvironmentEditor, loadWebRunCapabilities, workspaceSyncConflict, loadBackendBackedWorkspace, pushLocalWorkspaceToBackend, reloadBackendWorkspace, homeWorkspaceStatus, executionEnvironmentLibrary, webExecutionEnvironmentLibrary, editingEnvironment, environmentEditorKind, currentEnvironmentLibrary, environmentDraftDirty, generation, onProjectDataSelected, defects, reports, automationReports, selectedReportId, refreshAutomationReports, changePasswordDialogVisible, changePasswordForm, resetWorkspaceState, pauseActiveWebRun, stopActiveWebRun })
+    ? proxyRefs({ authStatus, currentUser, workspaceStorage, localStorage, beginWorkspaceOperation, handleSessionExpired, onLoginSuccess, activeSidebarItemId, activeNav, navigateToNav, automationCases, webAutomationCases, automationFilter, automationRunMode, apiAutomationLoopCount, apiRunSnapshot, apiRunMonitor, apiAutomationWorkspaceMode, apiRunConfirming, apiAutomationRunning, automationSelection, automationRunReport, webAutomationRunning, webAutomationLoopCount, activeWebRunId, activeWebRunSnapshot, activeWebRunCases, webRunCapabilities, webRunConnectionState, webRunControlLoading, webAutomationSelectedIds, webAutomationStatusFilter, webAutomationWorkspaceMode, webRunInterruptionMessage, startVisualWebAutomationRun, monitorActiveWebRun, recoverWebRunSession, resumeActiveWebRun, apiPreparationScroll, returnApiRunPreparation, executeAllAutomationCases, jiraConfigForm, jiraConfigLoading, jiraConfigTesting, jiraProjectJqlRows, jiraConfigValidationError, addJiraProjectJqlRow, removeJiraProjectJqlRow, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, templateOperationAdapter, templateConfigModule, templateConfig, casesModule, savedCases, editRow, webEditRow, environmentVisible, curlImportText, openEnvironmentEditor, loadWebRunCapabilities, workspaceSyncConflict, loadBackendBackedWorkspace, pushLocalWorkspaceToBackend, reloadBackendWorkspace, homeWorkspaceStatus, executionEnvironmentLibrary, webExecutionEnvironmentLibrary, editingEnvironment, environmentEditorKind, currentEnvironmentLibrary, environmentDraftDirty, generation, onProjectDataSelected, defects, reports, automationReports, selectedReportId, refreshAutomationReports, changePasswordDialogVisible, changePasswordForm, resetWorkspaceState, pauseActiveWebRun, stopActiveWebRun, assistantWorkspace, assistantPanelOpen, openAssistantPanel, closeAssistantPanel })
     : undefined
 
 return {
   testAccess,
-  presentation: { authStatus, onLoginSuccess, isNarrowViewport, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
+  presentation: { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
 }
 }

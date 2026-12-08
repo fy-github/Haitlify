@@ -1,0 +1,178 @@
+import { ref, computed, watch, onScopeDispose } from 'vue'
+import type { AuthUser } from '../domain/authRepository'
+import type { FetchLike } from '../domain/http'
+import { AssistantConversationRequestError, createConversation, submitConversationMessage, listConversationMessages, type AssistantConversationMessage, type AssistantConversationSubmitReceipt } from '../domain/assistantConversationRepository'
+
+export interface AssistantConversationContext {
+  user?: AuthUser | null
+  projectId?: number | null
+  tenantId?: number | null
+  fetchImpl?: FetchLike
+}
+
+export const useAssistantConversation = (context: AssistantConversationContext) => {
+  const input = ref('')
+  const pendingText = ref('')
+  const conversationId = ref('')
+  const messages = ref<AssistantConversationMessage[]>([])
+  const receipt = ref<AssistantConversationSubmitReceipt | null>(null)
+  const busy = ref(false)
+  const state = ref('idle')
+  const error = ref('')
+  const unresolved = ref(false)
+  const taskMode = ref<string | null>(null)
+  const historyReady = ref(true)
+  const historyOffset = ref(0)
+  const contextError = computed(() => {
+    if (!context.user?.username?.trim()) return '请先登录后使用项目助手。'
+    if (!Number.isSafeInteger(context.projectId) || (context.projectId ?? 0) <= 0) return '请选择有效项目后发送消息。'
+    return ''
+  })
+  const canSend = computed(() => historyReady.value && !contextError.value && !!input.value.trim() && input.value.length <= 8000 && !busy.value && !unresolved.value)
+  let pending: { createId: string; requestId: string; text: string; task?: string | null } | null = null
+  let epoch = 0
+  let disposed = false
+  let controller = new AbortController()
+  watch(input, value => {
+    if (taskMode.value === 'QUERY_CASES' && value !== '查询登录相关测试用例') taskMode.value = null
+  }, { flush: 'sync' })
+  const reset = () => {
+    epoch += 1
+    controller.abort()
+    controller = new AbortController()
+    pending = null; pendingText.value = ''
+    input.value = ''; conversationId.value = ''; messages.value = []; receipt.value = null; taskMode.value = null
+    busy.value = false; unresolved.value = false; historyReady.value = true; error.value = ''; state.value = 'idle'; historyOffset.value = 0
+  }
+  watch(() => [context.user?.id, context.user?.username, context.projectId, context.tenantId], reset, { flush: 'sync' })
+  onScopeDispose(() => { disposed = true; reset() })
+  const publishReceipt = (result: AssistantConversationSubmitReceipt) => {
+    receipt.value = result
+    state.value = result.state
+    unresolved.value = !['COMPLETED', 'FAILED'].includes(result.state)
+    input.value = ''
+  }
+  const submit = async () => {
+    if (!pending || disposed) return
+    const generation = epoch
+    const active = () => !disposed && generation === epoch
+    const payload = pending
+    const wasUncertain = unresolved.value
+    const options = { fetchImpl: context.fetchImpl, signal: controller.signal }
+    const projectId = context.projectId!
+    busy.value = true
+    error.value = ''
+    try {
+      if (!conversationId.value) {
+        const result = await createConversation(options, { projectId, requestId: payload.createId })
+        if (!active()) return
+        conversationId.value = result.conversationId
+      }
+      const result = await submitConversationMessage(options, conversationId.value, { text: payload.text, requestId: payload.requestId, task: payload.task ?? undefined })
+      if (!active()) return
+      publishReceipt(result)
+    } catch (value) {
+      if (!active()) return
+      // A rejection of a retry cannot prove the original attempt did not execute.
+      if (!wasUncertain && value instanceof AssistantConversationRequestError
+        && [400, 401, 403, 404, 413, 422].includes(value.status) && !value.receipt) {
+        state.value = 'REJECTED'; unresolved.value = false; pending = null; pendingText.value = ''
+        error.value = `请求被拒绝（HTTP ${value.status}），请检查输入、登录状态或服务是否启用。`
+        return
+      }
+      if (value instanceof AssistantConversationRequestError && value.receipt) publishReceipt(value.receipt)
+      else { state.value = 'UNKNOWN'; unresolved.value = true }
+      if (state.value !== 'COMPLETED') error.value = state.value === 'FAILED'
+        ? '助手本轮处理失败，不代表业务执行结果。请核对消息后再继续。'
+        : '请求结果未确认或服务不可用。请刷新消息核对，或重试原请求；不会自动重复提交。'
+    } finally {
+      if (active()) busy.value = false
+    }
+  }
+  const send = async () => {
+    if (!canSend.value) return
+    receipt.value = null
+    pending = { createId: crypto.randomUUID(), requestId: crypto.randomUUID(), text: input.value.trim(), task: taskMode.value }
+    taskMode.value = null
+    pendingText.value = pending.text
+    await submit()
+  }
+  const readHistory = async (older = false) => {
+    if (busy.value || disposed || !conversationId.value) return
+    const generation = epoch
+    const active = () => !disposed && generation === epoch
+    const options = { fetchImpl: context.fetchImpl, signal: controller.signal }
+    const id = conversationId.value
+    busy.value = true
+    try {
+      const offset = older ? Math.max(0, historyOffset.value - 50) : 0
+      const limit = older ? historyOffset.value - offset : 50
+      let result = await listConversationMessages(options, id, limit, offset)
+      if (!active()) return
+      // Two reads at most: discover total, then read the latest window. No unbounded polling.
+      if (!older && result.total > 50) result = await listConversationMessages(options, id, 50, result.total - 50)
+      if (!active()) return
+      if (!older && result.offset + result.messages.length !== result.total) throw new Error('History window changed')
+      historyOffset.value = result.offset
+      messages.value = older ? [...result.messages, ...messages.value] : result.messages
+      const message = result.messages.find(item => item.role === 'USER'
+        && item.messageId === receipt.value?.messageId && item.turnId === receipt.value?.turnId)
+      if (message) { pendingText.value = ''; state.value = message.state; unresolved.value = !['COMPLETED', 'FAILED'].includes(message.state) }
+      error.value = ''
+    } catch {
+      if (active()) error.value = '读取消息失败，当前结果未更新。请重试刷新；不会重新提交消息。'
+    } finally {
+      if (active()) busy.value = false
+    }
+  }
+  const loadConversation = async (id: string) => {
+    if (busy.value || unresolved.value || !id || disposed) return false
+    epoch += 1
+    controller.abort()
+    controller = new AbortController()
+    const generation = epoch
+    const active = () => !disposed && generation === epoch
+    pending = null; pendingText.value = ''; receipt.value = null; taskMode.value = null
+    conversationId.value = ''; messages.value = []; historyOffset.value = 0
+    unresolved.value = false; state.value = 'idle'; error.value = ''; historyReady.value = false; busy.value = true
+    try {
+      const options = { fetchImpl: context.fetchImpl, signal: controller.signal }
+      let result = await listConversationMessages(options, id)
+      if (!active()) return false
+      if (result.total > 50) result = await listConversationMessages(options, id, 50, result.total - 50)
+      if (!active()) return false
+      if (result.offset + result.messages.length !== result.total) throw new Error('History window changed')
+      conversationId.value = id
+      messages.value = result.messages
+      historyOffset.value = result.offset
+      const latestUser = [...result.messages].reverse().find(message => message.role === 'USER')
+      if (latestUser) {
+        state.value = latestUser.state
+        if (['SUBMITTED', 'UNKNOWN'].includes(latestUser.state)) {
+          unresolved.value = true
+          pendingText.value = latestUser.text
+          if (latestUser.requestId) pending = { createId: '', requestId: latestUser.requestId, text: latestUser.text }
+          receipt.value = { conversationId: id, messageId: latestUser.messageId, turnId: latestUser.turnId!,
+            state: latestUser.state, reconcileRequired: latestUser.state === 'UNKNOWN' }
+        }
+      }
+      historyReady.value = true
+      return true
+    } catch {
+      if (active()) {
+        conversationId.value = ''; messages.value = []; historyReady.value = false
+        error.value = '读取历史对话失败，当前结果未更新。请重试；不会重新提交消息。'
+      }
+      return false
+    } finally {
+      if (active()) busy.value = false
+    }
+  }
+  return { input, pendingText, conversationId, messages, receipt, busy, state, error, unresolved, taskMode, contextError,
+    hasOlder: computed(() => historyOffset.value > 0), loadOlder: async () => { if (historyOffset.value > 0) await readHistory(true) },
+    reset, canSend, canRetry: computed(() => !busy.value && state.value === 'UNKNOWN' && pending != null), send, refresh: () => readHistory(),
+    retry: async () => { if (!contextError.value && !busy.value && state.value === 'UNKNOWN') await submit() },
+    loadConversation, historyReady,
+    newConversation: () => { if (!busy.value && !unresolved.value) reset() },
+    queryCases: () => { if (!busy.value && !unresolved.value) { taskMode.value = 'QUERY_CASES'; input.value = '查询登录相关测试用例' } } }
+}

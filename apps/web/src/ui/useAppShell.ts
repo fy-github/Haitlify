@@ -54,6 +54,8 @@ const compactContextVisible = ref(false)
 
 const compactInspectorVisible = ref(false)
 
+const assistantPanelOpen = ref(false)
+
 const globalSearch = ref('')
 
 const homeSection = ref<HomeSection>('runs')
@@ -167,6 +169,12 @@ const toggleStudioNavigation = () => {
 }
 
 const selectSidebarItem = (item: SidebarItem) => {
+  if (item.navKey === 'assistant') {
+    openAssistantPanel()
+    narrowNavigationVisible.value = false
+    return
+  }
+
   if (item.caseDesignKind) {
     deps.generationKind.value = item.caseDesignKind
   }
@@ -198,7 +206,21 @@ const selectPrimaryArea = (area: PrimaryArea) => {
 }
 
 const openAssistantPage = () => {
-  deps.navigateToNav('assistant')
+  openAssistantPanel()
+}
+
+/** The docked assistant never replaces the current business workspace. */
+const openAssistantPanel = () => {
+  if (deps.activeNav.value !== 'assistant') assistantPanelOpen.value = true
+}
+
+const closeAssistantPanel = () => {
+  assistantPanelOpen.value = false
+}
+
+const toggleAssistantPanel = () => {
+  if (deps.activeNav.value === 'assistant') return
+  assistantPanelOpen.value = !assistantPanelOpen.value
 }
 
 const expandStudioNavigation = () => {
@@ -209,6 +231,7 @@ const expandStudioNavigation = () => {
 const reset = () => {
   globalSearch.value = ''
   helpVisible.value = false
+  assistantPanelOpen.value = false
 }
 return {
   reset,
@@ -222,6 +245,7 @@ return {
   helpVisible,
   compactContextVisible,
   compactInspectorVisible,
+  assistantPanelOpen,
   globalSearch,
   homeSection,
   activeProject,
@@ -244,6 +268,9 @@ return {
   selectSidebarItem,
   selectPrimaryArea,
   openAssistantPage,
+  openAssistantPanel,
+  closeAssistantPanel,
+  toggleAssistantPanel,
   expandStudioNavigation,
 }
 }

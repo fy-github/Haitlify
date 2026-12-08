@@ -11,6 +11,7 @@ import type { HomeWorkItem } from '../domain/homeWorkbench'
 import type { ApiExecutionPageModel } from './apiExecutionPageModel'
 import type { WebExecutionPageModel } from './webExecutionPageModel'
 import type { OverviewStatus } from '../components/views/OverviewView.vue'
+import type { AssistantWorkspace } from './useAssistantWorkspace'
 
 export interface AppRouteViewModel {
   isCaseWorkbenchNav: boolean
@@ -57,4 +58,5 @@ export interface AppRouteViewModel {
   addExecutionEnvironment: (kind?: "api" | "web") => void
   openEnvironmentEditor: (environmentId?: string, kind?: "api" | "web") => void
   currentNav: NavDisplay
+  assistantWorkspace: AssistantWorkspace
 }

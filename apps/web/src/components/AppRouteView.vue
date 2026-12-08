@@ -5,7 +5,7 @@ import WebExecutionPage from './views/WebExecutionPage.vue'
 import { Plus, Settings } from '@lucide/vue'
 import OverviewView from './views/OverviewView.vue'
 import HomeView from './views/HomeView.vue'
-import AssistantChainView from './views/AssistantChainView.vue'
+import AssistantChatView from './views/AssistantChatView.vue'
 import SettingsCenterView from './views/SettingsCenterView.vue'
 import QualityWorkbenchView from './views/QualityWorkbenchView.vue'
 import ExecutionWorkbenchView from './views/ExecutionWorkbenchView.vue'
@@ -23,7 +23,7 @@ import type { HomeProject } from '../domain/homeWorkbench'
 import type { HomeRun } from '../domain/homeWorkbench'
 import type { HomeWorkItem } from '../domain/homeWorkbench'
 const props = defineProps<{ model: AppRouteViewModel }>()
-const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav } = toRefs(props.model)
+const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace } = toRefs(props.model)
 const homeViewRef = ref<InstanceType<typeof HomeView>>()
 const apiExecutionPageRef = ref<InstanceType<typeof ApiExecutionPage>>()
 const webAutomationWorkspaceRef = ref<InstanceType<typeof WebExecutionPage>>()
@@ -50,8 +50,9 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
       </template>
 
       <template v-else-if="activeNav === 'assistant'">
-        <AssistantChainView
+        <AssistantChatView
           :user="currentUser"
+          :workspace="assistantWorkspace"
         />
       </template>
 
