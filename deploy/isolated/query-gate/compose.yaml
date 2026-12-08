@@ -1,0 +1,117 @@
+# Query-only isolation policy; start only via scripts/preflight/start-query-gate.sh.
+# APP_ENV_ID deliberately retains the strict, unchanged service-side guard.
+name: haitlify-isolated-query-gate
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: haitlify-isolated-query-gate-mysql
+    restart: "no"
+    user: "999:999"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${HAITLIFY_ISOLATED_MYSQL_ROOT_PASSWORD:?required}
+      MYSQL_DATABASE: haitlify_isolated
+      MYSQL_USER: haitlify_app
+      MYSQL_PASSWORD: ${HAITLIFY_ISOLATED_DB_PASSWORD:?required}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - type: volume
+        source: mysql-data
+        target: /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  platform:
+    build:
+      context: ../../../server/platform
+      dockerfile: ../../deploy/isolated/query-gate/Dockerfile.platform
+      args:
+        JAVA_BASE_IMAGE: ${HAITLIFY_QUERY_JAVA_IMAGE:?fixed digest required}
+    container_name: haitlify-isolated-query-gate-platform
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      hermes:
+        condition: service_healthy
+    environment:
+      APP_PORT: "8080"
+      APP_ENV_ID: haitlify-isolated
+      APP_ENV_PREFLIGHT_HASH: ${HAITLIFY_QUERY_PREFLIGHT_HASH:-}
+      APP_ENV_PREFLIGHT_RESULT: /app/preflight/query-gate-preflight.json
+      APP_DB_URL: jdbc:mysql://mysql:3306/haitlify_isolated?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      APP_DB_USERNAME: haitlify_app
+      APP_DB_PASSWORD: ${HAITLIFY_ISOLATED_DB_PASSWORD:?required}
+      APP_SECRET_KEY: ${HAITLIFY_ISOLATED_SECRET_KEY:?required}
+      APP_ASSISTANT_HERMES_ENABLED: "true"
+      APP_ASSISTANT_HERMES_TRANSPORT: tcp
+      APP_ASSISTANT_HERMES_HOST: hermes
+      APP_ASSISTANT_HERMES_PORT: "9420"
+      APP_ASSISTANT_CONVERSATION_ENABLED: "true"
+      APP_ASSISTANT_CONVERSATION_REPLY_TIMEOUT_SECONDS: "240"
+      APP_ASSISTANT_MCP_QUERY_ENABLED: "true"
+      APP_ASSISTANT_MCP_QUERY_PUBLIC_BASE_URL: http://platform:8080
+      APP_ASSISTANT_MCP_QUERY_TTL_SECONDS: "120"
+      APP_ASSISTANT_MCP_QUERY_CAPACITY: "256"
+      APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONFIGURE_GATEWAY: "true"
+      APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_URL: http://hermes:9421
+      APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_TOKEN: ${HAITLIFY_HERMES_CONTROL_TOKEN:?required}
+      APP_WEB_AUTOMATION_RUNNER_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: ./.preflight/query-gate-preflight.json
+        target: /app/preflight/query-gate-preflight.json
+        read_only: true
+    ports: ["127.0.0.1:38082:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+  hermes:
+    build:
+      context: ../hermes
+      args:
+        HERMES_BASE_IMAGE: ${HAITLIFY_ISOLATED_HERMES_IMAGE:?fixed digest required}
+    container_name: haitlify-isolated-query-gate-hermes
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:uid=10001,gid=10001,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HERMES_HOME: /state
+      HERMES_BRIDGE_HOST: "0.0.0.0"
+      HERMES_BRIDGE_PORT: "9420"
+      HERMES_CONTROL_HOST: "0.0.0.0"
+      HERMES_CONTROL_PORT: "9421"
+      HERMES_CONTROL_TOKEN: ${HAITLIFY_HERMES_CONTROL_TOKEN:?required}
+      HERMES_GATEWAY_CMD: ${HAITLIFY_ISOLATED_HERMES_GATEWAY_CMD:-/opt/hermes/.venv/bin/python -m tui_gateway.entry}
+      OPENAI_API_KEY: ${HAITLIFY_MAGPIE_KEY:?private Magpie caller key required}
+      OPENAI_BASE_URL: ${HAITLIFY_MODEL_BASE_URL:?private model base url required}
+    volumes:
+      - type: volume
+        source: hermes-state
+        target: /state
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import socket;s=socket.create_connection(('127.0.0.1',9420),2);s.close();s=socket.create_connection(('127.0.0.1',9421),2);s.close()\""]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+networks:
+  default:
+    name: haitlify-isolated-query-gate-net
+volumes:
+  mysql-data:
+    name: haitlify-isolated-query-gate-mysql-data
+  hermes-state:
+    name: haitlify-isolated-query-gate-hermes-state
