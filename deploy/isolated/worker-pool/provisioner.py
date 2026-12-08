@@ -127,7 +127,7 @@ def plan(config):
                 'apply per-slot bridge + host INPUT/FORWARD rules before any process starts',
                 'connect each trusted edge to a separate fixed-destination egress namespace',
                 'read back kernel firewall and container isolation; no worker control mount',
-                'configure both edges with matching grant, then admit exactly one stdio owner']}
+                'prepare/readback both edges without capability, commit one grant, activate/readback both with the same grant, then admit one stdio owner']}
 
 
 def cleanup_commands(config, inventory):

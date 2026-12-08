@@ -22,6 +22,9 @@ class ProvisionerTests(unittest.TestCase):
         self.assertNotIn('docker.sock', json.dumps(result['compose']))
         self.assertNotIn('capability', json.dumps(worker))
         self.assertEqual(len(result['compose']['services']), 3)
+        prerequisites = result['required_before_start']
+        self.assertTrue(any('prepare' in step and 'activate' in step for step in prerequisites))
+        self.assertFalse(any('configure both edges with matching grant' in step for step in prerequisites))
         # Dry-run creates stopped resources only; NEVER a start/apply escape hatch.
         self.assertTrue(all('start' not in c and 'run' not in c and 'prune' not in c for c in result['prepare_commands']))
         exact = {'kind':'container','id':'a'*64,'labels':result['labels']}

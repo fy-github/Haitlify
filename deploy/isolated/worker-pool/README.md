@@ -314,10 +314,11 @@ network. Before enabling real start, the parent implementation must:
    other slots and same-tenant/different-user/project destinations; verify permitted
    MCP/provider flows. Inspect root/caps/mounts/network membership and old-resource
    inventory before/after. This requires a separately authorized Linux drill.
-4. Wire production binding allocation to pair configure/readback then admission,
-   revocation, expiry, owner disconnect, generation fencing and durable tombstones.
-   Revoke receipts fence subsequent sends; in-flight effects remain reconciliation
-   work. On control/configure uncertainty, destroy/quarantine—not auto retry/reuse.
+4. Wire production binding allocation to pair prepare/readback without capability,
+   commit one grant, activate/readback each edge, then admission; include revocation,
+   expiry, owner disconnect, generation fencing and durable tombstones. Revoke
+   receipts fence subsequent sends; in-flight effects remain reconciliation work.
+   On control/activation uncertainty, destroy/quarantine—not auto retry/reuse.
 5. Implement bounded host create/inspect/remove with immediate ownership recheck,
    exact IDs, no prune, durable cleanup/retry state, and actual deletion readback.
 
