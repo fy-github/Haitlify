@@ -341,4 +341,22 @@ class AssistantConversationGenerationHttpTest {
         assertThat(STUB.submits()).isZero();
         assertThat(STUB.accepts()).isZero();
     }
+
+    @Test
+    void waitingWorkerCannotBeSmuggledThroughOrdinaryChatOrMintExecutionAuthority() throws Exception {
+        JsonNode admission = accepted(conversation);
+        String generationId = admission.path("generationId").asText();
+
+        mvc.perform(post("/api/assistant/conversations/{id}/messages", conversation).with(user(owner))
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                "requestId", "task-turn", "text", "Generate a web case", "task", "web_case_generation"))))
+            .andExpect(status().isBadRequest());
+
+        assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_messages where conversation_id=?", Integer.class, conversation)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_execution_bindings where generation_id=?", Integer.class, generationId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_execution_grants g join assistant_execution_bindings b on b.id=g.binding_id where b.generation_id=?", Integer.class, generationId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_generation_drafts where generation_id=?", Integer.class, generationId)).isZero();
+        assertThat(STUB.creates()).isZero();
+        assertThat(STUB.submits()).isZero();
+    }
 }
