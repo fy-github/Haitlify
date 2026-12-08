@@ -61,6 +61,8 @@ H1 运行时入场顺序：先核对目标镜像的 arm64 摘要、压缩/解压
 
 镜像来源探测：VM 上查询 `docker.io/library/python:3.14.7-slim-trixie` manifest 时 Docker Hub 授权请求超时（退出 1）；本机同一 tag 的 registry HEAD 连接被重置（退出 1）。[Docker Hub 标签 API](https://hub.docker.com/v2/namespaces/library/repositories/python/tags/3.14.7-slim-trixie) 返回索引 `sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d`、Linux/arm64/v8 子清单 `sha256:67994a05c712036dbfc4385b4bceafc0ce20df950f54b9ea355582c153bf6157`、该变体的报告 size=43737724 字节；标签 API 的摘要/size 是元数据，**尚未从 registry 取回子清单、逐层大小、解压空间或校验实际运行字节**。不能把索引摘要当 arm64 镜像摘要，亦不能拿该 size 充当磁盘总需求。本轮未拉取/构建镜像；目标源可达并核对子清单、层大小、余量与运行时哈希之前，H1 运行时 Gate 保持 BLOCKED。
 
+H1 静态先决项与 VM dry-run：`provisioner.plan` 原先还列着“configure 双端后 admission”，与已经通过的 prepare→唯一 grant→activate 顺序不符；新增断言先行为 RED（2 tests 中 1 failure、退出 1），同步改先决项与 README 后本机 2/2、VM Python 3.14.10 下 2/2 均退出 0（提交 `0ff2d38`，三个文件 VM 哈希与本地一致）。VM 用独立副本运行 `plan --config pool.example.json` 退出 0，但回执明确 `verdict=BLOCKED`、三个拟建服务和 internal 网络仅是建议，**未执行**任何 `prepare_commands`、`apply`、容器创建或隔离规则。其镜像摘要/slot 值为测试样例，不能用于部署。
+
 ### H0 只读现场核对回执（未进入 H1）
 
 - 已通过已知主机密钥的 SSH 连接 UTM Linux；Docker daemon 可读。当前 4 个在运行的容器为 query-gate 三服务及既有 containerlab，均未停止、修改或复用。VM 根分区 30G、已用 25G、剩余约 3.7G；内存 7.7Gi、可用约 5.5Gi。镜像清单尚无独立 Worker/双 edge 的固定摘要镜像，不能凭现有 query 镜像宣称 H1 就绪。
