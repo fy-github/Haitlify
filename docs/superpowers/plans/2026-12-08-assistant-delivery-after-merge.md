@@ -16,6 +16,13 @@
 
 ## 1. R2-B：可信 Worker 主机与生成派发（首要阻断）
 
+### 路线核查与止损（H1 扩张前）
+
+- 独立只读核查确认 `deploy/isolated/worker-pool/worker.py` 每个 incarnation 只创建一个 session、只接受一次 `prompt.submit`，`stored_session_id=null`，不提供 resume/history/approval/clarify；它最多作为**隔离的单次生成任务执行候选**，不能替代 `HermesConversationService` 所需的同一会话多轮续聊及重启恢复。不得把它接入普通聊天的 `HermesGateway` 后称完整助手已打通。
+- 多轮对话继续以固定版本原生 Hermes 网关为候选。现有 TCP 路径已有 resume/history 及服务端请求处理，但当前共享连接不能证明用户×项目隔离；启用 `ExecutionUnitPool` 又强制 stdio，而 stdio 冷恢复曾独立复核 FAIL 并回滚（`hermes-tui-gateway-resume-history.md:60-72`）。在复用路线与隔离/恢复路径被真实探针和独立复核证明前，不切换生产开关。单次生成与对话会话必须有清晰的持久交接，不能把前者的 session 当作后者的续聊句柄。
+- **下一可验证切片先做任务轮接线契约和无模型负向测试，而非继续堆叠 H1 lifecycle。** 从 R2-A 已持久的 `(conversationId, publicRequestId) → generationId` 出发，明确生成任务的消息轮标识、actor/project/tenant、binding、唯一 grant 的所有者及工具草稿 revision 的后续关联时点；generation 内部 requestId 与公开键不等价。测试须证明无授权 binding 时既不派发 Hermes，也不调用旧 `AssistantConversationLeaseProvisioner.arm()` 二次签发；未知/重复键与撤权保持可对账。只允许同一 generation 的真实 MCP `draft_create` 写入及不可变版本读回产生“待确认草稿”，模型文本 `COMPLETED` 不算成功。该切片先仅冻结生产者→消费者表和测试边界，真正派发仍依赖 H1/H2 门禁。
+- 止损：若第二次独立实现/复核仍在同一接线断点 FAIL，停止新增 host/edge 状态机，返回固定 Hermes 版本的原生 gateway 能力、会话归属与真实业务旅程审查。H0 的两阶段 edge PASS 不意味着 H1/H2 已获许可，且不得以重新实现一套多轮模型循环来弥补 one-shot Worker 的范围不足。
+
 ### H0 契约与最小实验
 
 - 追踪当前生产调用：`AssistantConversationGenerationService` 的会话 link / `WAITING_WORKER`，`GenerationExecutionCoordinator`、`WorkerPoolGateway`、`ExecutionBindingService`、`AssistantConversationLeaseProvisioner`、stdio/TCP 的固定版本能力。核对 Hermes 固定版本的实际协议/配置构造；不以现代官方接口代替固定版本。
