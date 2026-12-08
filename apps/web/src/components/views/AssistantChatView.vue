@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { AuthUser } from '../../domain/authRepository'
 import { createAssistantWorkspace, type AssistantWorkspace } from '../../ui/useAssistantWorkspace'
 
@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{
 // mount (tests, storybook-like isolation) still gets its own internal state.
 const workspace = props.workspace ?? createAssistantWorkspace({ getUser: () => props.user })
 const { projects, selectedProjectId, projectError, projectLoading, conversations, selectedConversationId, conversationError, conversationLoading, chat } = workspace
-const { input, pendingText, messages, state, busy, error, contextError, canSend, canRetry, unresolved, conversationId, hasOlder } = chat
+const { input, pendingText, messages, state, busy, error, receipt, contextError, canSend, canRetry, unresolved, conversationId, hasOlder, taskMode } = chat
 type ParsedToolResult = { total: number; items: Array<{ caseId: string; libraryId: string; title: string; module: string; caseType: string }>; truncated: boolean; keyword: string; limit: number }
 const parseToolResult = (value: string): ParsedToolResult | null => {
   try {
@@ -58,11 +58,23 @@ const status = computed(() => busy.value ? '正在请求，请稍候…' : ({
   REJECTED: '本次请求被拒绝，请修正输入或检查服务后再发送。',
   COMPLETED: '助手回复已完成；这不代表测试通过，请以业务执行记录为准。'
 }[state.value] ?? '结果未确认'))
+const displayError = computed(() => error.value || (receipt.value?.detail && state.value === 'FAILED' ? receipt.value.detail : ''))
 const shortcuts = [
   { label: '分析需求', text: '请帮我分析以下需求，梳理需要澄清的问题：' },
   { label: '梳理测试思路', text: '请和我一起梳理这个需求的测试思路：' },
   { label: '解读问题', text: '请帮我分析这个问题及需要补充的证据：' }
 ]
+const inputElement = ref<HTMLTextAreaElement | null>(null)
+const selectQueryTask = async () => {
+  chat.queryCases()
+  await nextTick()
+  inputElement.value?.focus()
+}
+const cancelQueryTask = async () => {
+  chat.clearTask()
+  await nextTick()
+  inputElement.value?.focus()
+}
 </script>
 
 <template>
@@ -89,7 +101,7 @@ const shortcuts = [
       <div v-if="!messages.length && !pendingText" class="welcome">
         <span class="assistant-mark" aria-hidden="true">H</span><h2>从一个问题开始</h2>
         <p>描述你的目标、需求或遇到的问题。业务工具尚未全部接通，快捷任务只填入问题，不会直接执行操作。</p>
-        <div class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="input = item.text">{{ item.label }}</button><button :disabled="busy || unresolved" @click="chat.queryCases">查询接口用例</button></div>
+        <div class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="chat.selectPrompt(item.text)">{{ item.label }}</button></div>
       </div>
       <button v-if="hasOlder" :disabled="busy" @click="chat.loadOlder">加载更早消息</button>
       <article v-for="message in messages" :key="message.messageId" class="message" :class="{ 'message--user': message.role === 'USER' }">
@@ -108,12 +120,13 @@ const shortcuts = [
     </div>
     <footer class="composer">
       <p id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
+      <p v-if="displayError" role="alert" class="error">{{ displayError }}</p>
       <button v-if="canRetry" :disabled="busy" @click="chat.retry">重试原请求</button>
       <p v-if="contextError" class="context-hint" role="status">{{ contextError }}</p>
       <form @submit.prevent="chat.send">
         <label class="input-label" for="assistant-input">发送给项目助手</label>
-        <textarea id="assistant-input" v-model="input" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" placeholder="描述你的问题或希望达成的目标（最多 8000 字符）…" />
+        <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite"><template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template><button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button></div>
+        <textarea id="assistant-input" ref="inputElement" v-model="input" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" placeholder="描述你的问题或希望达成的目标（最多 8000 字符）…" />
         <div class="composer-actions"><span>仅发送对话请求，操作结果需业务记录验证</span><button class="send" type="submit" :disabled="!canSend">发送</button></div>
       </form>
     </footer>
@@ -135,6 +148,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .context-bar { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--border-default); font-size: 13px; }
 select { padding: 9px; min-width: 160px; max-width: 100%; }
 .chat-header, .context-bar, .composer { flex-shrink: 0; }
+.selected-task { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
 .chat-history { flex: 1 0 auto; min-height: 260px; padding: 24px 0; }
 .welcome { max-width: 580px; margin: 30px auto; text-align: center; }
 .assistant-mark { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; background: var(--surface-subtle); border: 1px solid var(--border-default); font-weight: 700; font-size: 22px; }
