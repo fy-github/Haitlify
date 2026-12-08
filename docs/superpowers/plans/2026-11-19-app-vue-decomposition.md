@@ -89,11 +89,11 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Inspect: `apps/web/src/appShellStructure.test.ts`
 - Inspect: `apps/web/src/actionBarLayout.test.ts`
 
-- [ ] **Step 1: 保存完整工作区快照**
+- [x] **Step 1: 保存完整工作区快照**
 
   在第一次修改代码前记录 `git status --short --untracked-files=all`、`git diff --binary HEAD` 和 staged diff。工作区有未跟踪文件时，使用包含未跟踪文件的快照方式；不能只使用默认不会保存未跟踪文件的 `git stash create`。
 
-- [ ] **Step 2: 运行前端基线检查**
+- [x] **Step 2: 运行前端基线检查**
 
   在 `apps/web` 执行：
 
@@ -105,7 +105,7 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 
   将每个命令的退出码、失败测试、失败原因和环境前提写入 `docs/superpowers/baselines/2026-11-19-app-vue-decomposition.md`。基线可以存在既有失败，但每个既有失败必须有明确记录。
 
-- [ ] **Step 3: 建立测试分类清单**
+- [x] **Step 3: 建立测试分类清单**
 
   将 App 测试分为三类并记录到基线文档：
 
@@ -113,7 +113,7 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
   2. 迁移到 controller 的业务状态测试。
   3. 只约束当前源码位置的结构测试，例如 `actionBarLayout.test.ts`。
 
-- [ ] **Step 4: 记录基线版本**
+- [x] **Step 4: 记录基线版本**
 
   保存当前 HEAD、工作区快照位置和基线命令输出。每个后续阶段完成后形成一个独立版本控制节点；不把重构阶段和无关业务改动混在同一节点中。
 
@@ -126,15 +126,15 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/App.vue:303-318, 3685-3715`
 - Modify: `apps/web/src/components/shell/AppShell.vue` only if a typed port is required by the shell
 
-- [ ] **Step 1: 写端口契约测试**
+- [x] **Step 1: 写端口契约测试**
 
   测试 fake `WorkspacePort` 的 operation lease：新 lease 使同 resource 的旧 lease 失效；不同 resource 的 lease 互不影响；未认证时所有 lease 返回 `false`。
 
-- [ ] **Step 2: 定义窄接口**
+- [x] **Step 2: 定义窄接口**
 
   `appPorts.ts` 只放跨域所需的类型和注入 key，不存业务数据、不创建 singleton、不调用 `window`；`NavKey` 从 `domain/appNavigation.ts` 引入，当前位于 `App.vue` 的 `NavHistoryMode` 在此处统一定义并由 App 删除本地副本。
 
-- [ ] **Step 3: 定义 controller 返回值约定**
+- [x] **Step 3: 定义 controller 返回值约定**
 
   每个 controller 返回明确的 readonly view state 和命令函数，例如：
 
@@ -153,7 +153,7 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 
   实际接口只暴露页面需要的字段，禁止把整个 App 的 refs 作为返回值。
 
-- [ ] **Step 4: 运行端口测试并形成版本节点**
+- [x] **Step 4: 运行端口测试并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/appPorts.test.ts
@@ -173,27 +173,27 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/App.environmentsRoute.test.ts`
 - Modify: `apps/web/src/App.webRunStartSnapshot.test.ts` only where it asserts environment navigation
 
-- [ ] **Step 1: 写环境 controller 的失败测试**
+- [x] **Step 1: 写环境 controller 的失败测试**
 
   覆盖以下行为：初始化绑定 active environment；切换环境时 draft 未变更则直接切换；draft 有变更且确认取消时保留原 draft；保存后 dirty 变为 `false`；删除 active environment 后 active id 指向有效环境；API 与 Web 使用各自 storage key。
 
-- [ ] **Step 2: 抽环境库和编辑草稿状态**
+- [x] **Step 2: 抽环境库和编辑草稿状态**
 
   将 `executionEnvironmentLibrary`、`webExecutionEnvironmentLibrary`、`editingEnvironment`、`environmentEditorTarget`、draft comparable/dirty、选择/新增/删除/保存/取消逻辑移入 `useEnvironmentController`。复用现有 `executionEnvironmentRepository.ts` 的 clone、normalize、validate 和 build 函数。
 
-- [ ] **Step 3: 保留登录发现和登录验证在原边界**
+- [x] **Step 3: 保留登录发现和登录验证在原边界**
 
   `startWebLoginDiscovery`、`confirmAndApplyWebLoginDiscovery`、`verifyEditingWebEnvironmentLogin` 及对应弹窗先通过 controller 暴露的最小命令调用，暂不把 Web 长任务和登录 session 状态混入首个 controller。
 
-- [ ] **Step 4: 让环境页面消费 view model**
+- [x] **Step 4: 让环境页面消费 view model**
 
   `EnvironmentManagementView.vue` 继续只处理目录、搜索和 slot；编辑器通过 props 接收 controller 的 view model，通过 emits 发送 `select`、`save`、`discard` 等命令，不直接 import repository 或 App。
 
-- [ ] **Step 5: 迁移环境测试**
+- [x] **Step 5: 迁移环境测试**
 
   将纯状态和保存规则放入 `useEnvironmentController.test.ts`；保留 `App.environmentEditorGuards.test.ts` 验证真实 App 的导航、确认和页面组合。结构扫描测试只更新到新的文件归属，不删除行为断言。
 
-- [ ] **Step 6: 运行试点验证并形成版本节点**
+- [x] **Step 6: 运行试点验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useEnvironmentController.test.ts src/App.environmentEditorGuards.test.ts src/App.environmentsRoute.test.ts src/App.webRunStartSnapshot.test.ts
@@ -217,27 +217,27 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/App.workspaceBoundary.test.ts`
 - Modify: `apps/web/src/App.workspacePaths.test.ts`
 
-- [ ] **Step 1: 写 session operation lease 测试**
+- [x] **Step 1: 写 session operation lease 测试**
 
   覆盖 bootstrap 竞态、登出使旧请求失效、切换用户使旧 owner 失效、卸载使后台操作失效，以及同一 resource 的后发操作拒绝旧响应写回。
 
-- [ ] **Step 2: 抽 `useWorkspaceRuntime`**
+- [x] **Step 2: 抽 `useWorkspaceRuntime`**
 
   将 `workspaceOperations`、`beginWorkspaceOperation`、`workspaceFetch`、workspace storage capture/invalidate 和 owner 校验移入 runtime。runtime 不知道 defects、reports、cases 等具体模块，只返回 lease、fetch 和失效通知。
 
-- [ ] **Step 3: 抽 `useAppSession`**
+- [x] **Step 3: 抽 `useAppSession`**
 
   将 `bootstrapAuth`、`onLoginSuccess`、`handleLogout`、`handleSessionExpired` 和 change-password 生命周期移入 session。Session 通过 `onWorkspaceReset` 和 `onAuthenticated` 两个窄 callback 通知 App，不直接 import 任意业务 controller。
 
-- [ ] **Step 4: 建立显式 reset 清单**
+- [x] **Step 4: 建立显式 reset 清单**
 
   App 仍负责调用各 feature 的 `reset`，但将调用表集中为 `resetFeatureState()`，逐项覆盖 template、cases、defects、reports、API run、Web run、environment、Jira、dialogs。新 feature 加入时必须增加 reset 测试。
 
-- [ ] **Step 5: 迁移认证和隔离测试**
+- [x] **Step 5: 迁移认证和隔离测试**
 
   controller 测试验证 lease 和 owner；App 测试验证真实登录/登出组合、换账号不读旧 owner 的持久化 key、旧请求不能写回新账号。
 
-- [ ] **Step 6: 运行 session 验证并形成版本节点**
+- [x] **Step 6: 运行 session 验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useAppSession.test.ts src/ui/useWorkspaceRuntime.test.ts src/App.authLifecycle.test.ts src/App.authSession.test.ts src/App.authContinuation.test.ts src/App.workspaceBoundary.test.ts src/App.workspacePaths.test.ts
@@ -258,23 +258,23 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/actionBarLayout.test.ts`
 - Modify: `apps/web/src/appShellStructure.test.ts` if it references moved source text
 
-- [ ] **Step 1: 写 API controller 测试**
+- [x] **Step 1: 写 API controller 测试**
 
   覆盖运行快照冻结、循环次数校验、并发/顺序参数、monitor 事件顺序、旧 run generation 丢弃迟到结果、执行完成后报告保存和运行期间环境抽屉关闭。
 
-- [ ] **Step 2: 抽 API 执行状态机**
+- [x] **Step 2: 抽 API 执行状态机**
 
   将 `apiRunSnapshot`、`apiRunMonitor`、`apiAutomationRunning`、progress、确认和 `executeApiAutomationCases` 迁入 controller。controller 只通过 `WorkspacePort`、执行 repository、报告 repository 和 `NoticePort` 工作。
 
-- [ ] **Step 3: 移动 API 页面模板**
+- [x] **Step 3: 移动 API 页面模板**
 
   将 API topbar、筛选区、action bar、`ApiAutomationCaseTable` 和运行配置抽屉移入 `ApiExecutionPage.vue`。保留当前事件语义和 `data-testid`，不要在同一阶段更改 UI 文案或布局。
 
-- [ ] **Step 4: 迁移测试到行为边界**
+- [x] **Step 4: 迁移测试到行为边界**
 
   API controller 测试不挂载 App；App monitor 集成测试只验证页面导航、真实 controller 注入和报告入口。`actionBarLayout.test.ts` 改为扫描 `ApiExecutionPage.vue` 或改为运行时断言。
 
-- [ ] **Step 5: 运行 API 验证并形成版本节点**
+- [x] **Step 5: 运行 API 验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useApiExecutionController.test.ts src/App.apiMonitor.integration.test.ts src/App.integration.test.ts src/actionBarLayout.test.ts
@@ -293,23 +293,23 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/App.webRunStartSnapshot.test.ts`
 - Modify: `apps/web/src/App.integration.test.ts`
 
-- [ ] **Step 1: 写 Web controller 测试**
+- [x] **Step 1: 写 Web controller 测试**
 
   覆盖 create run 的 frozen request、环境快照、poll coordinator、连续失败进入 retrying、终态报告保存、浏览器刷新恢复、run id 不匹配清理、pause/resume/stop 的代次校验和旧响应丢弃。
 
-- [ ] **Step 2: 抽 Web run 状态和命令**
+- [x] **Step 2: 抽 Web run 状态和命令**
 
   将 `activeWebRunId`、snapshot、cases、capabilities、connection state、control loading、recovery、monitor/workbench 状态以及对应命令迁入 controller。保留现有 `domain/webAutomationRunSession.ts` 和 `domain/webAutomationRunRepository.ts` 的职责，不把轮询实现放回组件。
 
-- [ ] **Step 3: 固化 Web workspace view model**
+- [x] **Step 3: 固化 Web workspace view model**
 
   `WebAutomationWorkspace.vue` 只接收 `header`、`preparation`、`scope`、`table`、`preflight`、`run`、`suites` 等 view model，并发送现有事件。事件 handler 由 `WebExecutionPage.vue` 绑定 controller 命令，App 不再列出全部 Web 事件。
 
-- [ ] **Step 4: 迁移 Web 测试**
+- [x] **Step 4: 迁移 Web 测试**
 
   将 run 生命周期和恢复规则放入 controller 测试；保留 App 测试验证 URL 恢复、页面组合和账号边界。原有 `setupState` 访问改为 controller 测试或页面行为测试。
 
-- [ ] **Step 5: 运行 Web 验证并形成版本节点**
+- [x] **Step 5: 运行 Web 验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useWebExecutionController.test.ts src/App.webRunStartSnapshot.test.ts src/App.integration.test.ts src/components/automation/WebAutomationWorkspace.test.ts
@@ -330,23 +330,23 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/appShellStructure.test.ts`
 - Modify: `apps/web/src/actionBarLayout.test.ts`
 
-- [ ] **Step 1: 写导航行为测试**
+- [x] **Step 1: 写导航行为测试**
 
   覆盖 path 到 `NavKey` 的转换、API/Web automation path、push/replace/skip、`popstate`、Jira/environment draft 离开确认，以及登录状态变化时的导航恢复。
 
-- [ ] **Step 2: 抽 `useAppNavigation`**
+- [x] **Step 2: 抽 `useAppNavigation`**
 
   将 `activeNav`、`automationKind` 的 URL 同步、`navigateToNav`、`syncNavWithLocation`、`handlePopState` 和离开守卫迁入 navigation。保留现有 `domain/appNavigation.ts` 的纯函数和 URL 协议。
 
-- [ ] **Step 3: 抽 `AppRouteView`**
+- [x] **Step 3: 抽 `AppRouteView`**
 
   `AppRouteView.vue` 只根据 navigation view model 选择 `CasesView`、`HomeView`、`AssistantChainView`、`OverviewView`、`SettingsCenterView`、`QualityWorkbenchView`、API/Web execution page 和 environment page；不创建业务请求和 watcher。
 
-- [ ] **Step 4: 抽 `AppOverlays`**
+- [x] **Step 4: 抽 `AppOverlays`**
 
   将用例编辑、curl 预览、环境编辑、登录发现、登录验证、自动化日志、生成对话框和修改密码弹窗移入 `AppOverlays.vue`。通过 typed props/emits 传递状态和命令，保留现有 `data-testid`。
 
-- [ ] **Step 5: 运行壳层验证并形成版本节点**
+- [x] **Step 5: 运行壳层验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useAppNavigation.test.ts src/App.help.test.ts src/appShellStructure.test.ts src/actionBarLayout.test.ts
@@ -365,23 +365,23 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/ui/useCases.test.ts`
 - Modify: `apps/web/src/components/views/CasesView.integration.test.ts`
 
-- [ ] **Step 1: 暴露显式 `createCasesState`**
+- [x] **Step 1: 暴露显式 `createCasesState`**
 
   将 cases state 创建函数变成可测试的显式 factory；它接收 storage 和窄端口，不再依赖模块级可变 singleton。
 
-- [ ] **Step 2: 建立 App 级 provider**
+- [x] **Step 2: 建立 App 级 provider**
 
   App 创建一个 cases controller 实例，通过 `InjectionKey<CasesController>` 提供给 `CasesView`。`CasesView` 只通过 `useCasesProvider()` 获取实例，缺少 provider 时立即抛出明确错误。
 
-- [ ] **Step 3: 保留独立单元测试能力**
+- [x] **Step 3: 保留独立单元测试能力**
 
   `useCases.test.ts` 直接调用 `createCasesState`；`CasesView.integration.test.ts` 使用测试 provider；App 集成测试只验证 provider 被正确组装。
 
-- [ ] **Step 4: 验证账号切换和组件卸载**
+- [x] **Step 4: 验证账号切换和组件卸载**
 
   确认卸载一个 App 后不会影响另一个 App 实例，换账号不会复用旧 singleton 的 library state，且现有 cases 行为不变。
 
-- [ ] **Step 5: 运行 cases 验证并形成版本节点**
+- [x] **Step 5: 运行 cases 验证并形成版本节点**
 
   ```bash
   npm run test -- --run src/ui/useCases.test.ts src/ui/useCasesProvider.test.ts src/components/views/CasesView.integration.test.ts
@@ -397,15 +397,15 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 - Modify: `apps/web/src/components/**/*.test.ts` when a moved source contract is referenced
 - Modify: `docs/superpowers/baselines/2026-11-19-app-vue-decomposition.md`
 
-- [ ] **Step 1: 收敛 App 的唯一职责**
+- [x] **Step 1: 收敛 App 的唯一职责**
 
   `App.vue` 最终只保留：认证状态门禁、AppShell 组装、controller 创建/provider、route view、overlays、全局错误和卸载清理。删除业务 repository 调用、执行轮询、环境保存、Jira 保存和跨模块计算。
 
-- [ ] **Step 2: 迁移所有新增测试边界**
+- [x] **Step 2: 迁移所有新增测试边界**
 
   新增 controller 测试使用 fake ports；页面测试使用 props/events；App 测试只验证跨模块行为。现有测试如果仍需读取 setup state，优先暴露 typed controller fixture 或改为用户行为，不把更多内部 ref 加回 App。
 
-- [ ] **Step 3: 做结构扫描和依赖反向检查**
+- [x] **Step 3: 做结构扫描和依赖反向检查**
 
   执行以下检查：
 
@@ -417,7 +417,7 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 
   第一条不能出现 controller 对 App 或 controller 之间的直接依赖；第二条只能保留明确标记为遗留迁移护栏的测试；第三条用于验收行数目标。
 
-- [ ] **Step 4: 执行完整验证**
+- [x] **Step 4: 执行完整验证**
 
   ```bash
   npm run test -- --run
@@ -427,7 +427,7 @@ controller factory 接收窄端口，组件层可以通过 `provide/inject` 获�
 
   与 Task 1 基线比较：既有失败不得扩大；新增失败必须定位到本次变更并修复后再结束。
 
-- [ ] **Step 5: 更新台账并形成最终版本节点**
+- [x] **Step 5: 更新台账并形成最终版本节点**
 
   在基线文档中记录最终行数、controller 数量、遗留 setupState 测试、所有结构测试迁移情况和完整验证结果。每个阶段的版本节点都应只包含该阶段拆分内容，不能混入无关业务改动。
 

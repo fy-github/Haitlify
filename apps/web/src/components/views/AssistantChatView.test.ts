@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import AssistantChatView from './AssistantChatView.vue'
+import type { AuthUser } from '../../domain/authRepository'
+import AppRouteView from '../AppRouteView.vue'
+import type { AppRouteViewModel } from '../../ui/appRouteModel'
+
+const user: AuthUser = { id: 7, username: 'alice', displayName: 'Alice', role: 'EDITOR', mustChangePassword: false }
+const now = '2026-12-03T10:00:00Z'
+const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const projects = { items: [{ id: 8, tenantId: 2, name: '业务项目', code: 'WEB' }, { id: 9, tenantId: 3, name: '另一个项目', code: 'OTHER' }] }
+const mounted: ReturnType<typeof mount>[] = []
+const render = () => { const wrapper = mount(AssistantChatView, { props: { user } }); mounted.push(wrapper); return wrapper }
+afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
+const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+
+describe('AssistantChatView', () => {
+  it.each(['disabled', 'UNKNOWN', 'FAILED'])('shows %s API results without inventing success or resubmitting automatically', async (failure) => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      const body = JSON.parse(String(init?.body))
+      if ('projectId' in body) {
+        if (failure === 'disabled') return response({ message: 'Conversation API disabled' }, 503)
+        return response({ conversationId: 'c1', projectId: 8, requestId: body.requestId, createdAt: now, created: true })
+      }
+      return response({ conversationId: 'c1', messageId: 'm1', turnId: 't1', state: failure, reconcileRequired: failure === 'UNKNOWN' }, 503)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('select').setValue('8'); await flushPromises(); await wrapper.get('textarea').setValue('请求内容')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(failure === 'FAILED' ? '处理失败' : '未确认')
+    expect(wrapper.text()).not.toContain('执行成功')
+    expect(fetchImpl).toHaveBeenCalledTimes(failure === 'disabled' ? 3 : 4)
+    if (failure !== 'FAILED') {
+      expect(button(wrapper, '发送').attributes('disabled')).toBeDefined()
+      expect(button(wrapper, '重试原请求').exists()).toBe(true)
+      expect(wrapper.get('#assistant-project').attributes('disabled')).toBeDefined()
+    } else {
+      await wrapper.get('#assistant-project').setValue('9')
+      expect(wrapper.get('[role="log"]').text()).not.toContain('请求内容')
+      expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    }
+  })
+  it('routes assistant navigation to the chat rather than the legacy debug page', () => {
+    const wrapper = shallowMount(AppRouteView, { props: { model: { activeNav: 'assistant', currentUser: user } as AppRouteViewModel }, global: { stubs: { 'el-button': true, 'el-tag': true } } })
+    expect(wrapper.findComponent(AssistantChatView).exists()).toBe(true)
+    expect(wrapper.find('assistant-chain-view-stub').exists()).toBe(false)
+    expect(wrapper.findComponent(AssistantChatView).props('user')).toEqual(user)
+    wrapper.unmount()
+  })
+  it.each(['id', 'username', 'unmount'])('aborts project discovery on %s change and ignores late results', async (change) => {
+    let finish!: (value: Response) => void
+    const fetchImpl = vi.fn((_url: string, _init?: RequestInit) => new Promise<Response>(done => { finish = done }))
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render()
+    const late = finish
+    const first = fetchImpl.mock.calls[0]![1]!
+    if (change === 'unmount') wrapper.unmount()
+    else await wrapper.setProps({ user: { ...user, ...(change === 'id' ? { id: 10 } : { username: 'bob' }) } })
+    expect(first.signal?.aborted).toBe(true)
+    late(response(projects)); await flushPromises()
+    if (change !== 'unmount') expect(wrapper.findAll('#assistant-project option')).toHaveLength(1)
+  })
+  it('shows project discovery errors and retries through the real transport', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response({}, 503)).mockResolvedValueOnce(response(projects))
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('项目列表读取失败')
+    await button(wrapper, '重新加载项目').trigger('click'); await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('#assistant-project option')).toHaveLength(3)
+  })
+
+  it('loads a scoped conversation picker after selecting a project without starting a model request', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({
+        projectId: 8, limit: 50, offset: 0, total: 1,
+        conversations: [{ conversationId: 'c-history', projectId: 8, title: '历史需求', createdAt: now, updatedAt: now }]
+      })
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('select').setValue('8'); await flushPromises()
+
+    expect(wrapper.get('[data-testid="conversation-picker"]').text()).toContain('历史需求')
+    expect(fetchImpl.mock.calls.filter(([url]) => url.includes('/generate')).length).toBe(0)
+    expect(fetchImpl.mock.calls.filter(([url]) => url.includes('/assistant/conversations')).length).toBe(1)
+  })
+
+  it('reopens a persisted pending user turn and keeps the send gate closed without replaying it', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({
+        projectId: 8, limit: 50, offset: 0, total: 1,
+        conversations: [{ conversationId: 'c-history', projectId: 8, title: '未完成需求', createdAt: now, updatedAt: now }]
+      })
+      if (url.includes('/api/assistant/conversations/c-history/messages')) return response({
+        conversationId: 'c-history', limit: 50, offset: 0, total: 1,
+        messages: [{ messageId: 'm-history', role: 'USER', state: 'SUBMITTED', text: '原始未决请求', turnId: 't-history', requestId: 'history-request', createdAt: now }]
+      })
+      throw new Error(`unexpected request: ${init?.method ?? 'GET'} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('[data-testid="conversation-picker"]').setValue('c-history'); await flushPromises()
+
+    expect(wrapper.get('[role="log"]').text()).toContain('原始未决请求')
+    expect(wrapper.get('[data-testid="conversation-status"]').text()).toContain('已提交')
+    expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, '发送').attributes('disabled')).toBeDefined()
+    expect(fetchImpl.mock.calls.some(([, request]) => request?.method === 'POST')).toBe(false)
+  })
+  it('shows an unavailable state instead of rendering unknown tool result fields', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        if ('projectId' in body) return response({ conversationId: 'c', projectId: 8, requestId: body.requestId, title: null, createdAt: now, created: true })
+        return response({ conversationId: 'c', messageId: 'm', turnId: 't', state: 'COMPLETED', reconcileRequired: false })
+      }
+      return response({ conversationId: 'c', limit: 50, offset: 0, total: 1, messages: [{
+        messageId: 'm', role: 'USER', state: 'COMPLETED', text: '查询', turnId: 't', requestId: 'r', taskMode: 'QUERY_CASES',
+        toolResultJson: JSON.stringify({ total: 1, items: [{ caseId: 'c', libraryId: 'l', title: '伪造', module: '', caseType: '', secret: 'no' }], truncated: false }), createdAt: now
+      }] })
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('textarea').setValue('查询'); await wrapper.get('form').trigger('submit'); await flushPromises()
+    await button(wrapper, '刷新消息').trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('查询结果不可用')
+    expect(wrapper.text()).not.toContain('伪造')
+  })
+
+  it('rejects malformed query result boundaries instead of rendering items', async () => {
+    const malformed = [
+      { total: 1, items: [], truncated: false, keyword: 'x', limit: 20 },
+      { total: 1, items: [{ caseId: 'c1', libraryId: 'l1', title: '一', module: 'm', caseType: 't' }], truncated: true, keyword: 'x', limit: 20 },
+      { total: 0, items: [], truncated: false, keyword: 'x', limit: 51 },
+      { total: 0, items: [], truncated: false, keyword: 'x'.repeat(201), limit: 20 },
+      { total: 2, items: [{ caseId: 'c1', libraryId: 'l1', title: '一', module: 'm', caseType: 't' }, { caseId: 'c2', libraryId: 'l2', title: '二', module: 'm', caseType: 't' }], truncated: true, keyword: 'x', limit: 20 },
+      { total: 2, items: [{ caseId: 'c1', libraryId: 'l', title: '一', module: 'm', caseType: 't' }, { caseId: 'c2', libraryId: 'l', title: '二', module: 'm', caseType: 't' }], truncated: true, keyword: 'x', limit: 20 }
+    ]
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 1,
+        conversations: [{ conversationId: 'history', projectId: 8, title: '历史', createdAt: now, updatedAt: now }] })
+      return response({ conversationId: 'history', limit: 50, offset: 0, total: malformed.length, messages: malformed.map((result, index) => ({
+        messageId: `m${index}`, role: 'USER', state: 'COMPLETED', text: '查询', turnId: `t${index}`, requestId: `r${index}`, taskMode: 'QUERY_CASES',
+        toolResultJson: JSON.stringify(result), createdAt: now
+      })) })
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('[data-testid="conversation-picker"]').setValue('history'); await flushPromises()
+    expect(wrapper.findAll('.tool-result-unavailable')).toHaveLength(malformed.length)
+    expect(wrapper.find('[data-testid="query-cases-result"] ul').exists()).toBe(false)
+  })
+
+  it('clears the query task in the mounted view when history selection precedes an ordinary message', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 1,
+        conversations: [{ conversationId: 'history', projectId: 8, title: '历史', createdAt: now, updatedAt: now }] })
+      if (url.includes('/messages') && !init?.method) return response({ conversationId: 'history', limit: 50, offset: 0, total: 0, messages: [] })
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        if ('projectId' in body) return response({ conversationId: 'new', projectId: 8, requestId: body.requestId, title: null, createdAt: now, created: true })
+        return response({ conversationId: 'new', messageId: 'm', turnId: 't', state: 'COMPLETED', reconcileRequired: false })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await button(wrapper, '查询接口用例').trigger('click')
+    await wrapper.get('[data-testid="conversation-picker"]').setValue('history'); await flushPromises()
+    await wrapper.get('textarea').setValue('普通历史消息')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    const submissions = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)))
+    expect(submissions[submissions.length - 1]).not.toHaveProperty('task')
+  })
+
+  it('offers draft-only shortcuts and real chat transport without internal debug controls', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        if ('projectId' in body) return response({ conversationId: 'c1', projectId: 8, requestId: body.requestId, title: null, createdAt: now, created: true })
+        return response({ conversationId: 'c1', messageId: 'm1', turnId: 't1', state: 'SUBMITTED', reconcileRequired: false }, 202)
+      }
+      return response({ conversationId: 'c1', offset: 0, limit: 50, total: 2, messages: [
+        { messageId: 'm1', role: 'USER', state: 'COMPLETED', text: '分析登录需求', turnId: 't1', requestId: 'message-request', createdAt: now },
+        { messageId: 'a1', role: 'ASSISTANT', state: 'COMPLETED', text: '<img src=x onerror=alert(1)>请补充需求', turnId: 't1', requestId: null, createdAt: now }
+      ] })
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    expect(wrapper.text()).toContain('业务工具尚未全部接通')
+    expect(wrapper.findAll('textarea')).toHaveLength(1)
+    expect(wrapper.text()).not.toMatch(/tenantId|actorId|JSON|新建草稿|生成报告/)
+    await button(wrapper, '分析需求').trigger('click')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toContain('需求')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(button(wrapper, '发送').attributes('disabled')).toBeDefined()
+    await wrapper.get('select').setValue('8'); await flushPromises()
+    await wrapper.get('textarea').setValue('分析登录需求')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[data-testid="conversation-status"]').text()).toContain('已提交')
+    expect(wrapper.get('[role="log"]').text()).toContain('分析登录需求')
+    expect(button(wrapper, '发送').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('执行成功')
+    await button(wrapper, '刷新消息').trigger('click'); await flushPromises()
+    expect(wrapper.get('[role="log"]').text()).toContain('请补充需求')
+    expect(wrapper.find('[role="log"] img').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="conversation-status"]').text()).toContain('回复已完成')
+    await wrapper.get('textarea').setValue('补充第二条')
+    expect(button(wrapper, '发送').attributes('disabled')).toBeUndefined()
+  })
+})

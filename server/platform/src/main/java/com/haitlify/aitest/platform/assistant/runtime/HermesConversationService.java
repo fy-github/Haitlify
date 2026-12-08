@@ -55,8 +55,8 @@ public final class HermesConversationService {
      * 即上一轮被人工挡住、尚未产生终态；且 {@code running=false + status=waiting} 是合法组合
      * （{@code running} 只反映 session["running"]，与 pending 请求是两套状态），不能靠 running 兜底。
      */
-    private static final Set<String> BUSY_STATUSES =
-        Set.of("working", "starting", "streaming", "resuming", "waiting");
+    private static final Set<String> KNOWN_RESUME_STATUSES =
+        Set.of("idle", "working", "starting", "streaming", "resuming", "waiting");
 
     private final HermesGateway gateway;
     private final HermesAssistantRuntime runtime;
@@ -451,6 +451,10 @@ public final class HermesConversationService {
      */
     private String resumeIdle(String key, String storedSessionId) {
         HermesGateway.Resume resume = readResume(key, storedSessionId);
+        if (!resume.livenessKnown() || !KNOWN_RESUME_STATUSES.contains(resume.status())) {
+            throw new TurnFailure("Hermes session.resume 未提供可验证的运行状态（会话 " + key
+                + "），拒绝把未知状态当成空闲，结果未知需对账", false);
+        }
         long started = System.nanoTime();
         long budget = resumeIdleWait.toNanos();
         while (!idle(resume)) {
@@ -483,9 +487,9 @@ public final class HermesConversationService {
         return resume;
     }
 
-    /** 只有 running=false 且状态不在 {@link #BUSY_STATUSES} 时才算空闲。 */
+    /** 只有带完整 liveness 且明确为 idle 才算空闲；未知字符串永远不是空闲。 */
     private static boolean idle(HermesGateway.Resume resume) {
-        return !resume.running() && !BUSY_STATUSES.contains(resume.status());
+        return resume.livenessKnown() && !resume.running() && "idle".equals(resume.status());
     }
 
     private static String stateText(HermesGateway.Resume resume) {

@@ -1,6 +1,7 @@
 package com.haitlify.aitest.platform.assistant.conversation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,6 +34,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.haitlify.aitest.platform.assistant.execution.ExecutionBindingService;
 import com.haitlify.aitest.platform.assistant.mcp.McpLeaseRegistry;
+import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseCapabilityRegistry;
 import com.haitlify.aitest.platform.security.SecretCipher;
 
 import tools.jackson.databind.JsonNode;
@@ -73,6 +75,9 @@ import tools.jackson.databind.ObjectMapper;
     "app.assistant.conversation.mcp-lease.configure-gateway=true",
     "app.assistant.conversation.mcp-lease.public-base-url=https://assistant.internal",
     "app.assistant.conversation.mcp-lease.ttl-seconds=120",
+    "app.assistant.mcp.query.enabled=true",
+    "app.assistant.mcp.query.ttl-seconds=120",
+    "app.assistant.mcp.query.public-base-url=https://assistant.internal",
     "app.assistant.mcp.lease.enabled=true",
     "app.assistant.mcp.lease.ttl-seconds=120",
     "app.assistant.hermes.transport=tcp",
@@ -116,7 +121,9 @@ class AssistantConversationMcpConfigureTest {
     @Autowired SecretCipher cipher;
     @Autowired ExecutionBindingService execution;
     @Autowired McpLeaseRegistry registry;
+    @Autowired ReadOnlyCaseCapabilityRegistry queryRegistry;
     @Autowired AssistantConversationLeaseProvisioner provisioner;
+    @Autowired AssistantReadOnlyQueryProvisioner queryProvisioner;
     @Autowired AssistantConversationService service;
 
     private ConversationTurnFixture.Tenant tenant;
@@ -266,6 +273,36 @@ class AssistantConversationMcpConfigureTest {
         // HANG 的这一轮只能等回复超时落成 UNKNOWN：等它落地，网关级许可才会释放给后面的用例
         // （许可覆盖到终态，这是有意的：终态之前的任何改写都可能落在本轮的会话上）。
         awaitState(conversationId, TURN_REQUEST_ID, AssistantConversationService.STATE_UNKNOWN);
+    }
+
+    @Test
+    void queryConfigurationFailureIsFailClosedBeforeAnyHermesWire() throws Exception {
+        RECORDER.failOnWrite(true);
+        String conversationId = createConversation();
+        MvcResult result = mockMvc.perform(post("/api/assistant/conversations/{id}/messages", conversationId)
+                .with(user(tenant.username())).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId", "query-config-fail", "text", "查询登录用例",
+                    "task", "QUERY_CASES"))))
+            .andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(503);
+        assertThat(STUB.submits()).as("query configure/readback failure must happen before Hermes dispatch").isZero();
+        assertThat(messageState(conversationId, "query-config-fail")).isEqualTo(AssistantConversationService.STATE_FAILED);
+    }
+
+    @Test
+    void queryConfigurationErrorRevokesCapabilityAndNeverDispatches() throws Exception {
+        RECORDER.failWithErrorOnWrite(true);
+        String conversationId = createConversation();
+        Throwable failure = catchThrowable(() -> mockMvc.perform(post("/api/assistant/conversations/{id}/messages", conversationId)
+                .with(user(tenant.username())).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId", "query-config-error", "text", "查询登录用例",
+                    "task", "QUERY_CASES")))));
+
+        assertThat(failure).as("fatal configurator Error must preserve fatal semantics")
+            .hasRootCauseInstanceOf(RecordingGatewayMcpControl.WriteError.class);
+        assertThat(STUB.submits()).as("query configure Error must happen before Hermes dispatch").isZero();
+        assertThat(queryProvisioner.armedCount()).as("query capability must be removed from armed scope").isZero();
+        assertThat(queryRegistry.size()).as("query capability must be revoked on every configure Error exit").isZero();
     }
 
     // ------------------------------------- 不变量：许可被占 → 显式拒绝

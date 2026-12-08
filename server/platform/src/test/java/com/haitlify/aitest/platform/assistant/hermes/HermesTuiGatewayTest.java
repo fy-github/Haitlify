@@ -79,4 +79,13 @@ class HermesTuiGatewayTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("不可用");
     }
+
+    @Test
+    void unverifiedStdioRecoveryFailsClosedWithoutCreatingAnotherSession() {
+        assertThat(gateway.available()).isTrue();
+        assertThatThrownBy(() -> gateway.resumeSession("stored-abc-123"))
+            .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> gateway.history("live-1"))
+            .isInstanceOf(UnsupportedOperationException.class);
+    }
 }

@@ -71,6 +71,26 @@
   min-height: 0;
 }
 
+/* Right-side assistant overlay on compact/narrow viewports. */
+.studio-assistant-drawer .el-drawer__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The assistant panel owns its own header/close affordance; avoid a duplicate
+   title bar inside the overlay drawer. */
+.studio-assistant-drawer .studio-responsive-drawer__header {
+  display: none;
+}
+
+.studio-assistant-drawer .assistant-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 /* ---------- 顶栏 ---------- */
 
 .studio-app-shell .studio-global-topbar {

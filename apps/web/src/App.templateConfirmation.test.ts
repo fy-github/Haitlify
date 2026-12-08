@@ -1,3 +1,4 @@
+import { getAppState } from './ui/appTestAccess'
 // @vitest-environment jsdom
 // Real App/bootstrap/storage wiring; adapted from the independent cross-path oracle.
 import { afterEach, expect, it, vi } from 'vitest'
@@ -30,7 +31,7 @@ it.each(['resetConfig', 'removeField', 'removeCaseTemplate', 'removeCaseType'])(
   vi.stubGlobal('fetch', fetch)
   const { default: App } = await import('./App.vue')
   wrapper = mount(App as never, { global: { plugins: [ElementPlus] } })
-  const s = (wrapper.vm.$ as any).setupState
+  const s = getAppState(wrapper)
   await flushPromises()
   let resolve!: (value: any) => void
   const confirmation = new Promise<any>(done => { resolve = done })
@@ -38,7 +39,7 @@ it.each(['resetConfig', 'removeField', 'removeCaseTemplate', 'removeCaseType'])(
   const success = vi.spyOn(ElMessage, 'success')
   const m = s.templateConfigModule
   const pending = action === 'removeField' ? m.removeField(s.templateConfig.interfaceFields[0].key) :
-    action === 'removeCaseTemplate' ? m.removeCaseTemplate(s.templateConfig.caseTemplates.find((t: any) => t.id === 'custom-template')) :
+    action === 'removeCaseTemplate' ? m.removeCaseTemplate(s.templateConfig.caseTemplates.find((t: any) => t.id === 'custom-template')!) :
     action === 'removeCaseType' ? m.removeCaseType('custom-type') : m.resetConfig()
   owner = 'B'; s.handleSessionExpired(); s.onLoginSuccess(B); await flushPromises()
   expect(s.templateConfig.interfaceFields[0].label).toBe('B-owned-custom')

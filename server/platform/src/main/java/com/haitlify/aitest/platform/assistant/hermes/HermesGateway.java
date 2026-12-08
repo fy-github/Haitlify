@@ -24,7 +24,15 @@ public interface HermesGateway {
      * {@code messageCount} 是 pin 的 {@code message_count}（只读快照）。
      */
     record Resume(String requestedStoredSessionId, String liveSessionId, String storedSessionId,
-                  String status, boolean running, int messageCount, String rawJson) {}
+                  String status, boolean running, int messageCount, String rawJson,
+                  boolean livenessKnown) {
+        /** Backward-compatible constructor for transports whose liveness is explicit. */
+        public Resume(String requestedStoredSessionId, String liveSessionId, String storedSessionId,
+                      String status, boolean running, int messageCount, String rawJson) {
+            this(requestedStoredSessionId, liveSessionId, storedSessionId, status, running,
+                messageCount, rawJson, true);
+        }
+    }
 
     /** 一次 {@code session.history} 的可解析结果：{@code count} 与原始消息节点（不裁剪、不改写）。 */
     record History(String sessionId, int count, java.util.List<JsonNode> messages, String rawJson) {}
@@ -83,8 +91,7 @@ public interface HermesGateway {
 
         public UpstreamRpcError(String method, Integer topLevelCode, String errorJson) {
             super("Hermes 拒绝 " + method
-                + (topLevelCode == null ? "（上游未给出顶层整数 code）" : "（code=" + topLevelCode + "）")
-                + "：" + errorJson);
+                + (topLevelCode == null ? "（上游未给出顶层整数 code）" : "（code=" + topLevelCode + "）"));
             this.method = method;
             this.topLevelCode = topLevelCode;
         }

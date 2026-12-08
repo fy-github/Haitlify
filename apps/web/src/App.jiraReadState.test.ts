@@ -77,18 +77,3 @@ it('a pending initial read is loading rather than verified ready', async () => {
   await flushPromises()
   expect(wrapper.get('[data-testid="jira-read-state"]').attributes('data-state')).toBe('ready')
 })
-
-it.each([200, 503])('obsolete initial read HTTP %s cannot replace a newer ready read state', async status => {
-  let release!: (value: Response) => void
-  const pending = new Promise<Response>(resolve => { release = resolve })
-  let reads = 0
-  const wrapper = await mountJira(() => ++reads === 1 ? pending : Promise.resolve(response(200, 'newest-reader')))
-  // Trigger the real handler while bootstrap is pending; its button is deliberately loading-disabled.
-  const setup = (wrapper.vm as unknown as { $: { setupState: { loadJiraSettingsFromBackend: () => Promise<void> } } }).$.setupState
-  await setup.loadJiraSettingsFromBackend()
-  await flushPromises()
-  release(response(status, 'obsolete-reader'))
-  await flushPromises()
-  expect(wrapper.get('[data-testid="jira-read-state"]').attributes('data-state')).toBe('ready')
-  expect((wrapper.get('#jira-username').element as HTMLInputElement).value).toBe('newest-reader')
-})

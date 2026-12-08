@@ -26,7 +26,14 @@ class AssistantConversationRepository {
                         String title, String storedSessionId, Instant createdAt) {}
 
     record Message(String id, String conversationId, long actorId, String requestId, String role, String body,
-                   String state, String turnId, String upstreamTurnRef, String failureDetail, Instant createdAt) {}
+                   String state, String turnId, String upstreamTurnRef, String failureDetail, Instant createdAt,
+                   String taskMode, String toolResultJson) {
+        Message(String id, String conversationId, long actorId, String requestId, String role, String body,
+                String state, String turnId, String upstreamTurnRef, String failureDetail, Instant createdAt) {
+            this(id, conversationId, actorId, requestId, role, body, state, turnId, upstreamTurnRef,
+                failureDetail, createdAt, null, null);
+        }
+    }
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -45,6 +52,19 @@ class AssistantConversationRepository {
         return jdbc.query("select * from assistant_conversations where actor_id = ? and project_id = ?"
             + " and request_id = ?", (rs, rowNum) -> conversation(rs), actorId, projectId, requestId)
             .stream().findFirst();
+    }
+
+    List<Conversation> listConversations(long actorId, long tenantId, long projectId, int limit, int offset) {
+        return jdbc.query("select * from assistant_conversations where actor_id = ? and tenant_id = ?"
+                + " and project_id = ? order by created_at desc, id desc limit ? offset ?",
+            (rs, rowNum) -> conversation(rs), actorId, tenantId, projectId, limit, offset);
+    }
+
+    int countConversations(long actorId, long tenantId, long projectId) {
+        Integer total = jdbc.queryForObject("select count(*) from assistant_conversations"
+            + " where actor_id = ? and tenant_id = ? and project_id = ?", Integer.class,
+            actorId, tenantId, projectId);
+        return total == null ? 0 : total;
     }
 
     /**
@@ -83,13 +103,18 @@ class AssistantConversationRepository {
             (rs, rowNum) -> message(rs), conversationId, requestId).stream().findFirst();
     }
 
+    Optional<Message> findMessageById(String messageId) {
+        return jdbc.query("select * from assistant_conversation_messages where id = ?",
+            (rs, rowNum) -> message(rs), messageId).stream().findFirst();
+    }
+
     Message insertMessage(Message message) {
         jdbc.update("insert into assistant_conversation_messages(id,conversation_id,actor_id,request_id,role,body_text,"
-                + "state,turn_id,upstream_turn_ref,failure_detail,created_at,updated_at)"
-                + " values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                + "state,turn_id,upstream_turn_ref,failure_detail,created_at,updated_at,task_mode,tool_result_json)"
+                + " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             message.id(), message.conversationId(), message.actorId(), message.requestId(), message.role(),
             message.body(), message.state(), message.turnId(), message.upstreamTurnRef(), message.failureDetail(),
-            message.createdAt(), message.createdAt());
+            message.createdAt(), message.createdAt(), message.taskMode(), message.toolResultJson());
         return message;
     }
 
@@ -212,14 +237,28 @@ class AssistantConversationRepository {
             + " where id = ?", state, failureDetail, Instant.now(), messageId);
     }
 
+    void storeToolResult(String messageId, String taskMode, String toolResultJson) {
+        if (toolResultJson == null || toolResultJson.length() > 20000) {
+            throw new IllegalArgumentException("tool result too large");
+        }
+        jdbc.update("update assistant_conversation_messages set task_mode=?, tool_result_json=?, updated_at=? where id=?",
+            taskMode, toolResultJson, Instant.now(), messageId);
+    }
+
     /**
      * 一轮真正完成：用户消息转 COMPLETED，并把模型回复作为独立的 ASSISTANT 消息写入。
      * 两步在一个事务里，避免出现「用户消息已完成但没有正文」的假成功。
      */
     void completeTurn(String userMessageId, String conversationId, long actorId, String replyText) {
+        completeTurn(userMessageId, conversationId, actorId, replyText, null, null);
+    }
+
+    void completeTurn(String userMessageId, String conversationId, long actorId, String replyText,
+                      String taskMode, String toolResultJson) {
         Instant now = Instant.now();
         transaction.executeWithoutResult(status -> {
             updateMessageState(userMessageId, "COMPLETED", null);
+            if (taskMode != null && toolResultJson != null) storeToolResult(userMessageId, taskMode, toolResultJson);
             insertMessage(new Message(java.util.UUID.randomUUID().toString(), conversationId, actorId, null,
                 "ASSISTANT", replyText, "COMPLETED", null, null, null, now));
         });
@@ -246,6 +285,6 @@ class AssistantConversationRepository {
         return new Message(rs.getString("id"), rs.getString("conversation_id"), rs.getLong("actor_id"),
             rs.getString("request_id"), rs.getString("role"), rs.getString("body_text"), rs.getString("state"),
             rs.getString("turn_id"), rs.getString("upstream_turn_ref"), rs.getString("failure_detail"),
-            rs.getTimestamp("created_at").toInstant());
+            rs.getTimestamp("created_at").toInstant(), rs.getString("task_mode"), rs.getString("tool_result_json"));
     }
 }

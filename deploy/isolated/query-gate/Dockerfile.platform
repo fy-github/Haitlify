@@ -1,0 +1,10 @@
+# Package the locally verified jar; no Maven/JRE network fetch in this profile.
+ARG JAVA_BASE_IMAGE
+FROM ${JAVA_BASE_IMAGE}
+WORKDIR /app
+# JVM user.home resolves from passwd, not HOME. Keep bootstrap's 0600 password
+# file on the writable tmpfs, without making the root filesystem writable.
+RUN useradd --uid 10001 --no-create-home --home-dir /tmp haitlify
+COPY target/platform-0.1.0-SNAPSHOT.jar /app/platform.jar
+USER 10001:10001
+ENTRYPOINT ["java", "-jar", "/app/platform.jar"]

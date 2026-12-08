@@ -68,15 +68,14 @@ app:
         enabled: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_ENABLED:false}
         public-base-url: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_PUBLIC_BASE_URL:}
         ttl-seconds: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_TTL_SECONDS:300}
-        # 是否把本轮租约 URL 写进网关的 MCP 条目并 reload（先写条目、再 reload，见 mcp/README.md）。
-        # 默认关闭；关闭时配置器一次都不调用。真实的 ConfigFileGatewayMcpControl 只由显式路径触发：
-        # 设置 APP_ASSISTANT_CONVERSATION_MCP_LEASE_GATEWAY_CONFIG_PATH 才会注册；条目位置是**顶层**
-        # mcp_servers.<name>（name 见 gateway-server-name，默认 haitlify），整条替换成 {url: ...}。
-        # reload 走 reload.mcp（confirm=true，预算见 gateway-reload-timeout-seconds，默认 60s）：transport=tcp
-        # 时由真实的 TcpGatewayReloader 提供；stdio 下没有 RPC 落点，设了路径会启动即失败。
-        # 默认不注册，也不会读写任何网关配置文件（尤其不会碰操作者默认配置）。
+        # 是否把本轮租约 URL 写进网关的 MCP 条目并 reload（先写条目、再 reload）。
+        # 隔离部署使用 control-url/token 走 Hermes bridge 内网控制面；不共享配置卷、不接 Docker socket。
+        # gateway-config-path 仅保留给旧的本地 stdio 形态，不能与 control-url 同时配置。
         # 开启但本轮没有 ACTIVE binding 时清除条目（fail-closed），不回退旧 URL。
         configure-gateway: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONFIGURE_GATEWAY:false}
+        control-url: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_URL:}
+        control-token: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_TOKEN:}
+        control-timeout-seconds: ${APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_TIMEOUT_SECONDS:60}
       # 用户×项目隔离的执行单元：每个 (tenant, project, actor) 一个独立网关子进程 + 一份私有 profile 副本。
       # 默认关闭；关闭时装配仍是单进程形状（一个网关、一个 MCP 条目、一个许可），行为与之前一致。
       # 开启后：base-profile（必须有 config.yaml 与 .env，常规文件、不跟随符号链接）必填，root 必填，
@@ -97,6 +96,11 @@ app:
     # 私有 MCP 端点。默认关闭；lease 是第二条路径，只接受不可猜的 lease id（真实 grant token 只在内存）。
     mcp:
       enabled: ${APP_ASSISTANT_MCP_ENABLED:false}
+      query:
+        enabled: ${APP_ASSISTANT_MCP_QUERY_ENABLED:false}
+        ttl-seconds: ${APP_ASSISTANT_MCP_QUERY_TTL_SECONDS:120}
+        capacity: ${APP_ASSISTANT_MCP_QUERY_CAPACITY:256}
+        public-base-url: ${APP_ASSISTANT_MCP_QUERY_PUBLIC_BASE_URL:}
       lease:
         enabled: ${APP_ASSISTANT_MCP_LEASE_ENABLED:false}
         ttl-seconds: ${APP_ASSISTANT_MCP_LEASE_TTL_SECONDS:300}

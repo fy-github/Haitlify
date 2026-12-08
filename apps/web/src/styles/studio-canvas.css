@@ -52,6 +52,12 @@
   grid-template-columns: minmax(0, 1fr) var(--inspector-panel-width);
 }
 
+/* Global assistant dock: wider than the legacy inspector, still bounded so the
+   business workspace keeps the majority of the row. */
+.studio-app-shell.has-inspector .studio-app-shell__workspace:has(> .studio-app-shell__inspector > .assistant-panel) {
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 27vw, 400px);
+}
+
 .studio-app-shell__canvas,
 .studio-app-shell__inspector {
   min-width: 0;

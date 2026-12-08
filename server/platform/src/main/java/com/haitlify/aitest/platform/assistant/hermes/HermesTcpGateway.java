@@ -351,7 +351,10 @@ public class HermesTcpGateway implements HermesGateway {
         }
         Socket fresh = new Socket();
         fresh.connect(new InetSocketAddress(host, port), (int) Math.min(5000, timeout.toMillis()));
-        fresh.setSoTimeout((int) timeout.toMillis());
+        // This is a persistent transport.  The reader must stay blocked while the
+        // bridge is idle; each RPC already has its own future.get budget below.
+        // A finite socket timeout would kill the whole connection between turns.
+        fresh.setSoTimeout(0);
         this.socket = fresh;
         this.writer = new BufferedWriter(new OutputStreamWriter(fresh.getOutputStream(), StandardCharsets.UTF_8));
         BufferedReader reader = new BufferedReader(new InputStreamReader(fresh.getInputStream(), StandardCharsets.UTF_8));
@@ -629,7 +632,6 @@ public class HermesTcpGateway implements HermesGateway {
             unavailable = true;
             throw new IllegalStateException("Hermes 执行单元不可达：" + ex.getMessage(), ex);
         }
-        raiseIdleReadTimeout(callTimeout);
         long id = ids.incrementAndGet();
         ObjectNode request = objectMapper.createObjectNode();
         request.put("jsonrpc", "2.0");
@@ -657,21 +659,6 @@ public class HermesTcpGateway implements HermesGateway {
         }
     }
 
-    /** 只抬不降：把 socket 的空闲读超时放到本次调用预算之上。 */
-    private void raiseIdleReadTimeout(Duration callTimeout) {
-        Socket current = socket;
-        if (current == null || callTimeout == null) {
-            return;
-        }
-        try {
-            int wanted = (int) Math.min(Integer.MAX_VALUE, callTimeout.toMillis());
-            if (wanted > current.getSoTimeout()) {
-                current.setSoTimeout(wanted);
-            }
-        } catch (IOException | RuntimeException ignored) {
-            // 抬不上去就沿用原超时：调用方仍有 future.get 的硬预算。
-        }
-    }
 
     private synchronized void closeSocket() {
         try {

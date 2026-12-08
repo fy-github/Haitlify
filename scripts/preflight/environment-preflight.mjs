@@ -97,6 +97,14 @@ const ALLOWED_ENVIRONMENT_KEYS = new Map([
     // Hermes 执行单元（独立容器）：平台用 TCP JSON-RPC 连它，不拿 docker socket。
     'APP_ASSISTANT_HERMES_ENABLED', 'APP_ASSISTANT_HERMES_TRANSPORT',
     'APP_ASSISTANT_HERMES_HOST', 'APP_ASSISTANT_HERMES_PORT',
+    'APP_ASSISTANT_CONVERSATION_ENABLED',
+    'APP_ASSISTANT_MCP_QUERY_ENABLED', 'APP_ASSISTANT_MCP_QUERY_TTL_SECONDS',
+    'APP_ASSISTANT_MCP_QUERY_CAPACITY', 'APP_ASSISTANT_MCP_QUERY_PUBLIC_BASE_URL',
+    'APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONFIGURE_GATEWAY',
+    'APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_URL', 'APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_TOKEN',
+    // 一轮真实链路的预算：MCP 发现 + 模型推理 + 工具调用 + 二次推理远超默认 60s。
+    // 只放行「回复预算」这一个调优键；不引入任何绕过校验的开关。
+    'APP_ASSISTANT_CONVERSATION_REPLY_TIMEOUT_SECONDS',
   ])],
   ['web-runner', new Set([
     'APP_WEB_AUTOMATION_RUNNER_PORT', 'APP_WEB_AUTOMATION_RUNNER_HOST',
@@ -111,7 +119,8 @@ const ALLOWED_ENVIRONMENT_KEYS = new Map([
   ])],
   ['web', new Set([])],
   ['hermes', new Set([
-    'HERMES_HOME', 'HERMES_BRIDGE_HOST', 'HERMES_BRIDGE_PORT', 'HERMES_GATEWAY_CMD',
+    'HERMES_HOME', 'HERMES_BRIDGE_HOST', 'HERMES_BRIDGE_PORT', 'HERMES_CONTROL_HOST', 'HERMES_CONTROL_PORT',
+    'HERMES_CONTROL_TOKEN', 'HERMES_GATEWAY_CMD', 'OPENAI_API_KEY', 'OPENAI_BASE_URL',
   ])],
 ])
 // 出站开关键（Runner 侧「未设置即开启」语义）：compose 与构建文件都要求它们被显式关闭，
@@ -589,6 +598,7 @@ function parseArgs(argv) {
   const [mode = 'check', ...rest] = argv
   const opts = {
     mode,
+    profile: 'full',
     composeFile: DEFAULT_COMPOSE,
     envFile: DEFAULT_ENV_FILE,
     out: DEFAULT_OUT,
@@ -606,6 +616,7 @@ function parseArgs(argv) {
       return rest[i]
     }
     if (arg === '--compose') opts.composeFile = next()
+    else if (arg === '--profile') opts.profile = next()
     else if (arg === '--env-file') opts.envFile = next()
     else if (arg === '--out') opts.out = next()
     else if (arg === '--allow-mount-prefix') opts.allowMountPrefixes.push(path.resolve(next()))
@@ -615,6 +626,8 @@ function parseArgs(argv) {
     else if (arg === '--json') opts.json = true
     else throw new Error(`未知参数: ${arg}`)
   }
+  if (!['full', 'query-gate'].includes(opts.profile)) throw new Error(`未知预检 profile: ${opts.profile}`)
+  if (opts.profile === 'query-gate' && opts.allowMountPrefixes.length) throw new Error('query-gate 不允许放行宿主挂载前缀')
   return opts
 }
 
@@ -2240,6 +2253,14 @@ function collectCopiedEntrypoints(dockerfileText, contextDir, composeBuildArgs =
 }
 
 function checkResolved(opts, resolved, envFileValues, mechanismView) {
+  // Deployment policy, NOT Compose profiles (those remain forbidden). Reuse every
+  // isolation check; only the declared service set and exact resource namespace differ.
+  const queryGate = opts.profile === 'query-gate'
+  const EXPECTED_PROJECT = queryGate ? 'haitlify-isolated-query-gate' : 'haitlify-isolated'
+  const EXPECTED_IDENTIFIER_PREFIX = EXPECTED_PROJECT
+  const EXPECTED_SERVICES = new Set(queryGate ? ['mysql', 'platform', 'hermes'] : ['mysql', 'platform', 'web-runner', 'web', 'hermes'])
+  const resultFilename = queryGate ? 'query-gate-preflight.json' : 'isolated-preflight.json'
+  const PREFLIGHT_RESULT_MOUNT_TARGET = `/app/preflight/${resultFilename}`
   const checks = []
   const record = (id, status, detail) => checks.push({ id, status, detail: sanitizeDetail(detail) })
   const composeDir = path.dirname(path.resolve(REPO_ROOT, opts.composeFile))
@@ -2252,6 +2273,56 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
   }
 
   const services = resolved.services ?? {}
+  if (queryGate) {
+    const problems = []
+    const env = services.platform?.environment ?? {}
+    for (const name of EXPECTED_SERVICES) {
+      if (services[name]?.container_name !== `${EXPECTED_PROJECT}-${name}`) problems.push(`${name} 必须使用精确 query-gate 容器名`)
+    }
+    for (const key of ['mysql-data', 'hermes-state']) {
+      if (resolved.volumes?.[key]?.name !== `${EXPECTED_PROJECT}-${key}`) problems.push(`${key} 必须使用精确 query-gate 卷名`)
+    }
+    if (Object.keys(resolved.volumes ?? {}).some(key => !['mysql-data', 'hermes-state'].includes(key))) problems.push('不允许额外卷')
+    if (resolved.networks?.default?.name !== `${EXPECTED_PROJECT}-net` || Object.keys(resolved.networks ?? {}).length !== 1) problems.push('必须使用唯一 query-gate 网络')
+    if (!/^jdbc:mysql:\/\/mysql:3306\/haitlify_isolated(?:\?|$)/.test(String(env.APP_DB_URL ?? ''))) problems.push('APP_DB_URL 必须指向 mysql:3306/haitlify_isolated')
+    if (services.mysql?.environment?.MYSQL_DATABASE !== EXPECTED_DB_NAME) problems.push('必须声明隔离数据库')
+    if (env.APP_ENV_PREFLIGHT_RESULT !== PREFLIGHT_RESULT_MOUNT_TARGET) problems.push('必须声明 query-gate 预检结果路径')
+    // 回复预算只允许在「一轮真实链路够用、又不至于挂死」的区间内调整：
+    // 未设置走产品默认；显式设置必须是 30..600 的整数（更大的值会掩盖上游卡死）。
+    const replyBudget = String(env.APP_ASSISTANT_CONVERSATION_REPLY_TIMEOUT_SECONDS ?? '').trim()
+    if (replyBudget !== '' && (!/^\d{1,4}$/.test(replyBudget)
+        || Number(replyBudget) < 30 || Number(replyBudget) > 600)) {
+      problems.push(`APP_ASSISTANT_CONVERSATION_REPLY_TIMEOUT_SECONDS 必须是 30..600 的整数（发现 '${replyBudget}'）`)
+    }
+    // 模型端点只允许来自私有 env（compose 里不得出现具体地址），且必须是 http(s) 的 /v1 基址。
+    const modelBase = String(services.hermes?.environment?.OPENAI_BASE_URL ?? '')
+    if (!/^https?:\/\/[^\s]+$/.test(modelBase) || !/\/v1\/?$/.test(modelBase)) {
+      problems.push(`Hermes OPENAI_BASE_URL 必须是 http(s) 且以 /v1 结尾的私有地址（发现 '${modelBase}'）`)
+    }
+    if (env.APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONFIGURE_GATEWAY !== 'true') problems.push('query-gate 必须开启 Hermes MCP 控制面')
+    if (env.APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_URL !== 'http://hermes:9421') problems.push('Hermes 控制面 URL 必须精确为 http://hermes:9421')
+    const controlToken = String(env.APP_ASSISTANT_CONVERSATION_MCP_LEASE_CONTROL_TOKEN ?? '')
+    const hermesToken = String(services.hermes?.environment?.HERMES_CONTROL_TOKEN ?? '')
+    if (controlToken.length < 32 || PLACEHOLDER_VALUE.test(controlToken)) problems.push('platform Hermes 控制面 token 缺失/占位/过短')
+    if (hermesToken.length < 32 || PLACEHOLDER_VALUE.test(hermesToken)) problems.push('hermes 控制面 token 缺失/占位/过短')
+    if (!controlToken || controlToken !== hermesToken) problems.push('platform 与 hermes 控制面 token 必须一致')
+    if (services.hermes?.environment?.HERMES_CONTROL_HOST !== '0.0.0.0' || String(services.hermes?.environment?.HERMES_CONTROL_PORT) !== '9421') problems.push('hermes 必须在容器内监听控制面 0.0.0.0:9421')
+    const mounts = services.platform?.volumes ?? []
+    if (mounts.length !== 1 || mounts[0].type !== 'bind' || path.resolve(composeDir, mounts[0].source ?? '') !== path.join(composeDir, '.preflight', resultFilename)
+        || mounts[0].target !== PREFLIGHT_RESULT_MOUNT_TARGET || mounts[0].read_only !== true) problems.push('platform 必须且只能只读挂载 query-gate 预检结果')
+    for (const [service, key] of [['mysql', 'MYSQL_ROOT_PASSWORD'], ['mysql', 'MYSQL_PASSWORD'], ['platform', 'APP_DB_PASSWORD'], ['platform', 'APP_SECRET_KEY']]) {
+      const value = String(services[service]?.environment?.[key] ?? '')
+      if (value.length < 16 || PLACEHOLDER_VALUE.test(value)) problems.push(`${service}.${key} 缺失/占位/过短`)
+    }
+    if (!/^eclipse-temurin@sha256:[0-9a-f]{64}$/.test(String(services.platform?.build?.args?.JAVA_BASE_IMAGE ?? ''))) problems.push('Java 基础镜像必须固定 eclipse-temurin digest')
+    // Hermes 基础镜像必须是「不可漂移」的引用：digest，或明确的本地构建标签 `:local`
+    //（本地镜像无法用 repo@digest 解析——docker 会去 registry 拉取）。禁止 latest/浮动 tag。
+    const hermesBase = String(services.hermes?.build?.args?.HERMES_BASE_IMAGE ?? '')
+    if (!/^.+@sha256:[0-9a-f]{64}$/.test(hermesBase) && !/^[A-Za-z0-9][A-Za-z0-9._/-]*:local$/.test(hermesBase)) {
+      problems.push('Hermes 基础镜像必须固定 digest 或本地 :local 构建标签')
+    }
+    record('query-gate-contract', problems.length ? 'FAIL' : 'PASS', problems.length ? problems.join('；') : 'query-gate 精确资源身份、数据库、必需凭据和只读预检结果绑定满足')
+  }
   const identifierProblems = []
   const lowerServiceNames = new Map()
   for (const name of Object.keys(services)) {
@@ -2370,7 +2441,11 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
   // 本检查会空洞通过 ⇒ 两个开关都要求显式声明且恰为小写 false，并要求 web-runner 服务存在（见 required-services）。
   const egressProblems = []
   const runnerService = services['web-runner']
-  if (!runnerService) {
+  if (queryGate) {
+    if (runnerService || services.web) egressProblems.push('query-gate 禁止 web / web-runner')
+    if (services.platform?.environment?.APP_WEB_AUTOMATION_RUNNER_ENABLED !== 'false') egressProblems.push('query-gate 必须显式禁用 Runner（false）')
+    if ('APP_WEB_AUTOMATION_RUNNER_BASE_URL' in (services.platform?.environment ?? {})) egressProblems.push('query-gate 不允许 Runner URL')
+  } else if (!runnerService) {
     // 第十七轮复核：服务缺失时不能只靠 required-services 兜底——本项自身也必须判 FAIL，
     // 否则它会打印「两个出站开关都已显式关闭」这种无承载者的肯定结论。
     egressProblems.push('web-runner 服务不存在：无法断言出站开关状态（针对缺失服务的性质不成立）')
@@ -2384,7 +2459,7 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
       }
     }
   }
-  record('runner-egress-policy', egressProblems.length ? 'FAIL' : 'PASS', egressProblems.length ? egressProblems.join('；') : 'Runner 两个出站开关（本地网络访问、登录发现私网放行）在栈定义里都显式关闭（恰为 false），不会因删行/大小写/其它取值静默放宽出站范围')
+  record('runner-egress-policy', egressProblems.length ? 'FAIL' : 'PASS', egressProblems.length ? egressProblems.join('；') : queryGate ? 'query-gate 无 web/web-runner；平台 Runner 显式 false' : 'Runner 两个出站开关（本地网络访问、登录发现私网放行）在栈定义里都显式关闭（恰为 false），不会因删行/大小写/其它取值静默放宽出站范围')
   // 第十六轮复核：删除整个 web-runner 服务后，上面那条检查会因服务不存在而空洞通过（并打印「已显式关闭」）。
   // 因此这里统一要求预期服务集合必须齐全——服务不被声明时，绑定在它上面的任何性质都不该被宣称成立。
   const missingServices = [...EXPECTED_SERVICES].filter((name) => !services[name])
@@ -2479,7 +2554,7 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
       if (type === 'bind') {
         const resolvedSource = path.resolve(composeDir, source)
         // 唯一的例外：预检结果只读挂载（compose 文件同级 .preflight/ 下的固定文件名 + 固定目标 + read_only）。
-        const isPreflightResultMount = resolvedSource === path.join(composeDir, '.preflight', 'isolated-preflight.json')
+        const isPreflightResultMount = resolvedSource === path.join(composeDir, '.preflight', resultFilename)
           && mount.target === PREFLIGHT_RESULT_MOUNT_TARGET
           && mount.read_only === true
         if (isPreflightResultMount) {
@@ -2975,7 +3050,8 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
   if (!platform) guardProblems.push('缺少 platform 服务')
   else {
     const env = platform.environment ?? {}
-    if (env.APP_ENV_ID !== EXPECTED_PROJECT) guardProblems.push(`platform 未声明 APP_ENV_ID=${EXPECTED_PROJECT}`)
+    // Both policies use the unchanged service-side isolation guard and database contract.
+    if (env.APP_ENV_ID !== 'haitlify-isolated') guardProblems.push('platform 未声明 APP_ENV_ID=haitlify-isolated')
     if (!('APP_ENV_PREFLIGHT_HASH' in env)) {
       guardProblems.push('platform 未声明 APP_ENV_PREFLIGHT_HASH（启动保护所需）')
     } else if (String(env.APP_ENV_PREFLIGHT_HASH ?? '') !== '') {
@@ -2986,15 +3062,17 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
   }
   record('service-startup-guard', guardProblems.length ? 'FAIL' : 'PASS', guardProblems.length ? guardProblems.join('；') : 'platform 声明了环境标识，且预检哈希只允许由启动入口注入')
 
+  const requiredSecretVars = resolved.name === 'haitlify-isolated-query-gate'
+    ? [...REQUIRED_SECRET_VARS, 'HAITLIFY_HERMES_CONTROL_TOKEN'] : REQUIRED_SECRET_VARS
   const secretChecks = []
-  for (const key of REQUIRED_SECRET_VARS) {
+  for (const key of requiredSecretVars) {
     const value = envFileValues[key]
     if (!value) secretChecks.push(`${key} 缺失`)
     else if (PLACEHOLDER_VALUE.test(value)) secretChecks.push(`${key} 仍是占位值`)
     else if (value.length < 16) secretChecks.push(`${key} 长度不足 16`)
   }
   if (opts.requireSecrets) {
-    record('required-secrets', secretChecks.length ? 'FAIL' : 'PASS', secretChecks.length ? secretChecks.join('；') : `${REQUIRED_SECRET_VARS.length} 项必需凭据均已配置且非占位`)
+    record('required-secrets', secretChecks.length ? 'FAIL' : 'PASS', secretChecks.length ? secretChecks.join('；') : `${requiredSecretVars.length} 项必需凭据均已配置且非占位`)
   } else if (secretChecks.length) {
     record('required-secrets', 'WARN', `${secretChecks.join('；')}（未启用 --require-secrets，仅记录）`)
   } else {
@@ -3293,6 +3371,7 @@ function main() {
     composeFile: rel(opts.composeFile),
     envFile: rel(opts.envFile),
     project: resolved.name,
+    profile: opts.profile,
     resolvedConfigHash: hash,
     verdict,
     checks,

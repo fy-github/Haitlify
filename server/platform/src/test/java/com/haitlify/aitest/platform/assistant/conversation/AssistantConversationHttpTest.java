@@ -250,6 +250,115 @@ class AssistantConversationHttpTest {
             .andExpect(jsonPath("$.messages[0].text").value("第1问"));
     }
 
+    @Test
+    void historyExposesRequestIdOnlyForTheCurrentActorsOwnUserMessage() throws Exception {
+        String conversationId = createConversation(admin, projectId, "create-request-id");
+        long adminId = idOfUser(admin);
+        long editorId = idOfUser(editor);
+        Instant now = Instant.now();
+        jdbc.update("insert into assistant_conversation_messages(id,conversation_id,actor_id,request_id,role,body_text,"
+                + "state,turn_id,created_at,updated_at) values (?,?,?,?,'USER',?,'UNKNOWN',?,?,?)",
+            UUID.randomUUID().toString(), conversationId, adminId, "owner-request", "自己的原文", "owner-turn", now, now);
+        jdbc.update("insert into assistant_conversation_messages(id,conversation_id,actor_id,request_id,role,body_text,"
+                + "state,turn_id,created_at,updated_at) values (?,?,?,?,'ASSISTANT',?,'COMPLETED',?,?,?)",
+            UUID.randomUUID().toString(), conversationId, adminId, "runtime-token", "助手文本", "", now.plusMillis(1), now.plusMillis(1));
+        assertThat(jdbc.update("insert into assistant_conversation_messages(id,conversation_id,actor_id,request_id,role,body_text,"
+                + "state,turn_id,created_at,updated_at) values (?,?,?,?,'USER',?,'UNKNOWN',?,?,?)",
+            UUID.randomUUID().toString(), conversationId, editorId, "foreign-message-key", "非本人消息", "foreign-turn",
+            now.plusMillis(2), now.plusMillis(2))).isEqualTo(1);
+
+        MvcResult result = mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversationId).with(user(admin)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.messages[0].requestId").value("owner-request"))
+            .andExpect(jsonPath("$.messages[1].requestId").doesNotExist())
+            .andExpect(jsonPath("$.messages[2].requestId").doesNotExist()).andReturn();
+        assertThat(read(result).path("messages").get(1).has("requestId")).isFalse();
+        assertThat(read(result).path("messages").get(2).has("requestId")).isFalse();
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("runtime-token", "foreign-message-key",
+            "actorId", "tenantId", "storedSessionId", "upstreamTurnRef");
+    }
+
+    @Test
+    void adminCannotListOrReadAnotherActorsConversationAcrossProjectAndTenant() throws Exception {
+        String foreignConversation = createConversation(editor, foreignProjectId, "foreign-request");
+
+        mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                .param("projectId", String.valueOf(foreignProjectId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.total").value(0));
+
+        mockMvc.perform(get("/api/assistant/conversations/{id}/messages", foreignConversation).with(user(admin)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void adminListsOnlyOwnConversationsInEachProjectAndCurrentTenant() throws Exception {
+        long secondProject = seedProject(admin + "-second", tenantId);
+        String ownFirst = createConversation(admin, projectId, "same-request");
+        String ownSecond = createConversation(admin, secondProject, "same-request");
+        String ownForeignTenant = createConversation(admin, foreignProjectId, "same-request");
+        join(tenantId, projectId, editor);
+        String othersSameProject = createConversation(editor, projectId, "other-owner");
+        for (var entry : Map.of(projectId, ownFirst, secondProject, ownSecond, foreignProjectId, ownForeignTenant).entrySet()) {
+            mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                    .param("projectId", String.valueOf(entry.getKey())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.conversations[0].conversationId").value(entry.getValue()));
+        }
+        mockMvc.perform(get("/api/assistant/conversations/{id}/messages", othersSameProject).with(user(admin)))
+            .andExpect(status().isNotFound());
+        assertThat(jdbc.update("update assistant_conversations set tenant_id=? where id=?",
+            tenantId, ownForeignTenant)).isEqualTo(1);
+        mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                .param("projectId", String.valueOf(foreignProjectId)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        assertThat(STUB.submits()).isZero();
+        assertThat(STUB.creates()).isZero();
+    }
+
+    // --- 10b) 会话列表：当前 actor + project 隔离、稳定分页 -------------------
+
+    @Test
+    void conversationListIsScopedAndOmitsServerOnlyIdentity() throws Exception {
+        String first = createConversation(admin, projectId, "list-1");
+        Thread.sleep(2);
+        String second = createConversation(admin, projectId, "list-2");
+        String foreign = createConversation(editor, foreignProjectId, "list-foreign");
+
+        mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                .param("projectId", String.valueOf(projectId)).param("limit", "1").param("offset", "0"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.projectId").value(projectId))
+            .andExpect(jsonPath("$.limit").value(1))
+            .andExpect(jsonPath("$.offset").value(0))
+            .andExpect(jsonPath("$.total").value(2))
+            .andExpect(jsonPath("$.conversations.length()").value(1))
+            .andExpect(jsonPath("$.conversations[0].conversationId").value(second))
+            .andExpect(jsonPath("$.conversations[0].projectId").value(projectId))
+            .andExpect(jsonPath("$.conversations[0].storedSessionId").doesNotExist())
+            .andExpect(jsonPath("$.conversations[0].requestId").doesNotExist())
+            .andExpect(jsonPath("$.conversations[0].actorId").doesNotExist())
+            .andExpect(jsonPath("$.conversations[0].tenantId").doesNotExist());
+
+        mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                .param("projectId", String.valueOf(projectId)).param("limit", "1").param("offset", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.conversations[0].conversationId").value(first));
+
+        mockMvc.perform(get("/api/assistant/conversations").with(user(editor))
+                .param("projectId", String.valueOf(foreignProjectId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.total").value(1))
+            .andExpect(jsonPath("$.conversations[0].conversationId").value(foreign));
+    }
+
+    @Test
+    void conversationListRejectsInvalidPaginationInsteadOfSilentlyChangingIt() throws Exception {
+        mockMvc.perform(get("/api/assistant/conversations").with(user(admin))
+                .param("projectId", String.valueOf(projectId)).param("limit", "0"))
+            .andExpect(status().isBadRequest());
+    }
+
     // --- 11) 同一对话的多轮：复用同一 live 会话 ------------------------------
 
     @Test

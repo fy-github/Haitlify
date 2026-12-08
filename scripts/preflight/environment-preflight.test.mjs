@@ -374,6 +374,9 @@ test('通过：同号 TCP/UDP 发布不算端口冲突', () => {
 test('通过：非 loopback 主机配非旧栈端口不触发聚合规则', () => {
   const dir = makeRepo()
   const file = writeVariant(dir, 'host-no-legacy-port', baselineCompose()
+    // This fixture isolates a non-legacy port. The query callback added to the
+    // baseline contains 8080, which deliberately triggers service aggregation.
+    .replace(/      APP_ASSISTANT_MCP_QUERY_PUBLIC_BASE_URL:.*\n/, '')
     .replace('http://web-runner:9323', 'http://host.docker.internal:9323'))
   const result = check(dir, file)
   assert.equal(result.status, 0, `期望 PASS(0)，实际 ${result.status}\n${result.stdout}`)

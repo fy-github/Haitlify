@@ -37,6 +37,29 @@ public class McpSecurityConfiguration {
         return new McpEndpoint(enabled, execution, tools);
     }
 
+    @Bean
+    ReadOnlyCaseCapabilityRegistry readOnlyCaseCapabilityRegistry(
+            org.springframework.beans.factory.ObjectProvider<Clock> clocks,
+            @org.springframework.beans.factory.annotation.Value("${app.assistant.mcp.query.ttl-seconds:120}") long ttlSeconds,
+            @org.springframework.beans.factory.annotation.Value("${app.assistant.mcp.query.capacity:256}") int capacity) {
+        return new ReadOnlyCaseCapabilityRegistry(capacity, clocks.getIfAvailable(Clock::systemUTC), Duration.ofSeconds(ttlSeconds));
+    }
+
+    @Bean
+    ReadOnlyCaseMcpEndpoint readOnlyCaseMcpEndpoint(
+            ReadOnlyCaseCapabilityRegistry capabilities, ReadOnlyCaseQueryService queries,
+            @org.springframework.beans.factory.annotation.Value("${app.assistant.mcp.query.enabled:false}") boolean enabled) {
+        return new ReadOnlyCaseMcpEndpoint(enabled, capabilities, queries);
+    }
+
+    @Bean
+    org.springframework.boot.web.servlet.FilterRegistrationBean<ReadOnlyCaseMcpEndpoint> readOnlyCaseMcpServletRegistration(
+            ReadOnlyCaseMcpEndpoint endpoint) {
+        var registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(endpoint);
+        registration.setEnabled(false);
+        return registration;
+    }
+
     /**
      * The lease registry only exists when the lease path is enabled. Nothing is created, and therefore
      * nothing can hold a grant token in memory, while {@code app.assistant.mcp.lease.enabled} is false.
@@ -78,6 +101,19 @@ public class McpSecurityConfiguration {
             }))
             .addFilterBefore(new McpLeaseEndpoint(leaseEnabled, registries.getIfAvailable(), endpoint),
                 SecurityContextHolderFilter.class);
+        return http.build();
+    }
+
+    @Bean
+    @Order(-102)
+    SecurityFilterChain readOnlyCaseMcpSecurityChain(HttpSecurity http, ReadOnlyCaseMcpEndpoint endpoint)
+            throws Exception {
+        harden(http.securityMatcher(request -> {
+            String context = request.getContextPath();
+            String uri = request.getRequestURI();
+            String path = context != null && !context.isEmpty() && uri.startsWith(context) ? uri.substring(context.length()) : uri;
+            return path.equals(ReadOnlyCaseMcpEndpoint.PATH) || path.startsWith(ReadOnlyCaseMcpEndpoint.PATH + "/");
+        })).addFilterBefore(endpoint, SecurityContextHolderFilter.class);
         return http.build();
     }
 
