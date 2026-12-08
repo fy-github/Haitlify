@@ -19,7 +19,7 @@
 ### H0 契约与最小实验
 
 - 追踪当前生产调用：`AssistantConversationGenerationService` 的会话 link / `WAITING_WORKER`，`GenerationExecutionCoordinator`、`WorkerPoolGateway`、`ExecutionBindingService`、`AssistantConversationLeaseProvisioner`、stdio/TCP 的固定版本能力。核对 Hermes 固定版本的实际协议/配置构造；不以现代官方接口代替固定版本。
-- 设计真实受控主机：从可信宿主派生 pool/slot/incarnation、generation/binding/leaseGeneration、actor/project、镜像与策略身份；定义 provision、双代理 configure/readback、一次 grant 接收、revoke、精确资源删除及删除后的读回/证据。主机控制面不得由浏览器或模型提供身份，平台容器不挂 Docker socket，不借用查询容器或操作者 profile。
+- 设计真实受控主机：从可信宿主派生 pool/slot/incarnation、generation/binding/leaseGeneration、actor/project、镜像与策略身份；定义 provision、双代理无能力 prepare/readback、唯一 grant 提交、双代理 activate/readback、revoke、精确资源删除及删除后的读回/证据。主机控制面不得由浏览器或模型提供身份，平台容器不挂 Docker socket，不借用查询容器或操作者 profile。
 - 定义持久 intent/outbox、事务边界和重启对账：外部 I/O 在 DB 提交后；丢 ACK、过期、身份不一致和 crash-left 均保留 UNKNOWN/QUARANTINED，不以容器退出、数据库标志或代理撤销代替物理清理。会话 requestId 与 generation requestId 不假设相同；grant 只签发一次。
 - 先核对目标 VM 的 SSH/空间/镜像/隔离网络和已有资源归属。`utmctl ip-address` 缺 guest agent 不是网络故障；以已知主机密钥的 SSH 连接和只读宿主观察为准。无需 VM 的源码契约和负向测试可先做。
 
@@ -28,8 +28,8 @@
 独立只读设计复核判 `CHANGES_REQUIRED`，指出以下三处生产者/消费者不相容。此处是待实现的契约决定，不代表已经改动协议、迁移或生产接线。
 
 1. **能力交接顺序。** 当前 `protocol.py` 的 edge `configure` 要求 capability，而 `GenerationExecutionCoordinator.configure` 在双端 configure/readback **后**才由 `ExecutionBindingService.issueGrant` 取得唯一原始 token，原顺序不可执行。采用两阶段协议目标：先由可信宿主以完整公开身份对两端执行无 token 的 `prepare/readback`，此时 edge 必须保持 `ready=false` 且拒绝业务请求；双端身份和策略精确一致、DB 中唯一 grant 已提交后，协调器只向该身份的两端各执行一次受控 `activate`/交接并精确读回 `ready=true`，**然后**允许本轮 Hermes 派发。这里的“两端各一次”共享同一笔已签发 grant，不能另行 `issueGrant`；原始 token 只经宿主可信控制通道传递，不写配置/日志/回执。任一阶段失败、部分成功或 ACK 丢失，先撤销已签发 grant、隔离并读回两端/物理资源；不重放不确定的交接。实现前用真实 edge 配对实验和 DB 状态测试证明 prepare 时无请求可过、激活前无派发；若固定协议无法实现两阶段，则重新审查顺序，不通过造第二张 grant 或假回执绕行。
-2. **完整资源清理。** 当前 `WorkerCleanupReceiptService.ResourceIdentities` 和 `V80` 只容纳单 containerId、networkId 与两个 absent 布尔值，无法表达拟建的 Worker、MCP edge、provider edge、网络和宿主控制资源。可信宿主在 provision 时封存资源清单（每项类型/完整 ID/标签、pool/slot/incarnation、owner、镜像/策略身份），在 allocation 时将 generation/binding/leaseGeneration 与该清单持久绑定，在 cleanup 请求时附上 cleanupEpoch；这些身份不能在创建资源时凭空预填。清理时逐项删除并从宿主再次查询确实消失。新版本回执/verifier 与**新增迁移**须绑定清单摘要和每项删除读回，不改写 V80；任何项缺失、标识不匹配或无法验证均保留 `UNKNOWN`/`QUARANTINED`，不能提交 CLEANED、释放单元或复用。现有 `provisioner.py cleanup --dry-run` 只校验 pool/slot/incarnation，不能充当此清理证明。宿主控制 socket/目录若在该生命周期内创建，也须列入资源清单与验证，不以布尔值概括。
-3. **任务轮来源与唯一 grant 消费。** R2-A 在 `assistant_conversation_generation_requests` 中存公开 `(conversationId, requestId) → generationId`，而 generation 自用另一 requestId；当前 `AssistantConversationService` 只接受普通文本/`QUERY_CASES`，`AssistantConversationLeaseProvisioner.arm` 按文本轮 requestId 查 generation 且另行签发 grant，不能原样作为生成任务消费者。新任务入口必须持久绑定指定 message/turn 到该 link、generation、actor/project/tenant、binding、授权单元和不可变草稿 revision；发送方按 link 查 generation，不再假定两个 requestId 相等。授权协调器是**唯一** grant 签发者；会话侧仅消费已经提交、按本轮绑定且范围有效的一次 capability/不透明 lease，不调用第二次 `issueGrant`。普通聊天与只读查询仍按现有隔离路径；任务型调用在未就绪、无链接或任何归属不一致时不发无工具 Hermes 请求。终态必须由同一 generation 的 MCP 草稿写入及不可变版本回读成立，文本 `COMPLETED` 不证明草稿成功。
+2. **完整资源清理。** 当前 `WorkerCleanupReceiptService.ResourceIdentities` 和 `V80` 只容纳单 containerId、networkId 与两个 absent 布尔值，无法表达拟建的 Worker、MCP edge、provider edge、网络和宿主控制资源。可信宿主在 provision 时封存资源清单（每项类型/完整 ID/标签、pool/slot/incarnation、owner、镜像/策略身份），在 allocation 时将 generation/binding/leaseGeneration 与该清单持久绑定，在 cleanup 请求时附上 cleanupEpoch；这些身份不能在创建资源时凭空预填。清理时逐项删除并从宿主再次查询确实消失。新版本回执/verifier 与**新增迁移**须绑定清单摘要和每项删除读回，不改写 V80；任何项缺失、标识不匹配或无法验证均保留 `UNKNOWN`/`QUARANTINED`，不能提交 CLEANED、释放单元或复用。现有 `provisioner.py cleanup --dry-run` 还校验资源类型、完整 ID 和标签，但没有真实删除和删除后读回，不能充当清理证明。宿主控制 socket/目录若在该生命周期内创建，也须列入资源清单与验证，不以布尔值概括。H1/H2 仅可接入新的完整清单 verifier；旧单容器回执路径在新 Worker 拓扑下必须拒绝，不能作为释放单元的旁路。
+3. **任务轮来源与唯一 grant 消费。** R2-A 在 `assistant_conversation_generation_requests` 中存公开 `(conversationId, requestId) → generationId`，而 generation 自用另一 requestId；当前 `AssistantConversationService` 只接受普通文本/`QUERY_CASES`，`AssistantConversationLeaseProvisioner.arm` 按文本轮 requestId 查 generation 且另行签发 grant，不能原样作为生成任务消费者。任务入口先持久绑定指定 message/turn 与 link、generation、actor/project/tenant；binding/授权单元在分配后关联，不可变草稿 revision 只在真实工具写入并回读后关联，不要求受理时已有这些实体。发送方按 link 查 generation，不再假定两个 requestId 相等。授权协调器是**唯一** grant 签发者；会话侧仅消费已经提交、按本轮绑定且范围有效的一次 capability/不透明 lease，不调用第二次 `issueGrant`。普通聊天与只读查询仍按现有隔离路径；任务型调用在未就绪、无链接或任何归属不一致时不发无工具 Hermes 请求。终态必须由同一 generation 的 MCP 草稿写入及不可变版本回读成立，文本 `COMPLETED` 不证明草稿成功。
 
 上述三项先在 H0 做普通成功路径和失败补偿的生产者→消费者表、迁移/兼容性评审与源码契约测试；独立复核将 H0 判为可实现后才进入 H1 写入/真实主机 Gate。
 
@@ -43,6 +43,8 @@
 | 撤权/清理 | 宿主按 owner/incarnation 和 cleanupEpoch 清点全量资源；可信 verifier 对每项删除后读回 | 撤销能力与两个 edge 后删除三容器、网络及归属控制资源；完整回执与单元释放同事务 | 任一资源未证实消失则 `UNKNOWN`/`QUARANTINED`，禁止复用 |
 
 此表描述目标协议，不是当前已实现的状态机；正式字段、迁移及幂等序列要由 H0 契约测试收敛。两端 capability 的消费动作虽各执行一次，但必须引用同一已提交 grant，不能把它们误解为一次网络发送或两张 grant。
+
+修订后的 H0 契约经新一轮独立只读复核判 `READY_FOR_IMPLEMENTATION`，仅限设计可实施性；prepare/activate、完整清单回执和任务轮接线仍未实现。H1 实测需证明 binding TTL 内能完成真实模型与工具写入；超时不得虚报草稿成功。
 
 ### H0 只读现场核对回执（未进入 H1）
 
