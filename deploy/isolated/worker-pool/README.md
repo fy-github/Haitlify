@@ -32,7 +32,29 @@ start, inspect/readback, firewall application and durable cleanup are intentiona
 not executable in this slice. The supplied inventory is a dry-run fixture, not
 trusted runtime inventory. The placeholder image digests are not available images.
 
-## New configure protocol (application-owned, not Hermes)
+## Edge control protocol (application-owned, not Hermes)
+
+New Worker edges must use two phases on the trusted host-only control socket:
+`prepare` with the seven public identity fields (no capability) returns an exact
+identity readback with `ready=false`; data requests remain denied. Only after the
+single grant is durably committed may the host send `activate` with that same
+identity and the capability. It must compare both the activate ACK and a separate
+status readback (`ready=true`) for **each** edge before admitting a worker turn.
+An uncertain or partial result requires revocation and quarantine, not a blind
+activate retry. Either a prepared or active edge can be revoked using its exact
+public identity; a revoked incarnation cannot be prepared or activated again.
+The CLI accepts `{"op":"prepare","expected":{...}}` and
+`{"op":"activate","expected":{...},"capability":"..."}` via stdin. Ellipses
+are explanatory, not literal values; capability never appears in receipts.
+
+The one-step `configure` request below remains available **only with
+`--local-test`** (loopback listener and upstream). Production edge processes,
+including `--internal-test`, reject it; that mode is not an authorization
+bypass for the new Worker. Existing local test fixtures still use `configure`
+to cover the older edge protocol. Neither phase constitutes a production host
+adapter, a committed grant, or evidence of physical cleanup.
+
+### Legacy local-test configure
 
 Send on the trusted edge Unix socket:
 

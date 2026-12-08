@@ -332,11 +332,15 @@ def serve(args):
                     raise Rejected('lock deadline')
                 try:
                     remaining(deadline)  # Acquiring a lock is not permission for a late commit.
-                    if op in ('configure', 'revoke') and (
+                    if op in ('configure', 'prepare', 'activate', 'revoke') and (
                             type(message.get('role')) is not str or message['role'] != args.role):
                         raise Rejected('control role mismatch')
-                    if op == 'configure' and set(message) == {'op','role','config'}:
+                    if args.local_test and op == 'configure' and set(message) == {'op','role','config'}:
                         lease.configure(message['config'])
+                    elif op == 'prepare' and set(message) == {'op','role','expected'}:
+                        lease.prepare(message['expected'])
+                    elif op == 'activate' and set(message) == {'op','role','expected','capability'}:
+                        lease.activate(message['expected'], message['capability'])
                     elif op == 'revoke' and set(message) == {'op','role','incarnation','expected'}:
                         expected = message['expected']
                         if (not isinstance(expected, dict) or type(message['incarnation']) is not str
