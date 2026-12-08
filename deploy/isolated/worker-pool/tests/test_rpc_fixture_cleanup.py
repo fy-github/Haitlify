@@ -2,6 +2,7 @@
 import importlib.util
 import os
 import pathlib
+import sys
 import tempfile
 from worker_test_paths import scratch_root
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 
 POOL = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(POOL))
 FIXTURE = POOL / 'tests' / 'rpc_agent_fixture.py'
 
 
