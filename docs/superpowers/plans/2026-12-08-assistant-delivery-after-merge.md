@@ -44,7 +44,14 @@
 
 此表描述目标协议，不是当前已实现的状态机；正式字段、迁移及幂等序列要由 H0 契约测试收敛。两端 capability 的消费动作虽各执行一次，但必须引用同一已提交 grant，不能把它们误解为一次网络发送或两张 grant。
 
-修订后的 H0 契约经新一轮独立只读复核判 `READY_FOR_IMPLEMENTATION`，仅限设计可实施性；prepare/activate、完整清单回执和任务轮接线仍未实现。H1 实测需证明 binding TTL 内能完成真实模型与工具写入；超时不得虚报草稿成功。
+修订后的 H0 契约经新一轮独立只读复核判 `READY_FOR_IMPLEMENTATION`，仅限设计可实施性；完整清单回执和任务轮接线仍未实现。H1 实测需证明 binding TTL 内能完成真实模型与工具写入；超时不得虚报草稿成功。
+
+### H0 两阶段 edge 协议检查点（本地通过，非生产验收）
+
+- `protocol.py` 增加单次 `prepare(public)` → `activate(public, capability)`；准备态仍 `ready=false`，旧的 `configure` 不可覆盖已准备的身份，准备态与激活态均可按完整身份撤销。`edge.py` 的宿主控制 socket 增加精确 `prepare/activate` 操作；`provisioner.py` 对两种操作分别核对 ACK 与独立 status，原始 capability 不写入回执。
+- 行为先 RED：协议新测试因缺 `prepare` 报错；真实 edge 新测试在 `activate` 后仍 `ready=false`；控制 CLI 新测试因拒绝 `prepare` 而失败。修复后聚焦 `test_protocol.py` 3/3、`test_edge.py` 3/3、`test_control_readback.py` 10/10 通过，另有 provisioner、控制不确定性/原子性、edge framing/有界调度五组分别 2/2、16/16、9/9、12/12、26/26 通过，均为本机 Python 3.9 开发级回归。
+- 本机全量 worker-pool suite **未通过**：207 个测试、25 failures、16 errors、4 skipped，进程退出 1；失败集中在明确要求 Linux/CPython 3.14.7 的 worker lifecycle/cleanup 测试，本机 Python 3.9/macOS 不符合其前置条件。此失败不得被上述聚焦结果掩盖，也不得称整个 worker-pool Gate 通过。VM 系统 Python 为 3.12.3，另有 Python 3.14.10；两者均不满足 `worker_lifecycle.py` 固定的 **3.14.7** 与受审 `subprocess.py` 哈希约束，尚无该固定解释器的有效全量测试回执。没有为测试改变 VM 或借旧容器冒充新 Worker。
+- 此切片只验证本地协议/进程行为，未建立双端同一 grant 的生产协调、持久 intent/outbox、完整资源清单回执、VM Linux 隔离、模型调用、草稿或清理。首轮独立代码审查判本地两阶段机制 PASS，但指出生产入口仍接受旧 `configure` 的绕过风险；已先用真实 edge 进程在默认生产模式复现 RED，再令 `configure` 仅在显式回环 `--local-test` 模式可用，默认生产模式下 MCP/provider 两种角色均拒绝，同时不影响 prepare/activate。修复后八组相关测试分别为 3/3、4/4、10/10、2/2、16/16、9/9、12/12、26/26，均退出 0。新一轮独立代码复核判 **PASS（仅 H0 本地协议检查点）**：隔离副本重跑并用撤去门禁的对抗变体证明双角色测试都转 RED；默认生产及 `--internal-test` 两种模式都拒绝旧配置，CLI 双角色 prepare→activate 读回通过，候选哈希前后相同。不等同 H1/H2 生产验收。
 
 ### H0 只读现场核对回执（未进入 H1）
 
