@@ -11,11 +11,34 @@ const now = '2026-12-03T10:00:00Z'
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const projects = { items: [{ id: 8, tenantId: 2, name: '业务项目', code: 'WEB' }, { id: 9, tenantId: 3, name: '另一个项目', code: 'OTHER' }] }
 const mounted: ReturnType<typeof mount>[] = []
-const render = () => { const wrapper = mount(AssistantChatView, { props: { user } }); mounted.push(wrapper); return wrapper }
+const render = () => { const wrapper = mount(AssistantChatView, { props: { user }, attachTo: document.body }); mounted.push(wrapper); return wrapper }
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
 const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
 
 describe('AssistantChatView', () => {
+  it('keeps query task selection available after a completed conversation has messages', async () => {
+    const fetchImpl = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 1, conversations: [{ conversationId: 'c-history', projectId: 8, title: '历史查询', createdAt: now }] })
+      if (url.includes('/c-history/messages')) return response({ conversationId: 'c-history', limit: 50, offset: 0, total: 1, messages: [{ messageId: 'm1', role: 'USER', state: 'COMPLETED', text: '查询用例', requestId: 'r1', turnId: 't1', createdAt: now }] })
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('[data-testid="conversation-picker"]').setValue('c-history'); await flushPromises()
+    await button(wrapper, '查询接口用例').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="selected-task"]').attributes('role')).toBe('status')
+    expect(wrapper.get('[data-testid="selected-task"]').attributes('aria-live')).toBe('polite')
+    expect(document.activeElement).toBe(wrapper.get('textarea').element)
+    expect(wrapper.get('[data-testid="selected-task"]').text()).toContain('查询接口用例')
+    await wrapper.get('textarea').setValue('查询支付回调接口用例')
+    expect(wrapper.get('[data-testid="selected-task"]').text()).toContain('查询接口用例')
+    await button(wrapper, '取消任务').trigger('click')
+    expect(button(wrapper, '查询接口用例').exists()).toBe(true)
+    expect(button(wrapper, '取消任务')).toBeUndefined()
+    expect(fetchImpl.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
   it.each(['disabled', 'UNKNOWN', 'FAILED'])('shows %s API results without inventing success or resubmitting automatically', async (failure) => {
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/projects')) return response(projects)
@@ -44,6 +67,22 @@ describe('AssistantChatView', () => {
       expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
       expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     }
+  })
+  it('shows the server-provided refusal detail for a failed query task', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      const body = JSON.parse(String(init?.body))
+      if ('projectId' in body) return response({ conversationId: 'c1', projectId: 8, requestId: body.requestId, createdAt: now, created: true })
+      return response({ conversationId: 'c1', messageId: 'm1', turnId: 't1', state: 'FAILED', reconcileRequired: false, detail: '查询工具未配置，未派发' }, 503)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await button(wrapper, '查询接口用例').trigger('click')
+    await wrapper.get('textarea').setValue('查询登录接口')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('查询工具未配置，未派发')
   })
   it('routes assistant navigation to the chat rather than the legacy debug page', () => {
     const wrapper = shallowMount(AppRouteView, { props: { model: { activeNav: 'assistant', currentUser: user } as AppRouteViewModel }, global: { stubs: { 'el-button': true, 'el-tag': true } } })

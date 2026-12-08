@@ -296,12 +296,102 @@ describe('useAssistantConversation', () => {
     expect(chat.canSend.value).toBe(true)
   })
 
+  it('clears stale draft input when switching to a history conversation', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/messages')) return reply({ conversationId: 'history', offset: 0, limit: 50, total: 0, messages: [] })
+      return reply({ conversationId: 'history', projectId: 8, requestId: 'history', title: null, createdAt: now, created: true })
+    })
+    const { chat } = setup(fetchImpl)
+    chat.input.value = '上一项目遗留输入'
+    expect(await chat.loadConversation('history')).toBe(true)
+    expect(chat.input.value).toBe('')
+  })
+
+  it('retains the historical query task when explicitly retrying an UNKNOWN turn', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (!init?.method) return reply({ conversationId: 'history', offset: 0, limit: 50, total: 1, messages: [{
+        messageId: 'm-history', role: 'USER', state: 'UNKNOWN', text: '查询登录接口', turnId: 't-history',
+        requestId: 'r-history', taskMode: 'QUERY_CASES', createdAt: now
+      }] })
+      return reply(receipt('COMPLETED'))
+    })
+    const { chat } = setup(fetchImpl)
+    expect(await chat.loadConversation('history')).toBe(true)
+    expect(chat.canRetry.value).toBe(true)
+    await chat.retry()
+    const lastCall = fetchImpl.mock.calls[fetchImpl.mock.calls.length - 1]
+    const body = JSON.parse(String(lastCall?.[1]?.body))
+    expect(body).toMatchObject({ requestId: 'r-history', text: '查询登录接口', task: 'QUERY_CASES' })
+  })
+
   it('clears QUERY_CASES when an ordinary shortcut replaces the query input', async () => {
     const fetchImpl = vi.fn()
     const { chat } = setup(fetchImpl)
     chat.queryCases()
-    chat.input.value = '请帮我分析这个需求'
+    chat.selectPrompt('请帮我分析这个需求')
     expect(chat.taskMode.value).toBeNull()
+  })
+  it('preserves the explicitly selected query task when the user edits its search text', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      return reply('projectId' in body ? created(body.requestId) : receipt())
+    })
+    const { chat } = setup(fetchImpl)
+    chat.queryCases()
+    chat.input.value = '查询支付回调的接口用例'
+    expect(chat.taskMode.value).toBe('QUERY_CASES')
+    await chat.send()
+    const submit = fetchImpl.mock.calls.find(([, init]) => init?.method === 'POST' && !('projectId' in JSON.parse(String(init?.body))))
+    expect(JSON.parse(String(submit?.[1]?.body))).toMatchObject({ task: 'QUERY_CASES', text: '查询支付回调的接口用例' })
+  })
+  it('allows cancelling a selected task before submission', async () => {
+    const fetchImpl = vi.fn()
+    const { chat } = setup(fetchImpl)
+    chat.queryCases()
+    chat.clearTask()
+    expect(chat.taskMode.value).toBeNull()
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('clears the generated query prompt when cancelling an untouched query task', async () => {
+    const fetchImpl = vi.fn()
+    const { chat } = setup(fetchImpl)
+    chat.queryCases()
+    chat.clearTask()
+    expect(chat.input.value).toBe('')
+    expect(chat.taskMode.value).toBeNull()
+  })
+
+  it('keeps failed input available for correction instead of discarding it', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      return reply('projectId' in body ? created(body.requestId) : receipt('FAILED'), 'projectId' in body ? 200 : 503)
+    })
+    const { chat } = setup(fetchImpl)
+    chat.input.value = '查询登录接口'
+    await chat.send()
+    expect(chat.state.value).toBe('FAILED')
+    expect(chat.input.value).toBe('查询登录接口')
+    expect(chat.unresolved.value).toBe(false)
+  })
+
+  it('does not silently turn a failed query into ordinary chat when correcting the request', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      return reply('projectId' in body ? created(body.requestId) : receipt('FAILED'), 'projectId' in body ? 200 : 503)
+    })
+    const { chat } = setup(fetchImpl)
+    chat.queryCases()
+    chat.input.value = '查询登录接口'
+    await chat.send()
+    expect(chat.state.value).toBe('FAILED')
+    expect(chat.taskMode.value).toBe('QUERY_CASES')
+    chat.input.value = '查询支付接口'
+    await chat.send()
+    const submitBodies = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)))
+    expect(submitBodies[2]).toMatchObject({ task: 'QUERY_CASES', text: '查询支付接口' })
+    expect(submitBodies[2].requestId).not.toBe(submitBodies[1].requestId)
   })
 
   it('creates a real conversation, treats 202 as pending, reads back then permits the next turn', async () => {
