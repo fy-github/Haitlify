@@ -47,6 +47,13 @@ class AssistantConversationController {
         return ResponseEntity.status(conversation.created() ? HttpStatus.CREATED : HttpStatus.OK).body(conversation);
     }
 
+    @GetMapping
+    AssistantConversationService.ConversationPage list(@RequestParam long projectId,
+                                                        @RequestParam(required = false) Integer limit,
+                                                        @RequestParam(required = false) Integer offset) {
+        return service.list(projectId, limit, offset);
+    }
+
     @PostMapping("/{id}/messages")
     ResponseEntity<AssistantConversationService.SubmitReceipt> submit(@PathVariable String id,
                                                                      @RequestBody Map<String, Object> request) {

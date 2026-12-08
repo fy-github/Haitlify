@@ -13,10 +13,10 @@ import org.springframework.web.server.ResponseStatusException;
  * connection time: accepting a hostname is NOT an SSRF-safe network grant.
  * Unlike the legacy compiler, admission never honors allow-private-hosts.
  */
-final class GenerationTargetPolicy {
+public final class GenerationTargetPolicy {
     private GenerationTargetPolicy() {}
 
-    static void validate(String value) {
+    public static void validate(String value) {
         try {
             URI uri = URI.create(value);
             if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))

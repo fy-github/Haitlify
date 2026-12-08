@@ -135,6 +135,38 @@ class HermesTcpGatewayTest {
     }
 
     @Test
+    void persistentConnectionSurvivesAnIdlePeriodLongerThanRpcTimeout() throws Exception {
+        stub = new ServerSocket(0);
+        stubThread = new Thread(() -> {
+            try (Socket socket = stub.accept();
+                 BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                 BufferedWriter writer = new BufferedWriter(
+                     new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+                JsonNode capabilities = mapper.readTree(reader.readLine());
+                writer.write("{\"jsonrpc\":\"2.0\",\"id\":" + capabilities.path("id").asLong()
+                    + ",\"result\":{\"server_requests\":[\"approval\",\"clarify\"],\"declines_not_shown\":true}}\n");
+                writer.flush();
+
+                JsonNode create = mapper.readTree(reader.readLine());
+                writer.write("{\"jsonrpc\":\"2.0\",\"id\":" + create.path("id").asLong()
+                    + ",\"result\":{\"session_id\":\"s-after-idle\"}}\n");
+                writer.flush();
+            } catch (Exception ex) {
+                throw new AssertionError(ex);
+            }
+        });
+        stubThread.setDaemon(true);
+        stubThread.start();
+
+        HermesTcpGateway gateway = new HermesTcpGateway("127.0.0.1", stub.getLocalPort(), 1, mapper);
+        assertThat(gateway.available()).isTrue();
+        // A persistent transport must not be killed merely because it is idle.
+        Thread.sleep(1500);
+        assertThat(gateway.createSession("/state/workspace").sessionId()).isEqualTo("s-after-idle");
+    }
+
+    @Test
     void unreachableHermesIsNotAvailableAndCallsFail() throws Exception {
         int freePort;
         try (ServerSocket probe = new ServerSocket(0)) {

@@ -8,6 +8,7 @@ import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,8 @@ import com.haitlify.aitest.platform.assistant.hermes.HermesGateway;
 import com.haitlify.aitest.platform.assistant.hermes.HermesTcpGateway;
 import com.haitlify.aitest.platform.assistant.hermes.HermesTuiGateway;
 import com.haitlify.aitest.platform.assistant.mcp.McpLeaseRegistry;
+import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseCapabilityRegistry;
+import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseQueryService;
 import com.haitlify.aitest.platform.assistant.runtime.HermesConversationService;
 import com.haitlify.aitest.platform.auth.ProjectAccessService;
 import com.haitlify.aitest.platform.tenant.TenantAccessService;
@@ -71,6 +74,14 @@ class AssistantConversationConfiguration {
             Duration.ofSeconds(ttlSeconds), baseUrl);
     }
 
+    @Bean
+    @ConditionalOnProperty(name = "app.assistant.mcp.query.enabled", havingValue = "true")
+    AssistantReadOnlyQueryProvisioner assistantReadOnlyQueryProvisioner(
+            ReadOnlyCaseCapabilityRegistry registry,
+            @Value("${app.assistant.mcp.query.public-base-url:}") String baseUrl) {
+        return new AssistantReadOnlyQueryProvisioner(registry, baseUrl);
+    }
+
     @Bean(destroyMethod = "shutdown")
     AssistantConversationService assistantConversationService(
             AssistantConversationRepository repository,
@@ -79,6 +90,8 @@ class AssistantConversationConfiguration {
             ObjectProvider<AssistantConversationLeaseProvisioner> leaseProvisioners,
             ObjectProvider<GatewayMcpConfigurator> mcpConfigurators,
             ObjectProvider<GatewayMcpControl> mcpControls,
+            ObjectProvider<AssistantReadOnlyQueryProvisioner> queryProvisioners,
+            ObjectProvider<ReadOnlyCaseQueryService> queryServices,
             ObjectProvider<ExecutionUnitPool> executionUnits,
             ObjectMapper mapper,
             @Value("${app.assistant.conversation.workspace:/state/workspace}") String workspace,
@@ -96,14 +109,16 @@ class AssistantConversationConfiguration {
             // 网关实例、会话表与条目配置器都由单元提供；全局的 hermes 传输 Bean 在本模式下一次都不会被用到。
             return new AssistantConversationService(repository, access, leaseProvisioners.getIfAvailable(),
                 workspace, Duration.ofSeconds(replyTimeoutSeconds), Duration.ofSeconds(rpcTimeoutSeconds),
-                resumeIdleWait, null, pool, configureGateway);
+                resumeIdleWait, null, pool, configureGateway,
+                queryProvisioners.getIfAvailable(), queryServices.getIfAvailable());
         }
         HermesGateway gateway = gateways.orderedStream().findFirst().orElseGet(UnavailableHermesGateway::new);
         HermesConversationService conversations = new HermesConversationService(gateway, mapper, maxConversations,
             resumeIdleWait);
         return new AssistantConversationService(repository, access, conversations, gateway, workspace,
             Duration.ofSeconds(replyTimeoutSeconds), Duration.ofSeconds(rpcTimeoutSeconds), resumeIdleWait, null,
-            leaseProvisioners.getIfAvailable(), gatewayMcp(configureGateway, mcpConfigurators, mcpControls));
+            leaseProvisioners.getIfAvailable(), gatewayMcp(configureGateway, mcpConfigurators, mcpControls),
+            queryProvisioners.getIfAvailable(), queryServices.getIfAvailable());
     }
 
     /**
@@ -186,7 +201,7 @@ class AssistantConversationConfiguration {
      * （{@code <name>} 默认 {@code haitlify}），控制面只改这一段，绝不自动创建文件或父段。
      */
     @Bean
-    @ConditionalOnProperty(name = "app.assistant.conversation.mcp-lease.gateway-config-path")
+    @ConditionalOnExpression("T(org.springframework.util.StringUtils).hasText('${app.assistant.conversation.mcp-lease.gateway-config-path:}') and !T(org.springframework.util.StringUtils).hasText('${app.assistant.conversation.mcp-lease.control-url:}')")
     GatewayMcpControl configFileGatewayMcpControl(
             @Value("${app.assistant.conversation.mcp-lease.gateway-config-path}") String configPath,
             @Value("${app.assistant.conversation.mcp-lease.gateway-server-name:haitlify}") String serverName,
@@ -203,11 +218,29 @@ class AssistantConversationConfiguration {
     }
 
     /**
+     * 隔离部署的真实控制面：平台只通过 Hermes bridge 的内网 HTTP 端点写入/回读单条 URL，
+     * 再由 bridge 把 reload.mcp 发给同一个持久网关进程。绝不共享 Hermes 配置卷。
+     */
+    @Bean
+    @ConditionalOnExpression("T(org.springframework.util.StringUtils).hasText('${app.assistant.conversation.mcp-lease.control-url:}')")
+    GatewayMcpControl httpGatewayMcpControl(
+            @Value("${app.assistant.conversation.mcp-lease.control-url}") String controlUrl,
+            @Value("${app.assistant.conversation.mcp-lease.control-token:}") String controlToken,
+            @Value("${app.assistant.conversation.mcp-lease.control-timeout-seconds:60}") long timeoutSeconds,
+            @Value("${app.assistant.conversation.mcp-lease.gateway-config-path:}") String legacyConfigPath,
+            ObjectMapper mapper) {
+        if (legacyConfigPath != null && !legacyConfigPath.isBlank()) {
+            throw new IllegalStateException("Hermes control-url cannot be combined with gateway-config-path");
+        }
+        return new HttpGatewayMcpControl(controlUrl, controlToken, mapper, Duration.ofSeconds(timeoutSeconds));
+    }
+
+    /**
      * 把上面那个控制面接到<b>唯一</b>被接受的租约实现上（{@link GatewayMcpLeaseConfigurator}）。
      * 注册条件与控制面相同：没有显式配置路径就不存在，所以默认关闭时服务层一次都不会调用。
      */
     @Bean
-    @ConditionalOnProperty(name = "app.assistant.conversation.mcp-lease.gateway-config-path")
+    @ConditionalOnExpression("T(org.springframework.util.StringUtils).hasText('${app.assistant.conversation.mcp-lease.gateway-config-path:}') or T(org.springframework.util.StringUtils).hasText('${app.assistant.conversation.mcp-lease.control-url:}')")
     GatewayMcpConfigurator configFileGatewayMcpConfigurator(GatewayMcpControl control) {
         return new GatewayMcpLeaseConfigurator(control);
     }

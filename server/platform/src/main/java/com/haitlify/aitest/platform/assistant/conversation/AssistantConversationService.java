@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -26,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.haitlify.aitest.platform.assistant.hermes.HermesGateway;
 import com.haitlify.aitest.platform.assistant.runtime.HermesAssistantRuntime;
 import com.haitlify.aitest.platform.assistant.runtime.HermesConversationService;
+import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseQueryService;
 
 /**
  * 助手对话的业务适配层：把「登录主体 + 项目授权 → 会话账本 → 会话级 Hermes 适配」串成一条链。
@@ -215,7 +217,8 @@ class AssistantConversationService {
 
     private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Set<String> CREATE_KEYS = Set.of("requestId", "projectId", "title");
-    private static final Set<String> MESSAGE_KEYS = Set.of("requestId", "text");
+    private static final Set<String> MESSAGE_KEYS = Set.of("requestId", "text", "task");
+    private static final String QUERY_TASK = "QUERY_CASES";
 
     record ConversationView(String conversationId, long projectId, String requestId, String title, String createdAt,
                             boolean created) {}
@@ -223,9 +226,19 @@ class AssistantConversationService {
     record SubmitReceipt(String conversationId, String messageId, String turnId, String state, String acceptance,
                          String upstreamTurnRef, boolean reconcileRequired, String detail) {}
 
-    record MessageView(String messageId, String role, String state, String text, String turnId, String createdAt) {}
+    /** requestId is only present for the authenticated actor's own USER messages. */
+    record MessageView(String messageId, String role, String state, String text, String turnId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String requestId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String taskMode,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String toolResultJson,
+                       String createdAt) {}
 
     record MessagePage(String conversationId, int limit, int offset, int total, List<MessageView> messages) {}
+
+    record ConversationSummary(String conversationId, long projectId, String title, String createdAt) {}
+
+    record ConversationPage(long projectId, int limit, int offset, int total,
+                            List<ConversationSummary> conversations) {}
 
     private final AssistantConversationRepository repository;
     private final AssistantConversationAccess access;
@@ -242,6 +255,8 @@ class AssistantConversationService {
     private final ThreadPoolExecutor replies;
     /** 默认关闭的 MCP 租约接线；{@code null} 表示该开关关闭，行为与之前完全一致。 */
     private final AssistantConversationLeaseProvisioner leases;
+    private final AssistantReadOnlyQueryProvisioner queryProvisioner;
+    private final ReadOnlyCaseQueryService queryService;
     /**
      * 是否把本轮的租约写进<b>本单元</b>的网关条目（{@code configure-gateway}）。
      *
@@ -339,10 +354,29 @@ class AssistantConversationService {
                                  Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
                                  ThreadPoolExecutor replyExecutor, AssistantConversationLeaseProvisioner leases,
                                  GatewayMcpConfigurator gatewayMcp) {
+        this(repository, access, conversations, gateway, workspace, replyTimeout, rpcTimeout, resumeIdleWait,
+            replyExecutor, leases, gatewayMcp, null, null);
+    }
+
+    AssistantConversationService(AssistantConversationRepository repository, AssistantConversationAccess access,
+                                 HermesConversationService conversations, HermesGateway gateway, String workspace,
+                                 Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
+                                 ThreadPoolExecutor replyExecutor, AssistantConversationLeaseProvisioner leases,
+                                 GatewayMcpConfigurator gatewayMcp, AssistantReadOnlyQueryProvisioner queryProvisioner) {
+        this(repository, access, conversations, gateway, workspace, replyTimeout, rpcTimeout, resumeIdleWait,
+            replyExecutor, leases, gatewayMcp, queryProvisioner, null);
+    }
+
+    AssistantConversationService(AssistantConversationRepository repository, AssistantConversationAccess access,
+                                 HermesConversationService conversations, HermesGateway gateway, String workspace,
+                                 Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
+                                 ThreadPoolExecutor replyExecutor, AssistantConversationLeaseProvisioner leases,
+                                 GatewayMcpConfigurator gatewayMcp, AssistantReadOnlyQueryProvisioner queryProvisioner,
+                                 ReadOnlyCaseQueryService queryService) {
         this(repository, access, leases, workspace, replyTimeout, rpcTimeout, resumeIdleWait, replyExecutor,
             new SingleGatewayUnits(gateway, conversations, gatewayMcp,
                 gatewayMcp == null ? null : new GatewayMcpPermit()),
-            gatewayMcp != null);
+            gatewayMcp != null, queryProvisioner, queryService);
     }
 
     /**
@@ -358,6 +392,25 @@ class AssistantConversationService {
                                  AssistantConversationLeaseProvisioner leases, String workspace,
                                  Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
                                  ThreadPoolExecutor replyExecutor, GatewayUnits units, boolean configureGateway) {
+        this(repository, access, leases, workspace, replyTimeout, rpcTimeout, resumeIdleWait, replyExecutor,
+            units, configureGateway, null, null);
+    }
+
+    AssistantConversationService(AssistantConversationRepository repository, AssistantConversationAccess access,
+                                 AssistantConversationLeaseProvisioner leases, String workspace,
+                                 Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
+                                 ThreadPoolExecutor replyExecutor, GatewayUnits units, boolean configureGateway,
+                                 AssistantReadOnlyQueryProvisioner queryProvisioner) {
+        this(repository, access, leases, workspace, replyTimeout, rpcTimeout, resumeIdleWait, replyExecutor,
+            units, configureGateway, queryProvisioner, null);
+    }
+
+    AssistantConversationService(AssistantConversationRepository repository, AssistantConversationAccess access,
+                                 AssistantConversationLeaseProvisioner leases, String workspace,
+                                 Duration replyTimeout, Duration rpcTimeout, Duration resumeIdleWait,
+                                 ThreadPoolExecutor replyExecutor, GatewayUnits units, boolean configureGateway,
+                                 AssistantReadOnlyQueryProvisioner queryProvisioner,
+                                 ReadOnlyCaseQueryService queryService) {
         requirePositive(replyTimeout, "回复等待上限");
         requirePositive(rpcTimeout, "Hermes RPC 上限");
         requirePositive(resumeIdleWait, "等待会话空闲的上限");
@@ -375,6 +428,8 @@ class AssistantConversationService {
             .plus(resumeIdleWait).plus(replyTimeout).plus(STALE_GRACE);
         this.replies = replyExecutor == null ? newReplyPool() : replyExecutor;
         this.leases = leases;
+        this.queryProvisioner = queryProvisioner;
+        this.queryService = queryService;
         this.configureGateway = configureGateway;
         for (int index = 0; index < submitLocks.length; index++) {
             submitLocks[index] = new Object();
@@ -409,6 +464,22 @@ class AssistantConversationService {
         return view(repository.insertConversationIfAbsent(draft));
     }
 
+    ConversationPage list(long projectId, Integer limit, Integer offset) {
+        int size = limit == null ? DEFAULT_LIMIT : limit;
+        int start = offset == null ? 0 : offset;
+        if (size < 1 || size > MAX_LIMIT || start < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分页参数非法");
+        }
+        AssistantConversationAccess.Actor actor = access.requireActor();
+        long tenantId = access.requireProject(actor, projectId);
+        List<ConversationSummary> rows = repository.listConversations(actor.id(), tenantId, projectId, size, start)
+            .stream().map(conversation -> new ConversationSummary(conversation.id(), conversation.projectId(),
+                conversation.title(), conversation.createdAt().toString()))
+            .toList();
+        return new ConversationPage(projectId, size, start,
+            repository.countConversations(actor.id(), tenantId, projectId), rows);
+    }
+
     /**
      * 提交一轮文本。
      *
@@ -422,6 +493,7 @@ class AssistantConversationService {
         requireOnlyKeys(payload, MESSAGE_KEYS, Set.of("requestId", "text"));
         String requestId = requestId(payload.get("requestId"));
         String text = text(payload.get("text"));
+        String taskMode = taskMode(payload.get("task"));
         AssistantConversationAccess.Actor actor = access.requireActor();
         AssistantConversationRepository.Conversation conversation = ownedConversation(actor, conversationId);
         long tenantId = access.requireProject(actor, conversation.projectId());
@@ -451,7 +523,7 @@ class AssistantConversationService {
             }
             // 1) 先记账：唯一键 (conversation_id, request_id) 就是幂等去重，重放走既有行而不是再提交一次。
             AssistantConversationRepository.Message attempt = row(conversationId, actor, requestId, text,
-                STATE_SUBMITTED, null, null);
+                STATE_SUBMITTED, null, null, taskMode);
             if (!insertOnce(attempt)) {
                 return replay(requireRow(conversationId, requestId), text);
             }
@@ -538,13 +610,50 @@ class AssistantConversationService {
             // 许可与租约的所有权在这里只有两种归宿：本方法的 finally（同步窗口的失败），或交给 handOff
             // 之后由终态消费者的 finally 归还。中途没有任何一条「记得释放」的逐路径清理。
             // 3) 先武装：网关必须在会话建立之前就能拿到本轮的端点（见 mcp/README.md 的顺序要求）。
-            Optional<String> endpoint = armLease(conversationId, actor.id(), conversation.projectId(), requestId);
+            Optional<String> endpoint;
+            if (QUERY_TASK.equals(attempt.taskMode())) {
+                if (queryProvisioner == null || !configureGateway) {
+                    return refusedWithoutWire(attempt, "查询工具未配置，未派发");
+                }
+                try {
+                    endpoint = Optional.of(queryProvisioner.arm(conversationId, requestId, actor.id(),
+                        conversation.tenantId(), conversation.projectId()));
+                } catch (RuntimeException unavailable) {
+                    return refusedWithoutWire(attempt, "查询工具授权不可用，未派发");
+                }
+            } else {
+                endpoint = armLease(conversationId, actor.id(), conversation.projectId(), requestId);
+            }
             // 4) 再配置：写<b>本单元</b>的条目 + reload；本轮没有端点也必须显式清除（fail-closed，不回退旧 URL）。
-            configureGatewayMcp(unit, conversationId, requestId, endpoint);
+            boolean configured;
+            boolean queryConfigurationSucceeded = false;
+            try {
+                configured = configureGatewayMcp(unit, conversationId, requestId, endpoint);
+                queryConfigurationSucceeded = !QUERY_TASK.equals(attempt.taskMode()) || configured;
+            } catch (Error fatal) {
+                // Do not convert a fatal JVM error into a normal assistant response.  Revoke
+                // the query capability before rethrowing; the enclosing finally still releases
+                // the gateway permit and execution-unit lease.
+                if (QUERY_TASK.equals(attempt.taskMode()) && queryProvisioner != null) {
+                    queryProvisioner.disarm(conversationId);
+                }
+                throw fatal;
+            } finally {
+                // A configurator/readback can throw Error (not only RuntimeException).  The outer
+                // hold-release finally must preserve that fatal throwable, while this capability
+                // is always revoked on every non-success query configuration exit.
+                if (QUERY_TASK.equals(attempt.taskMode()) && !queryConfigurationSucceeded
+                        && queryProvisioner != null) {
+                    queryProvisioner.disarm(conversationId);
+                }
+            }
+            if (QUERY_TASK.equals(attempt.taskMode()) && !configured) {
+                return refusedWithoutWire(attempt, "查询工具配置/回读失败，未派发");
+            }
             // 5) 最后才派发。失败时撤销本轮租约：一条谁也够不着的孤儿端点就是「多出来的能力」。
             HermesAssistantRuntime.Submission submission;
             try {
-                submission = dispatchWire(unit, conversation, text);
+                submission = dispatchWire(unit, conversation, text, attempt.taskMode());
             } catch (ResponseStatusException refusedByValidation) {
                 repository.updateMessageStateIfSubmitted(attempt.id(), STATE_FAILED, WIRE_UNTOUCHED_DETAIL);
                 disarmTurn(conversationId, requestId);
@@ -631,6 +740,9 @@ class AssistantConversationService {
         int start = offset == null ? 0 : Math.max(0, offset);
         List<MessageView> rows = repository.listMessages(conversationId, size, start).stream()
             .map(row -> new MessageView(row.id(), row.role(), row.state(), row.body(), row.turnId(),
+                "USER".equals(row.role()) && row.actorId() == actor.id() ? row.requestId() : null,
+                "USER".equals(row.role()) && row.actorId() == actor.id() ? row.taskMode() : null,
+                "USER".equals(row.role()) && row.actorId() == actor.id() ? row.toolResultJson() : null,
                 row.createdAt().toString()))
             .toList();
         return new MessagePage(conversationId, size, start, repository.countMessages(conversationId), rows);
@@ -664,7 +776,7 @@ class AssistantConversationService {
             // 关闭也是终态（UNKNOWN）：与 awaitReply 同一个出口——先在<b>本轮那个单元</b>里清条目，
             // 再放许可、最后归还单元在飞租约（否则下一次提交换个对象拿到的仍是「占用中」，条目也会继续
             // 指向一条随进程消失的租约；而租约不还会让这个单元在池关闭时白等都等不到）。
-            clearGatewayEntryAndReleasePermit(active.unit(), active.messageId());
+            clearGatewayEntryAndReleasePermit(active.unit(), active.messageId(), entry.getKey());
         }
     }
 
@@ -731,10 +843,14 @@ class AssistantConversationService {
      */
     private HermesAssistantRuntime.Submission dispatchWire(GatewayUnits.TurnUnit unit,
                                                            AssistantConversationRepository.Conversation conversation,
-                                                           String text) {
+                                                           String text, String taskMode) {
         String key = conversation.id();
         String stored = conversation.storedSessionId();
         boolean bound = unit.conversations().isBound(key);
+        if (QUERY_TASK.equals(taskMode) && !bound && stored != null && !stored.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "查询任务只允许当前进程新建会话，不恢复 stored-only 会话");
+        }
         releaseRuntimeGate(unit, key);
         try {
             if (!bound && stored != null && !stored.isBlank()) {
@@ -791,6 +907,8 @@ class AssistantConversationService {
      * 清条目与放许可同样必须落在同一个单元（{@code unit} 由调用方从 {@link #activeTurns} 带过来）。
      */
     private void awaitReply(GatewayUnits.TurnUnit unit, String conversationId, String messageId, long actorId) {
+        AssistantConversationRepository.Message user = queryService == null
+            ? null : repository.findMessageById(messageId).orElse(null);
         try {
             String text = unit.conversations().awaitFinalText(conversationId, replyTimeout);
             if (text == null || text.isBlank()) {
@@ -798,8 +916,25 @@ class AssistantConversationService {
                     "Hermes 终态回复为空，不能当作成功");
                 return;
             }
-            repository.completeTurn(messageId, conversationId, actorId, text);
+            var queryResult = user != null && QUERY_TASK.equals(user.taskMode()) && queryService != null
+                ? queryService.lastResult(conversationId, user.requestId()) : null;
+            if (user != null && QUERY_TASK.equals(user.taskMode()) && queryResult == null) {
+                repository.updateMessageStateIfSubmitted(messageId, STATE_FAILED,
+                    "查询工具没有返回结构化结果，不能把模型文本当作查询事实");
+                return;
+            }
+            if (queryService == null) {
+                repository.completeTurn(messageId, conversationId, actorId, text);
+            } else {
+                String resultJson = queryResult == null ? null : queryService.json(queryResult);
+                repository.completeTurn(messageId, conversationId, actorId, text,
+                    user == null ? null : user.taskMode(), resultJson);
+            }
         } catch (RuntimeException failure) {
+            // 账本对外只给稳定的通用文案（细节可能含 URL/上游原文）；运维排查需要类别与原因，
+            // 因此这里按「类名 + 有界消息」记一条 warn，不打印堆栈、不打印任何租约 URL。
+            log.warn("助手轮次未取得终态（conversation={}, message={}）：{}", conversationId, messageId,
+                failure.getClass().getSimpleName(), failure);
             repository.updateMessageStateIfSubmitted(messageId, STATE_UNKNOWN, failureDetail(failure));
         } finally {
             // 顺序纪律（四步，每一步都不能提前）：
@@ -815,7 +950,10 @@ class AssistantConversationService {
             // 写库失败时本 finally 仍会走完 ②③④，那一行只能等陈旧归一化（≤ staleAfter）自愈——
             // 这是已知的有界代价，不是回退。
             try {
-                clearGatewayEntryAndReleasePermit(unit, messageId);
+                if (user != null && QUERY_TASK.equals(user.taskMode()) && queryService != null) {
+                    queryService.clearResult(conversationId, user.requestId());
+                }
+                clearGatewayEntryAndReleasePermit(unit, messageId, conversationId);
             } finally {
                 // ④ 两道本层闸门在<b>任何</b>出口都要松开：清条目抛 Error 时（许可已由 ③ 的 finally
                 //    归还）若被它挡在这里，这个对话此后每次提交都在 activeTurns 上 409 到进程重启，
@@ -848,9 +986,24 @@ class AssistantConversationService {
                                                         AssistantConversationAccess.Actor actor,
                                                         String requestId, String text, String state,
                                                         String upstreamTurnRef, String failureDetail) {
+        return row(conversationId, actor, requestId, text, state, upstreamTurnRef, failureDetail, null);
+    }
+
+    private AssistantConversationRepository.Message row(String conversationId,
+                                                        AssistantConversationAccess.Actor actor,
+                                                        String requestId, String text, String state,
+                                                        String upstreamTurnRef, String failureDetail, String taskMode) {
         String id = UUID.randomUUID().toString();
         return new AssistantConversationRepository.Message(id, conversationId, actor.id(), requestId, "USER", text,
-            state, id, upstreamTurnRef, failureDetail, Instant.now());
+            state, id, upstreamTurnRef, failureDetail, Instant.now(), taskMode, null);
+    }
+
+    private static String taskMode(Object value) {
+        if (value == null) return null;
+        if (!(value instanceof String text) || !QUERY_TASK.equals(text)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "task 不受支持");
+        }
+        return text;
     }
 
     /**
@@ -937,9 +1090,14 @@ class AssistantConversationService {
      * 最多损失「条目立即失效」，绝不能连带损失「许可归还」与「租约归还」。
      */
     private void clearGatewayEntryAndReleasePermit(GatewayUnits.TurnUnit unit, String messageId) {
+        clearGatewayEntryAndReleasePermit(unit, messageId, null);
+    }
+
+    private void clearGatewayEntryAndReleasePermit(GatewayUnits.TurnUnit unit, String messageId, String conversationId) {
         try {
             clearGatewayEntryForTerminalTurn(unit, messageId);
         } finally {
+            if (conversationId != null && queryProvisioner != null) queryProvisioner.disarm(conversationId);
             releaseTurnHold(unit, messageId);
         }
     }
@@ -1007,20 +1165,22 @@ class AssistantConversationService {
      *       （{@link #MCP_TRACE_CONFIGURE_FAILED}）供对账，并撤销这个谁也够不着的端点。</li>
      * </ul>
      */
-    private void configureGatewayMcp(GatewayUnits.TurnUnit unit, String conversationId, String requestId,
+    private boolean configureGatewayMcp(GatewayUnits.TurnUnit unit, String conversationId, String requestId,
                                      Optional<String> endpoint) {
         if (!configureGateway || unit.configurator() == null) {
-            return;
+            return true;
         }
         try {
             unit.configurator().apply(endpoint.orElse(null));
             recordMcpTrace(conversationId, requestId,
                 endpoint.isPresent() ? MCP_TRACE_CONFIGURED : MCP_TRACE_NO_ENDPOINT);
+            return true;
         } catch (RuntimeException failure) {
             recordMcpTrace(conversationId, requestId, MCP_TRACE_CONFIGURE_FAILED);
             log.warn("MCP 网关配置失败（conversation={}, requestId={}, type={}）：本轮无 MCP 端点，需对账",
                 conversationId, requestId, failure.getClass().getSimpleName());
             disarmTurn(conversationId, requestId);
+            return false;
         }
     }
 
@@ -1035,6 +1195,7 @@ class AssistantConversationService {
      * 这里保留该判定只是防止以后有人把两者接在一起时把事实盖掉。）
      */
     private void disarmTurn(String conversationId, String requestId) {
+        if (queryProvisioner != null) queryProvisioner.disarm(conversationId);
         if (leases == null) {
             return;
         }

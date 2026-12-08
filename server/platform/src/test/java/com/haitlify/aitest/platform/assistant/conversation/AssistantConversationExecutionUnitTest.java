@@ -62,6 +62,10 @@ import tools.jackson.databind.ObjectMapper;
     "app.assistant.conversation.mcp-lease.configure-gateway=true",
     "app.assistant.conversation.mcp-lease.public-base-url=https://assistant.internal",
     "app.assistant.conversation.mcp-lease.ttl-seconds=120",
+    "app.assistant.mcp.query.enabled=true",
+    "app.assistant.mcp.query.ttl-seconds=37",
+    "app.assistant.mcp.query.capacity=7",
+    "app.assistant.mcp.query.public-base-url=https://assistant.internal",
     "app.assistant.conversation.execution-units.enabled=true",
     "app.assistant.conversation.execution-units.capacity=64",
     "app.assistant.conversation.execution-units.idle-ttl-seconds=600",
@@ -110,6 +114,9 @@ class AssistantConversationExecutionUnitTest {
     @Autowired SecretCipher cipher;
     @Autowired ExecutionBindingService execution;
     @Autowired McpLeaseRegistry registry;
+    @Autowired AssistantReadOnlyQueryProvisioner queryProvisioner;
+    @Autowired com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseCapabilityRegistry queryCapabilityRegistry;
+    @Autowired com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseQueryService queryService;
 
     private ConversationTurnFixture.Tenant alice;
     private ConversationTurnFixture.Tenant bob;
@@ -118,6 +125,19 @@ class AssistantConversationExecutionUnitTest {
     void seed() {
         alice = ConversationTurnFixture.seedTenant(jdbc, "unit-alice");
         bob = ConversationTurnFixture.seedTenant(jdbc, "unit-bob");
+    }
+
+    @Test
+    void executionUnitAssemblyInjectsTheQueryProvisionerAndUsesTheUnifiedQueryConfiguration() {
+        assertThat(queryProvisioner).isNotNull();
+        assertThat(queryService).isNotNull();
+        assertThat(queryCapabilityRegistry.ttl()).isEqualTo(Duration.ofSeconds(37));
+        assertThat(queryCapabilityRegistry.capacity()).isEqualTo(7);
+        assertThat(pool).isNotNull();
+        assertThat(service).isNotNull();
+        String endpoint = queryProvisioner.arm("assembly-conversation", "assembly-request", 1, 1, 1);
+        assertThat(endpoint).startsWith("https://assistant.internal/mcp-query/");
+        queryProvisioner.disarm("assembly-conversation");
     }
 
     /**
