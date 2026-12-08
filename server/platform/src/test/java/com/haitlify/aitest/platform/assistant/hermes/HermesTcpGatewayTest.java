@@ -209,6 +209,7 @@ class HermesTcpGatewayTest {
             assertThat(thrown).isInstanceOf(HermesGateway.UpstreamRpcError.class);
             var error = (HermesGateway.UpstreamRpcError) thrown;
             assertThat(error.method()).isEqualTo("prompt.submit");
+            assertThat(thrown.getMessage()).doesNotContain(errorJson);
             if (expectedCode == null || expectedCode.isBlank()) {
                 assertThat(error.topLevelCode()).as("不可判定的错误形状必须为 null：%s", errorJson).isNull();
             } else {

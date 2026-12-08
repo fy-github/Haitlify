@@ -158,66 +158,6 @@ public class HermesTuiGateway implements HermesGateway {
     }
 
     /**
-     * {@code session.resume} takes the durable stored id and returns a newly minted live id.
-     * The pinned TUI response may omit liveness fields, so absent liveness is projected as
-     * conservative unknown/busy state rather than treated as idle.
-     */
-    @Override
-    public Resume resumeSession(String storedSessionId) {
-        if (storedSessionId == null || storedSessionId.isBlank()) {
-            throw new IllegalArgumentException("stored session id required");
-        }
-        ObjectNode params = objectMapper.createObjectNode();
-        params.put("session_id", storedSessionId);
-        JsonNode result = requireObjectResult("session.resume", requestEnvelope("session.resume", params));
-        String liveSessionId = requiredText(result, "session_id", "session.resume");
-        String returnedStoredId = resumeIdentity(result, storedSessionId);
-        JsonNode messageCount = result.get("message_count");
-        JsonNode messages = result.get("messages");
-        if (!validNonNegativeInt(messageCount) || messages == null || !messages.isArray()) {
-            throw new IllegalStateException("Hermes session.resume 的消息快照形状无效");
-        }
-        boolean partial = result.path("messages_omitted").asBoolean(false)
-            || result.path("hydrating").asBoolean(false);
-        if (!partial && messages.size() != messageCount.asInt()) {
-            throw new IllegalStateException("Hermes session.resume 的消息计数不一致");
-        }
-        JsonNode runningNode = result.get("running");
-        JsonNode statusNode = result.get("status");
-        if (runningNode != null && !runningNode.isBoolean()) {
-            throw new IllegalStateException("Hermes session.resume 的 running 不是布尔值");
-        }
-        if (statusNode != null && (!statusNode.isTextual() || statusNode.asString().isBlank())) {
-            throw new IllegalStateException("Hermes session.resume 的 status 不是非空字符串");
-        }
-        boolean livenessKnown = runningNode != null && statusNode != null;
-        boolean running = !livenessKnown || runningNode.booleanValue();
-        String status = statusNode == null ? "unknown" : statusNode.asString();
-        return new Resume(storedSessionId, liveSessionId, returnedStoredId, status, running,
-            messageCount.asInt(), result.toString(), livenessKnown);
-    }
-
-    /** {@code session.history} takes the live runtime id and returns its exact transcript shape. */
-    @Override
-    public History history(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) {
-            throw new IllegalArgumentException("live session id required");
-        }
-        ObjectNode params = objectMapper.createObjectNode();
-        params.put("session_id", sessionId);
-        JsonNode result = requireObjectResult("session.history", requestEnvelope("session.history", params));
-        JsonNode count = result.get("count");
-        JsonNode messages = result.get("messages");
-        if (!validNonNegativeInt(count) || messages == null || !messages.isArray()
-                || messages.size() != count.asInt()) {
-            throw new IllegalStateException("Hermes session.history 的 count 与消息数组不一致");
-        }
-        List<JsonNode> copy = new ArrayList<>();
-        messages.forEach(copy::add);
-        return new History(sessionId, count.asInt(), List.copyOf(copy), result.toString());
-    }
-
-    /**
      * 管理面 RPC（例如 {@code reload.mcp}）：返回<b>原始</b>回包，不把 JSON-RPC {@code error} 当异常——
      * 调用方需要区分「明确拒绝」与「传输坏了」。
      *
@@ -353,70 +293,13 @@ public class HermesTuiGateway implements HermesGateway {
     private JsonNode request(String method, Map<String, Object> params) {
         ObjectNode object = objectMapper.createObjectNode();
         params.forEach((key, value) -> object.set(key, objectMapper.valueToTree(value)));
-        return requireObjectResult(method, requestEnvelope(method, object));
-    }
-
-    private JsonNode requestEnvelope(String method, ObjectNode params) {
-        JsonNode response = exchange(method, params, timeout);
+        JsonNode response = exchange(method, object, timeout);
         JsonNode error = response.path("error");
         if (!error.isMissingNode() && !error.isNull()) {
-            throw new HermesGateway.UpstreamRpcError(method, topLevelErrorCode(error), error.toString());
+            throw new IllegalStateException("Hermes 拒绝 " + method + "：" + error.toString());
         }
-        return response;
-    }
-
-    private JsonNode requireObjectResult(String method, JsonNode response) {
         JsonNode result = response.get("result");
-        if (result == null || !result.isObject()) {
-            throw new IllegalStateException("Hermes " + method + " 未返回结果对象");
-        }
-        return result;
-    }
-
-    private static String requiredText(JsonNode node, String field, String method) {
-        JsonNode value = node.get(field);
-        if (value == null || !value.isTextual() || value.asString().isBlank()) {
-            throw new IllegalStateException("Hermes " + method + " 缺少非空 " + field);
-        }
-        return value.asString();
-    }
-
-    /** Pinned cold/deferred paths use resumed; warm reuse uses session_key; unpersisted uses stored_session_id. */
-    private static String resumeIdentity(JsonNode result, String requested) {
-        String selected = null;
-        for (String field : List.of("resumed", "stored_session_id", "session_key")) {
-            JsonNode value = result.get(field);
-            if (value == null) {
-                continue;
-            }
-            if (!value.isTextual() || value.asString().isBlank()) {
-                throw new IllegalStateException("Hermes session.resume 的持久身份字段无效");
-            }
-            if (selected == null) {
-                selected = value.asString();
-            } else if (!selected.equals(value.asString())) {
-                throw new IllegalStateException("Hermes session.resume 返回的持久身份互相冲突");
-            }
-        }
-        if (selected == null) {
-            throw new IllegalStateException("Hermes session.resume 未回传被恢复的会话身份");
-        }
-        if (!requested.equals(selected)) {
-            throw new IllegalStateException("Hermes session.resume 命中其他会话，拒绝静默替换身份");
-        }
-        return selected;
-    }
-
-    private static boolean validNonNegativeInt(JsonNode value) {
-        return value != null && value.isIntegralNumber() && value.canConvertToInt() && value.asInt() >= 0;
-    }
-
-    static Integer topLevelErrorCode(JsonNode error) {
-        if (error == null || !error.isObject()) {
-            return null;
-        }
-        JsonNode code = error.get("code");
-        return code != null && code.isIntegralNumber() && code.canConvertToInt() ? code.asInt() : null;
+        return result == null ? objectMapper.createObjectNode() : result;
     }
 
     /**

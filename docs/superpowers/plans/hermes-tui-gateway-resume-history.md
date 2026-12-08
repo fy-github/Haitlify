@@ -1,6 +1,6 @@
 # HermesTuiGateway stdio resume/history slice
 
-状态：第二轮独立复核仍 FAIL；暂停代码扩改，回到实际协议语义与复用路径设计。现有候选保留未提交，禁止作为已通过的生产恢复路径。
+状态：第二轮独立复核仍 FAIL；候选已误入提交历史，合并检查点追加回滚 stdio resume/history 实现（保留备份分支）。不得宣称冷恢复通过；后续按真实协议重新设计并独立复核。
 
 ## 目标
 
@@ -66,3 +66,7 @@
 - 独立 clean 专项 54 tests / 0 failures/errors/skips，rc=0，但上述生产复现为 FAIL；不以测试绿覆盖真实反例。
 - 按整体计划的复核止损约定，停止继续试补字段。先完成官方运行时复用路线核对；若保留 Java 路径，再设计 requested/resolved 双标识传播、账本归属及显示投影计数，覆盖 stdio/TCP 共用消费者，不能只删掉安全检查。
 - 本切片未通过，不部署、不提交、不推送。它不作为单用户、无重启的首个真实只读任务先决条件；原始业务闭环验收范围不缩减。
+
+## 合并检查点处理（历史回执不改写）
+
+曾误将上述 FAIL 候选随只读查询分支提交、推送。合并前以追加回滚提交移除 stdio `resume/history` 覆写及其专用夹具，保留备份分支 `backup/hermes-stdio-resume-fail` 供重新设计；`HermesTuiGateway` 恢复接口默认的 `UnsupportedOperationException`，不静默新建会话。TCP 查询链路和已复核的真实单轮查询不随之撤销。此处理只使合并检查点不携带未通过的 stdio 恢复能力，不代表冷恢复验收通过；后续需按第 67 行要求重新设计 requested/resolved 标识和历史投影，并重新独立复核。

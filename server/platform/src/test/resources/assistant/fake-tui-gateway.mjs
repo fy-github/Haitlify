@@ -26,9 +26,7 @@ const flag = (name, fallback) => {
 }
 const RELOAD_MODE = flag('reload', 'reloaded')
 const SLOW_MS = Number(flag('slow-ms', '0'))
-const SESSION_DELAY_MS = Number(flag('session-delay-ms', '0'))
 const EVENTS_MODE = flag('events', 'none')
-const SESSION_MODE = flag('session-mode', 'valid')
 
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n')
 
@@ -68,8 +66,6 @@ rl.on('line', (line) => {
   const { id, method, params } = request
   const reply = (result) => send({ jsonrpc: '2.0', id, result })
   const fail = (code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
-  const replySession = (result) => setTimeout(() => reply(result), SESSION_DELAY_MS)
-  const failSession = (code, message) => setTimeout(() => fail(code, message), SESSION_DELAY_MS)
 
   switch (method) {
     case 'session.create':
@@ -88,49 +84,6 @@ rl.on('line', (line) => {
         fail(-32001, 'unknown session')
       } else {
         reply({ status: 'interrupted' })
-      }
-      break
-    case 'session.resume':
-      if (params?.session_id === 'unknown-stored') {
-        failSession(4007, 'session not found')
-      } else if (SESSION_MODE === 'cold') {
-        replySession({ session_id: 'live-resumed-1', resumed: KNOWN_SESSION, message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }],
-          messages_omitted: false, running: false, status: 'idle', session_key: KNOWN_SESSION })
-      } else if (SESSION_MODE === 'reuse-live') {
-        replySession({ session_id: 'live-resumed-1', session_key: KNOWN_SESSION, message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }],
-          messages_omitted: false, running: false, status: 'idle' })
-      } else if (SESSION_MODE === 'unpersisted') {
-        replySession({ session_id: 'live-resumed-1', stored_session_id: KNOWN_SESSION, message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }] })
-      } else if (SESSION_MODE === 'deferred') {
-        replySession({ session_id: 'live-resumed-1', resumed: KNOWN_SESSION, message_count: 2,
-          messages: [], hydrating: true, running: false, status: 'resuming', session_key: KNOWN_SESSION })
-      } else if (SESSION_MODE === 'unknown-status') {
-        replySession({ session_id: 'live-resumed-1', resumed: KNOWN_SESSION, message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }],
-          running: false, status: 'mystery', session_key: KNOWN_SESSION })
-      } else if (SESSION_MODE === 'conflicting-identity') {
-        replySession({ session_id: 'live-resumed-1', resumed: KNOWN_SESSION, stored_session_id: 'other-stored', message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }],
-          running: false, status: 'idle', session_key: KNOWN_SESSION })
-      } else if (SESSION_MODE === 'mismatch') {
-        replySession({ session_id: 'live-resumed-1', stored_session_id: 'other-stored', message_count: 2,
-          messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }] })
-      } else {
-        replySession({ session_id: 'live-resumed-1', stored_session_id: KNOWN_SESSION,
-          message_count: 2, messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'world' }] })
-      }
-      break
-    case 'session.history':
-      if (params?.session_id !== 'live-resumed-1') {
-        failSession(4001, 'session not found')
-      } else {
-        replySession({ count: SESSION_MODE === 'bad-history-count' ? 3 : 2, messages: [
-          { role: 'user', content: 'hello' },
-          { role: 'assistant', content: 'world' },
-        ] })
       }
       break
     case 'reload.mcp': {

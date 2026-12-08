@@ -11,7 +11,6 @@ import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -138,203 +137,15 @@ class HermesTuiGatewayRpcTest {
         }
     }
 
-    @Test
-    void resumeReturnsTheExactStoredIdentityAndLiveSessionSnapshot() {
-        gateway = stdio("reloaded", 0, "valid");
-
-        HermesGateway.Resume resume = gateway.resumeSession(KNOWN_SESSION);
-
-        assertThat(resume.requestedStoredSessionId()).isEqualTo(KNOWN_SESSION);
-        assertThat(resume.storedSessionId()).isEqualTo(KNOWN_SESSION);
-        assertThat(resume.liveSessionId()).isEqualTo("live-resumed-1");
-        assertThat(resume.messageCount()).isEqualTo(2);
-        assertThat(resume.status()).isEqualTo("unknown");
-        assertThat(resume.running()).isTrue();
-        assertThat(resume.rawJson()).contains("stored_session_id");
-    }
-
-    @Test
-    void resumeAcceptsThePinnedColdPayloadUsingResumedIdentity() {
-        gateway = stdio("reloaded", 0, "cold");
-
-        HermesGateway.Resume resume = gateway.resumeSession(KNOWN_SESSION);
-
-        assertThat(resume.liveSessionId()).isEqualTo("live-resumed-1");
-        assertThat(resume.storedSessionId()).isEqualTo(KNOWN_SESSION);
-        assertThat(resume.status()).isEqualTo("idle");
-        assertThat(resume.running()).isFalse();
-    }
-
-    @Test
-    void resumeAcceptsPinnedWarmPayloadUsingSessionKey() {
-        gateway = stdio("reloaded", 0, "reuse-live");
-
-        HermesGateway.Resume resume = gateway.resumeSession(KNOWN_SESSION);
-
-        assertThat(resume.liveSessionId()).isEqualTo("live-resumed-1");
-        assertThat(resume.storedSessionId()).isEqualTo(KNOWN_SESSION);
-    }
-
-    @Test
-    void resumeAcceptsUnpersistedPayloadWithoutTreatingMissingLivenessAsIdle() {
-        gateway = stdio("reloaded", 0, "unpersisted");
-
-        HermesGateway.Resume resume = gateway.resumeSession(KNOWN_SESSION);
-
-        assertThat(resume.storedSessionId()).isEqualTo(KNOWN_SESSION);
-        assertThat(resume.running()).isTrue();
-        assertThat(resume.status()).isEqualTo("unknown");
-    }
-
-    @Test
-    void resumeAcceptsDeferredSnapshotWithoutEquatingOmittedMessagesToCount() {
-        gateway = stdio("reloaded", 0, "deferred");
-
-        HermesGateway.Resume resume = gateway.resumeSession(KNOWN_SESSION);
-
-        assertThat(resume.messageCount()).isEqualTo(2);
-        assertThat(resume.storedSessionId()).isEqualTo(KNOWN_SESSION);
-    }
-
-    @Test
-    void resumeRejectsConflictingPinnedIdentityFields() {
-        gateway = stdio("reloaded", 0, "conflicting-identity");
-
-        assertThatThrownBy(() -> gateway.resumeSession(KNOWN_SESSION))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("身份")
-            .hasMessageNotContaining("messages")
-            .hasMessageNotContaining("info");
-    }
-
-    @Test
-    void resumeDoesNotHoldGatewayMonitorWhileWaiting() throws Exception {
-        gateway = stdio("reloaded", 2000, "valid", 2000);
-        ExecutorService worker = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> resume = worker.submit(() -> gateway.resumeSession(KNOWN_SESSION));
-            long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-            while (gateway.inFlightRequests() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
-            long started = System.nanoTime();
-            assertThat(gateway.interrupt(KNOWN_SESSION)).isTrue();
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
-            resume.get(5, TimeUnit.SECONDS);
-        } finally {
-            worker.shutdownNow();
-        }
-    }
-
-    @Test
-    void historyReturnsTheExactCountAndMessageNodes() {
-        gateway = stdio("reloaded", 0, "valid");
-
-        HermesGateway.History history = gateway.history("live-resumed-1");
-
-        assertThat(history.sessionId()).isEqualTo("live-resumed-1");
-        assertThat(history.count()).isEqualTo(2);
-        assertThat(history.messages()).hasSize(2);
-        assertThat(history.messages().get(0).path("role").asString()).isEqualTo("user");
-        assertThat(history.messages().get(0).path("content").asString()).isEqualTo("hello");
-        assertThat(history.messages().get(1).path("role").asString()).isEqualTo("assistant");
-        assertThat(history.messages().get(1).path("content").asString()).isEqualTo("world");
-    }
-
-    @Test
-    void closeDoesNotWaitForAResumeReply() throws Exception {
-        gateway = stdio("reloaded", 0, "valid", 2000);
-        ExecutorService worker = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> resume = worker.submit(() -> gateway.resumeSession(KNOWN_SESSION));
-            long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-            while (gateway.inFlightRequests() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
-            long started = System.nanoTime();
-            gateway.close();
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
-            assertThatThrownBy(() -> resume.get(3, TimeUnit.SECONDS)).hasCauseInstanceOf(RuntimeException.class);
-        } finally {
-            worker.shutdownNow();
-        }
-    }
-
-    @Test
-    void closeDoesNotWaitForAHistoryReply() throws Exception {
-        gateway = stdio("reloaded", 0, "valid", 2000);
-        ExecutorService worker = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> history = worker.submit(() -> gateway.history("live-resumed-1"));
-            long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-            while (gateway.inFlightRequests() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
-            long started = System.nanoTime();
-            gateway.close();
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
-            assertThatThrownBy(() -> history.get(3, TimeUnit.SECONDS)).hasCauseInstanceOf(RuntimeException.class);
-        } finally {
-            worker.shutdownNow();
-        }
-    }
-    @Test
-    void resumePreservesStructuredUpstreamErrorForUnknownStoredId() {
-        gateway = stdio("reloaded", 0, "valid");
-
-        assertThatThrownBy(() -> gateway.resumeSession("unknown-stored"))
-            .isInstanceOf(HermesGateway.UpstreamRpcError.class)
-            .satisfies(error -> {
-                var rpcError = (HermesGateway.UpstreamRpcError) error;
-                assertThat(rpcError.method()).isEqualTo("session.resume");
-                assertThat(rpcError.topLevelCode()).isEqualTo(4007);
-            });
-    }
-
-    @Test
-    void resumeRejectsAStoredIdentityThatDoesNotMatchTheRequest() {
-        gateway = stdio("reloaded", 0, "mismatch");
-
-        assertThatThrownBy(() -> gateway.resumeSession(KNOWN_SESSION))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("其他会话");
-    }
-
-    @Test
-    void historyRejectsAContradictoryCountInsteadOfReturningPartialHistory() {
-        gateway = stdio("reloaded", 0, "bad-history-count");
-
-        assertThatThrownBy(() -> gateway.history("live-resumed-1"))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("count");
-    }
-
-    @Test
-    void historyPreservesStructuredUpstreamErrorForUnknownLiveId() {
-        gateway = stdio("reloaded", 0, "valid");
-
-        assertThatThrownBy(() -> gateway.history("unknown-live"))
-            .isInstanceOf(HermesGateway.UpstreamRpcError.class)
-            .satisfies(error -> {
-                var rpcError = (HermesGateway.UpstreamRpcError) error;
-                assertThat(rpcError.method()).isEqualTo("session.history");
-                assertThat(rpcError.topLevelCode()).isEqualTo(4001);
-            });
-    }
-
     // ---------------------------------------------------------------- 夹具
 
     private HermesTuiGateway stdio(String reloadMode) {
-        return stdio(reloadMode, 0, "valid");
+        return stdio(reloadMode, 0);
     }
 
     private HermesTuiGateway stdio(String reloadMode, int slowMillis) {
-        return stdio(reloadMode, slowMillis, "valid");
-    }
-
-    private HermesTuiGateway stdio(String reloadMode, int slowMillis, String sessionMode) {
-        return stdio(reloadMode, slowMillis, sessionMode, 0);
-    }
-
-    private HermesTuiGateway stdio(String reloadMode, int slowMillis, String sessionMode, int sessionDelayMillis) {
         String command = "node " + script + " --reload=" + reloadMode
-            + (slowMillis > 0 ? " --slow-ms=" + slowMillis : "")
-            + (sessionDelayMillis > 0 ? " --session-delay-ms=" + sessionDelayMillis : "")
-            + " --session-mode=" + sessionMode;
+            + (slowMillis > 0 ? " --slow-ms=" + slowMillis : "");
         return new HermesTuiGateway(command, cwd.toString(), 10, MAPPER);
     }
 
