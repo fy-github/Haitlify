@@ -21,7 +21,13 @@
 - 追踪当前生产调用：`AssistantConversationGenerationService` 的会话 link / `WAITING_WORKER`，`GenerationExecutionCoordinator`、`WorkerPoolGateway`、`ExecutionBindingService`、`AssistantConversationLeaseProvisioner`、stdio/TCP 的固定版本能力。核对 Hermes 固定版本的实际协议/配置构造；不以现代官方接口代替固定版本。
 - 设计真实受控主机：从可信宿主派生 pool/slot/incarnation、generation/binding/leaseGeneration、actor/project、镜像与策略身份；定义 provision、双代理 configure/readback、一次 grant 接收、revoke、精确资源删除及删除后的读回/证据。主机控制面不得由浏览器或模型提供身份，平台容器不挂 Docker socket，不借用查询容器或操作者 profile。
 - 定义持久 intent/outbox、事务边界和重启对账：外部 I/O 在 DB 提交后；丢 ACK、过期、身份不一致和 crash-left 均保留 UNKNOWN/QUARANTINED，不以容器退出、数据库标志或代理撤销代替物理清理。会话 requestId 与 generation requestId 不假设相同；grant 只签发一次。
-- 先核对目标 VM 的 SSH/空间/镜像/隔离网络和已有资源归属。当前 VM 已启动，但本机 SSH 不通；网络未恢复时 H1 记 BLOCKED，不改走本机部署，也不把 `utmctl ip-address` 缺 guest agent 当网络故障。无需 VM 的源码契约和负向测试可先做。
+- 先核对目标 VM 的 SSH/空间/镜像/隔离网络和已有资源归属。`utmctl ip-address` 缺 guest agent 不是网络故障；以已知主机密钥的 SSH 连接和只读宿主观察为准。无需 VM 的源码契约和负向测试可先做。
+
+### H0 只读现场核对回执（未进入 H1）
+
+- 已通过已知主机密钥的 SSH 连接 UTM Linux；Docker daemon 可读。当前 4 个在运行的容器为 query-gate 三服务及既有 containerlab，均未停止、修改或复用。VM 根分区 30G、已用 25G、剩余约 3.7G；内存 7.7Gi、可用约 5.5Gi。镜像清单尚无独立 Worker/双 edge 的固定摘要镜像，不能凭现有 query 镜像宣称 H1 就绪。
+- 当前 UTM 带两个 shared NIC（一个标记 isolated），宿主/来宾有两个网段和两条默认路由；既有 Docker bridge 仅是查询栈与默认网络。这些是部署设计的风险输入，不授权改网卡、删容器/镜像/卷或清理磁盘。H1 前需确认真实隔离网络和镜像来源、测量镜像及持久证据所需空间，并预留对现有服务的保护和回滚余量。
+- 生产源码中 `GenerationExecutionCoordinator` 无 Bean/调度调用方，`WorkerPoolGateway` 的默认 configure/readback/grant/revoke 返回 UNKNOWN；`deploy/isolated/worker-pool/provisioner.py` 明确 `apply/start` BLOCKED。故此回执只关闭 H0 的可达性/资源现状探测，不关闭 H0 设计、H1 主机 Gate 或 H2 生产接线。
 
 ### H1 最小真实单槽
 
