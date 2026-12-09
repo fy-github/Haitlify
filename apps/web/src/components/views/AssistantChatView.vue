@@ -2,6 +2,8 @@
 import { computed, nextTick, ref } from 'vue'
 import type { AuthUser } from '../../domain/authRepository'
 import { createAssistantWorkspace, type AssistantWorkspace } from '../../ui/useAssistantWorkspace'
+import { useGenerationRequest } from '../../ui/useGenerationRequest'
+import GenerationRequestForm from '../assistant/GenerationRequestForm.vue'
 
 const props = withDefaults(defineProps<{
   user?: AuthUser | null
@@ -14,6 +16,14 @@ const props = withDefaults(defineProps<{
 const workspace = props.workspace ?? createAssistantWorkspace({ getUser: () => props.user })
 const { projects, selectedProjectId, projectError, projectLoading, conversations, selectedConversationId, conversationError, conversationLoading, chat } = workspace
 const { input, pendingText, messages, state, busy, error, contextError, canSend, canRetry, unresolved, conversationId, hasOlder, taskMode } = chat
+const generation = useGenerationRequest({
+  get user() { return props.user },
+  get project() { return workspace.project.value },
+  get conversationId() { return chat.conversationId.value },
+  ensureConversation: chat.ensureConversation
+})
+const showGeneration = ref(false)
+const toggleGeneration = () => { showGeneration.value = !showGeneration.value }
 type ParsedToolResult = { total: number; items: Array<{ caseId: string; libraryId: string; title: string; module: string; caseType: string }>; truncated: boolean; keyword: string; limit: number }
 const parseToolResult = (value: string): ParsedToolResult | null => {
   try {
@@ -122,9 +132,10 @@ const cancelQueryTask = async () => {
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button v-if="canRetry" :disabled="busy" @click="chat.retry">重试原请求</button>
       <p v-if="contextError" class="context-hint" role="status">{{ contextError }}</p>
+      <GenerationRequestForm v-if="showGeneration" :form="generation" />
       <form @submit.prevent="chat.send">
         <label class="input-label" for="assistant-input">发送给项目助手</label>
-        <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite"><template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template><button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button></div>
+        <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite"><template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template><button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button><button type="button" data-testid="generation-toggle" :aria-expanded="showGeneration" :disabled="busy || unresolved" @click="toggleGeneration">{{ showGeneration ? '收起生成入口' : '生成 Web 用例' }}</button></div>
         <textarea id="assistant-input" ref="inputElement" v-model="input" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" placeholder="描述你的问题或希望达成的目标（最多 8000 字符）…" />
         <div class="composer-actions"><span>仅发送对话请求，操作结果需业务记录验证</span><button class="send" type="submit" :disabled="!canSend">发送</button></div>
       </form>
