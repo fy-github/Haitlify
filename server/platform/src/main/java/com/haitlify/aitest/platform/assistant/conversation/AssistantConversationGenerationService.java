@@ -97,6 +97,18 @@ class AssistantConversationGenerationService {
         } catch (DataAccessException | TransactionException failure) { throw unavailable(); }
     }
 
+    Receipt getByRequestId(String conversationId, String requestId) {
+        if (requestId == null || !requestId.matches("[A-Za-z0-9._-]{1,64}")) throw notFound();
+        try {
+            return transaction.execute(status -> {
+                var conversation = authorized(conversationId, false);
+                return jdbc.query("select generation_id from assistant_conversation_generation_requests where conversation_id=? and request_id=?",
+                    (rs, n) -> rs.getString(1), conversationId, requestId).stream().findFirst()
+                    .map(id -> receipt(conversation, id, false)).orElseThrow(AssistantConversationGenerationService::notFound);
+            });
+        } catch (DataAccessException | TransactionException failure) { throw unavailable(); }
+    }
+
     private AssistantConversationRepository.Conversation authorized(String id, boolean lock) {
         var actor = access.requireActor();
         // Database lock, not a JVM monitor: serializes admissions for a conversation

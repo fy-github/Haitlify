@@ -117,6 +117,35 @@ class AssistantConversationGenerationHttpTest {
     }
 
     @Test
+    void requestKeyReadbackReturnsLiveReceiptWithoutCreatingAnything() throws Exception {
+        JsonNode original = accepted(conversation);
+        String requestId = original.path("requestId").asText();
+        String generationId = original.path("generationId").asText();
+        jdbc.update("update assistant_generations set state='UNKNOWN' where id=?", generationId);
+
+        JsonNode live = json.readTree(mvc.perform(get(uri(conversation)).param("requestId", requestId).with(user(owner)))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(live.path("generationId").asText()).isEqualTo(generationId);
+        assertThat(live.path("conversationId").asText()).isEqualTo(conversation);
+        assertThat(live.path("requestId").asText()).isEqualTo(requestId);
+        assertThat(live.path("state").asText()).isEqualTo("UNKNOWN");
+        assertThat(live.path("reconcileRequired").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_messages where conversation_id=?", Integer.class, conversation)).isZero();
+        assertThat(STUB.creates()).isZero();
+        assertThat(STUB.submits()).isZero();
+    }
+
+    @Test
+    void requestKeyReadbackDoesNotCrossConversationOrReturnUnknownKeys() throws Exception {
+        JsonNode original = accepted(conversation);
+        String second = createConversation(project);
+        mvc.perform(get(uri(second)).param("requestId", original.path("requestId").asText()).with(user(owner)))
+            .andExpect(status().isNotFound());
+        mvc.perform(get(uri(conversation)).param("requestId", "missing-request").with(user(owner)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
     void changedPayloadConflictsAndSameKeyInAnotherConversationIsIndependent() throws Exception {
         JsonNode original = accepted(conversation);
         for (String field : new String[]{"requirementRef", "requirementText", "targetUrl", "targetRevision"}) {
