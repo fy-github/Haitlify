@@ -142,6 +142,23 @@ describe('conversation-linked generation request form', () => {
     } finally { stop() }
   })
 
+  it('releases the request key only after a successful admission is displayed', async () => {
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      const requestId = json(init).requestId
+      sent.push(requestId)
+      return ok(admitted(requestId), 202)
+    }))
+    const { form, stop } = setup({ conversationId: 'conv-1' })
+    try {
+      await form.submit()
+      form.clearDisplay()
+      await form.submit()
+      expect(sent).toHaveLength(2)
+      expect(new Set(sent).size).toBe(2)
+    } finally { stop() }
+  })
+
   it('treats a 401 as a deterministic refusal without probing or admitting', async () => {
     const fetcher = vi.fn(async () => ok({ message: 'unauthorized' }, 401))
     vi.stubGlobal('fetch', fetcher)
