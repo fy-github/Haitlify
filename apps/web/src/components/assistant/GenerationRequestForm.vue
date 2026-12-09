@@ -7,16 +7,16 @@ defineProps<{ form: GenerationRequestForm }>()
 <template>
   <section class="generation" data-testid="generation-request-form" aria-label="生成 Web 用例">
     <form @submit.prevent="form.submit">
-      <label>需求引用 <input v-model="form.fields.requirementRef" name="requirementRef" required maxlength="512" /></label>
-      <label>需求原文 <textarea v-model="form.fields.requirementText" name="requirementText" rows="4" required maxlength="65536" /></label>
-      <label>目标 URL <input v-model="form.fields.targetUrl" name="targetUrl" type="url" required maxlength="2048" placeholder="https://example.com/" /></label>
-      <label>目标版本 <input v-model="form.fields.targetRevision" name="targetRevision" required maxlength="128" /></label>
+      <label>需求引用 <input v-model="form.fields.requirementRef" name="requirementRef" required maxlength="512" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>需求原文 <textarea v-model="form.fields.requirementText" name="requirementText" rows="4" required maxlength="65536" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>目标 URL <input v-model="form.fields.targetUrl" name="targetUrl" type="url" required maxlength="2048" placeholder="https://example.com/" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>目标版本 <input v-model="form.fields.targetRevision" name="targetRevision" required maxlength="128" :disabled="form.busy.value || form.unknown.value" /></label>
       <div class="actions">
         <button type="submit" :disabled="!form.canSubmit.value">
           {{ form.busy.value ? '正在受理…' : form.receipt.value ? '已受理' : '提交需求' }}
         </button>
         <button v-if="form.unknown.value" type="button" :disabled="form.busy.value" @click="form.refresh">回读核对</button>
-        <button type="button" @click="form.clearDisplay">清除显示</button>
+        <button type="button" :disabled="form.busy.value || form.unknown.value" @click="form.clearDisplay">清除显示</button>
       </div>
     </form>
     <p v-if="form.contextError.value" class="error" role="alert">{{ form.contextError.value }}</p>

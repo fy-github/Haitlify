@@ -39,6 +39,9 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   let version = 0
   let disposed = false
   let controller: AbortController | null = null
+  let creatingConversation = false
+  let restoringFields = false
+  let submittedFields: typeof fields | null = null
   const ensure = context.ensureConversation
   const currentConversation = () => context.conversationId
 
@@ -59,6 +62,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   const canSubmit = computed(() => !busy.value && !unknown.value && !contextError.value && complete.value)
 
   const clearDisplay = () => {
+    if (receipt.value) pendingRequestId = null
     version += 1
     controller?.abort()
     controller = null
@@ -74,9 +78,20 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     pendingCreateKey = null
     boundConversationId = null
   }
-  watch(fields, invalidate, { flush: 'sync' })
+  watch(fields, () => {
+    if (restoringFields) return
+    if (busy.value && submittedFields) {
+      restoringFields = true
+      Object.assign(fields, submittedFields)
+      restoringFields = false
+      return
+    }
+    invalidate()
+  }, { flush: 'sync' })
   watch(() => [context.user?.id, context.user?.username, context.project?.id, context.project?.tenantId,
-    currentConversation()], () => {
+    currentConversation()], (next, previous) => {
+    const conversationChanged = next[4] !== previous?.[4]
+    if (conversationChanged && creatingConversation && next[4]) return
     invalidate()
     Object.assign(fields, { requirementRef: '', requirementText: '', targetUrl: '', targetRevision: '' })
   }, { flush: 'sync' })
@@ -99,6 +114,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     if (disposed || busy.value || unknown.value || contextError.value || !complete.value) return
     const currentVersion = version
     const current = () => !disposed && currentVersion === version
+    submittedFields = { ...fields }
     busy.value = true
     error.value = ''
     controller = new AbortController()
@@ -106,7 +122,14 @@ export function useGenerationRequest(context: GenerationRequestContext) {
       let conversationId = boundConversationId ?? currentConversation() ?? ''
       if (!conversationId) {
         const conversationKey = pendingCreateKey ??= `gen-conv-${crypto.randomUUID()}`
-        conversationId = await ensure(conversationKey) ?? ''
+        creatingConversation = true
+        try {
+          conversationId = await ensure(conversationKey) ?? ''
+        } catch {
+          conversationId = ''
+        } finally {
+          creatingConversation = false
+        }
         if (!conversationId) {
           if (current()) error.value = '对话建立失败，未提交生成请求。'
           return
@@ -137,6 +160,16 @@ export function useGenerationRequest(context: GenerationRequestContext) {
         // 传输失败/5xx/冲突都可能已经受理：先只读回读，再决定能不能重试。
         const check = await reconcile(conversationId, requestKey)
         if (!current()) return
+        if (status === 409) {
+          if (check.proven) {
+            error.value = '该请求标识已被不同内容占用，请修改输入后重新提交（会生成新的请求标识）。'
+            pendingRequestId = null
+          } else {
+            unknown.value = true
+            error.value = '冲突结果未确认；保留本次请求标识并先回读核对，不会自动重投。'
+          }
+          return
+        }
         if (check.receipt) { receipt.value = check.receipt; unknown.value = false; return }
         if (check.proven) {
           error.value = status === 400
@@ -158,6 +191,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
       if (current()) {
         busy.value = false
         controller = null
+        submittedFields = null
       }
     }
   }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, ref } from 'vue'
 import { useGenerationRequest } from './useGenerationRequest'
 import { setUnauthorizedHandler } from '../domain/http'
 
@@ -49,6 +49,22 @@ describe('conversation-linked generation request form', () => {
       expect(json(calls[0]!.init)).toEqual({ ...body, requestId: form.receipt.value!.requestId, taskType: 'web_case_generation' })
       expect(calls.some(call => at(call.url).pathname.endsWith('/messages'))).toBe(false)
     } finally { stop() }
+  })
+
+  it('keeps the form alive when real ensureConversation updates the shared conversation ref', async () => {
+    const conversationId = ref('')
+    const ensured = vi.fn(async () => { conversationId.value = 'conv-1'; return 'conv-1' })
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => ok(admitted(json(init).requestId), 202)))
+    const scope = effectScope()
+    const form = scope.run(() => useGenerationRequest({
+      user, project, get conversationId() { return conversationId.value }, ensureConversation: ensured
+    }))!
+    Object.assign(form.fields, body)
+    try {
+      await form.submit()
+      expect(ensured).toHaveBeenCalledTimes(1)
+      expect(form.receipt.value?.conversationId).toBe('conv-1')
+    } finally { scope.stop() }
   })
 
   it('reuses the workspace conversation instead of creating another one', async () => {
@@ -139,16 +155,55 @@ describe('conversation-linked generation request form', () => {
     } finally { stop() }
   })
 
-  it('drops a late receipt after the inputs change', async () => {
+  it('reports conversation creation failure without entering an unrecoverable unknown state', async () => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    const { form, stop } = setup({ ensureConversation: vi.fn(async () => { throw new Error('create failed') }) })
+    try {
+      await form.submit()
+      expect(form.unknown.value).toBe(false)
+      expect(form.error.value).toContain('对话建立失败')
+      await form.refresh()
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally { stop() }
+  })
+
+  it('does not replace an in-flight payload when fields change', async () => {
     let release!: (value: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve })))
+    let sent: { requirementText: string; requestId: string } | undefined
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>(resolve => {
+      sent = json(init)
+      release = resolve
+    })))
     const { form, stop } = setup({ conversationId: 'conv-1' })
     try {
       const pending = form.submit()
-      form.fields.requirementText = '改主意了'
-      release(ok({ ...receipt, requestId: 'request-1' }, 202))
+      await Promise.resolve()
+      form.fields.requirementText = '不得改写在途请求'
+      expect(form.fields.requirementText).toBe(body.requirementText)
+      expect(sent?.requirementText).toBe(body.requirementText)
+      release(ok(admitted(sent!.requestId), 202))
+      await pending
+      expect(form.receipt.value?.generationId).toBe('gen-1')
+    } finally { stop() }
+  })
+
+  it('drops a late receipt after the conversation context changes', async () => {
+    let release!: (value: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve })))
+    const conversationId = ref('conv-1')
+    const scope = effectScope()
+    const form = scope.run(() => useGenerationRequest({
+      user, project, get conversationId() { return conversationId.value }, ensureConversation: async () => 'conv-1'
+    }))!
+    Object.assign(form.fields, body)
+    try {
+      const pending = form.submit()
+      await Promise.resolve()
+      conversationId.value = 'conv-2'
+      release(ok(admitted('request-1'), 202))
       await pending
       expect(form.receipt.value).toBeNull()
-    } finally { stop() }
+    } finally { scope.stop() }
   })
 })

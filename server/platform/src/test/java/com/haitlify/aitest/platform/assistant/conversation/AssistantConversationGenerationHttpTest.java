@@ -224,16 +224,21 @@ class AssistantConversationGenerationHttpTest {
 
     @Test
     void unknownAndOtherActorConversationsAreNotFoundEvenForSameProjectMember() throws Exception {
-        String id = accepted(conversation).path("generationId").asText();
+        JsonNode original = accepted(conversation);
+        String id = original.path("generationId").asText();
+        String requestId = original.path("requestId").asText();
         for (String name : new String[]{other, "admin"}) {
             mvc.perform(post(uri(conversation)).with(user(name).roles("ADMIN")).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(payload()))).andExpect(status().isNotFound());
             mvc.perform(get(uri(conversation) + "/" + id).with(user(name).roles("ADMIN"))).andExpect(status().isNotFound());
+            mvc.perform(get(uri(conversation)).param("requestId", requestId).with(user(name).roles("ADMIN"))).andExpect(status().isNotFound());
         }
         submit(UUID.randomUUID().toString(), payload()).andExpect(status().isNotFound());
         mvc.perform(get(uri(conversation) + "/" + UUID.randomUUID()).with(user(owner))).andExpect(status().isNotFound());
+        mvc.perform(get(uri(conversation)).param("requestId", "bad key").with(user(owner))).andExpect(status().isNotFound());
         mvc.perform(post(uri(conversation)).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(payload()))).andExpect(status().isUnauthorized());
         mvc.perform(get(uri(conversation) + "/" + id)).andExpect(status().isUnauthorized());
+        mvc.perform(get(uri(conversation)).param("requestId", requestId)).andExpect(status().isUnauthorized());
     }
 
     @org.junit.jupiter.params.ParameterizedTest

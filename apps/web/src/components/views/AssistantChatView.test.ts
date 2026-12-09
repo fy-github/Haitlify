@@ -16,6 +16,34 @@ afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); vi.un
 const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
 
 describe('AssistantChatView', () => {
+  it('opens the generation entry from the selected project without sending a chat turn', async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      if (url.endsWith('/api/assistant/conversations') && init?.method === 'POST') {
+        return response({ conversationId: 'c-new', projectId: 8, requestId: JSON.parse(String(init.body)).requestId, createdAt: now, created: true }, 201)
+      }
+      if (url.includes('/generation-requests')) {
+        const requestId = JSON.parse(String(init?.body)).requestId
+        return response({ generationId: 'g-1', conversationId: 'c-new', requestId,
+          state: 'WAITING_WORKER', createdAt: now, reconcileRequired: false, targetRevision: 'r1' }, 202)
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('[data-testid="generation-toggle"]').trigger('click'); await flushPromises()
+    const form = wrapper.get('[data-testid="generation-request-form"]')
+    for (const [name, value] of Object.entries({ requirementRef: 'QA-1', requirementText: '验证下单',
+      targetUrl: 'https://example.com/order', targetRevision: 'r1' })) {
+      await form.get(`[name="${name}"]`).setValue(value)
+    }
+    await form.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[data-testid="generation-receipt"]').text()).toContain('WAITING_WORKER')
+    expect(fetchImpl.mock.calls.some(call => String(call[0]).includes('/c-new/messages'))).toBe(false)
+  })
+
   it('keeps query task selection available after a completed conversation has messages', async () => {
     const fetchImpl = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes('/api/projects')) return response(projects)
