@@ -82,6 +82,8 @@ H1 静态先决项与 VM dry-run：`provisioner.plan` 原先还列着“configur
 
 ### H1 最小真实单槽
 
+- 会话级受理切片第二轮独立复核已 `PASS` 后，候选 `feat/assistant-conversation-admission-ui` 以 fast-forward 合入本地 `main`（候选 `d132533`，合并树与已验证树一致），并从该点建立 `feat/assistant-h1-runtime-preflight`。下一步只做 H1 运行时/镜像/资源的只读预检：不创建容器、不改网络、不清理 VM、不拉取镜像；任一固定元组、arm64 子摘要、逐层大小或磁盘预算无法实测即保持 `BLOCKED`。H1 预检不把前端/后端 H2 mock 绿灯当作真实 Worker 成功。
+- H1 只读预检已执行且保持 `BLOCKED`：VM `aarch64`、Docker 29.6.1，但 Ubuntu glibc `2.39`（要求 `2.41`）；现有解释器 CPython `3.14.10`（要求精确 `3.14.7`）；`subprocess.py` SHA-256 为 `7fa4af83422024a19e64a80937f6c8094244c3397372a495b348dfbe44a5dd72`，不等于固定审计值 `6628ffdd65c093a6c08cae01ffe82877d3ced515aac9e7be0cff16512c30a7d9`；直接运行 lifecycle entry 返回 `BLOCKED: lifecycle preflight`、退出码 2。固定 tag 的 arm64/v8 子清单已从 registry 读回：`sha256:67994a05c712036dbfc4385b4bceafc0ce20df950f54b9ea355582c153bf6157`，4 层压缩大小 `[30189691,1275314,12272470,249]`，config 4957，压缩总量 43,742,681 字节；但尚未下载/解压/运行镜像，不能把压缩大小当最终磁盘预算。VM 根分区约 30G、可用 3.5G；现有 query-gate/containerlab 容器未改动，未创建 Worker/edge、未改网络、未清理资源。即使镜像来源已可核对，glibc/Python/stdlib 审计元组仍不满足，H1 不进入容器或全量 lifecycle 测试。
 - 在 VM 上另建受控 Worker、MCP edge、provider edge；镜像固定摘要，专用用户、只读/最小挂载、独立网络与凭据通道。默认禁止生成开关，先用受控单槽演练并读回真实身份和状态；任何一端未证明就不得授权模型工具。
 - 按 H0 两阶段身份准备→唯一 grant 提交→双端激活/读回→派发的顺序验收，随后撤销、完整清单逐项物理清理和第二次复用；注入超时、错身份、ACK 丢失、并发、崩溃和清理失败。主机不确定时保持不可复用并给出负责人/处置状态。
 - H1 真实 Linux 宿主/网络/清理和 MCP/provider 分别签署；macOS 测试、mock、健康状态不能代替。没有经用户明确授权的新增 VM 容器/网络、模型预算或清理动作时只进行预检和非破坏性探测。
