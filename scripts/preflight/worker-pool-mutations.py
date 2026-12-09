@@ -14,7 +14,9 @@ cases = [
     ('provider-gate-open', 'edge.py', "                        require_tools(payload.get('tools'))", '                        pass'),
     ('rpc-extra-open', 'worker.py', "set(params) != keys[method]", 'False'),
     ('cleanup-fence-open', 'provisioner.py', "item['labels'] != expected", 'False'),
-    ('lease-reuse-open', 'protocol.py', 'self.config is not None or self.spent', 'False'),
+    ('lease-reuse-open', 'protocol.py',
+     '    def configure(self, config):\n        with self.lock:\n            if self.config is not None or self.prepared is not None or self.spent:',
+     '    def configure(self, config):\n        with self.lock:\n            if False:'),
 ]
 INVENTORY = ('tools-open', 'provider-gate-open', 'rpc-extra-open',
              'cleanup-fence-open', 'lease-reuse-open')
@@ -34,15 +36,15 @@ def main():
                              22 if sys.version_info < (3, 10) else 21,
                              r'GateRejected not raised', {'bad': None}, {'bad': None}),
         'provider-gate-open': oracle('test_edge.EdgeTests.test_process_configure_deny_proxy_and_cleanup',
-                                     131, r'200 != 403', {'role': 'provider', 'bad': []}, {'role': 'provider'}),
+                                     214, r'200 != 403', {'role': 'provider', 'bad': []}, {'role': 'provider'}),
         # The extra-field scenario is prompt.submit timeout=9999 at L257,
         # not session.create L247: the latter is independently fenced in serve.
         'rpc-extra-open': oracle('test_worker_rpc.SubprocessTests.test_closed_fields_unknown_method_and_oversize_prompt',
                                  257, r"'error' not found in .*"),
         'cleanup-fence-open': oracle('test_provisioner.ProvisionerTests.test_plan_scoped_isolation_and_fenced_cleanup',
-                                     31, r'Rejected not raised', {'labels': {}}),
+                                     34, r'Rejected not raised', {'labels': {}}),
         'lease-reuse-open': oracle('test_protocol.ProtocolTests.test_closed_config_and_fencing',
-                                   29, r'Rejected not raised'),
+                                   61, r'Rejected not raised'),
     }
     selected = [dict(name=name, file=filename, before=before, after=after,
                      anchors=[before], oracle=targets[name]) for name, filename, before, after in cases]
