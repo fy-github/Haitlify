@@ -524,9 +524,10 @@ SIGKILL exit verification, post-reap ESRCH and both endpoint closes. Candidate i
 not terminal: holding and GREEN resource cleanup are required before publication.
 Protocol outcome and resource cleanup remain separate; injected permission/close
 errors cannot become success after natural EOF. Cleanup uses the fixed
-`min(cleanup-entry, execution-deadline)+1.5s` budget; final delivery shares one 250ms
-window. These cooperative checks cannot interrupt native process construction or
-kernel close. Delivery failure exits nonzero and is not proof that cleanup failed.
+`min(cleanup-entry, execution-deadline)+1.5s` budget; the cleanup publication window is
+250ms, and the single terminal frame afterwards opens its own 250ms window capped by the
+execution deadline. These cooperative checks cannot interrupt native process construction
+or kernel close. Delivery failure exits nonzero and is not proof that cleanup failed.
 
 Before publication, control draining has a shared **128-frame / 65,536-byte /
 25ms** budget, capped by the final-delivery deadline. Health and denial writes use
@@ -539,7 +540,11 @@ readiness. Exact byte/time exhaustion conservatively fails even if the queue may
 already be empty. Caps are not silently raised and no request is replayed.
 
 An uncertain drain **must not publish `complete`**: it exits 1 and, if output is
-still usable, emits the existing fixed `error`/empty-text terminal payload. An I/O
+still usable, emits the existing fixed `error`/empty-text terminal payload. A pending
+stop ACK and that single terminal frame share a window opened **after** the drain
+(250 ms, capped by the execution deadline), so a drain that spends or overruns its cap
+cannot consume the only budget left to report the outcome; a slow drip that spans the
+drain time cap therefore still emits the fixed `error` frame. An I/O
 failure can instead terminate without a final event. No interrupt/close ACK is
 invented for an unconsumed request (uncertainty suppresses even pending stop ACKs).
 Resource cleanup may independently remain GREEN. Fully queued requests are not

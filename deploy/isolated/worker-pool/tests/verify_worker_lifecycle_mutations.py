@@ -33,6 +33,7 @@ CASES += [
  ('drain-write','worker_lifecycle.py', 'reply(rid, session.handle(method, params), end)', 'reply(rid, session.handle(method, params), until)', PUBLICATION+'test_health_write_uses_drain_deadline','DRAIN_WRITE_SHARED_DEADLINE'),
  ('kernel-remaining','worker_lifecycle.py', 'return not incoming and not select.select([0], [], [], 0)[0]', 'return not incoming', PUBLICATION+'test_frame_cap_kernel_cancel_fails','OVERLOAD_NO_COMPLETE'),
  ('buffered-fragment','worker_lifecycle.py', 'return not incoming and not select.select([0], [], [], 0)[0]', 'return not select.select([0], [], [], 0)[0]', PUBLICATION+'test_frame_cap_buffered_fragment_fails','OVERLOAD_NO_COMPLETE'),
+ ('terminal-window','worker_lifecycle.py', "'type':'message.complete','payload':payload,'seq':1}},publish_until)", "'type':'message.complete','payload':payload,'seq':1}},until)", PUBLICATION+'test_slow_drip_at_time_barrier_fails','OVERLOAD_SAFE_ERROR'),
 ]
 
 # Machine-readable unittest result, not a substring classifier over traceback text.

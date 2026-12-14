@@ -16,6 +16,10 @@ AUDITED_MACHINE = 'aarch64'
 AUDITED_GLIBC = '2.41'
 AUDITED_SUBPROCESS_SHA256 = '6628ffdd65c093a6c08cae01ffe82877d3ced515aac9e7be0cff16512c30a7d9'
 
+# Independent window for the single terminal frame. Bounded by the owner's lifetime
+# deadline, and never spent by the publication drain that precedes it.
+TERMINAL_PUBLISH_NS = 250_000_000
+
 class FDLedger:
     def __init__(self):
         self.fds = {}
@@ -493,12 +497,18 @@ def serve(factory_ref='worker:lifecycle_factory', roots=None):
                     # This is the publication linearization point: later input
                     # cannot retroactively revoke the already-held candidate.
                     publication_interrupted = stopping or time.monotonic_ns() >= deadline
+                # The terminal publication keeps its own bounded window, opened after the
+                # drain: a drain that spent (or overran) its cap cannot consume the only
+                # budget left to report the fail-closed outcome. Never earlier than the
+                # cleanup window, never later than the owner's lifetime deadline.
+                window = min(deadline, time.monotonic_ns() + TERMINAL_PUBLISH_NS)
+                publish_until = max(until, window) if until is not None else window
                 if creating is not None: error(creating,until)
                 if protocol_failed:
                     code = 1
                 elif cleaned == 'GREEN':
                     if publication_uncertain: code = 1
-                    if stop_receipt is not None and not publication_uncertain: reply(stop_receipt[0],{'status':stop_receipt[1]},until)
+                    if stop_receipt is not None and not publication_uncertain: reply(stop_receipt[0],{'status':stop_receipt[1]},publish_until)
                     if session.submitted:
                         payload = ({'status':'error','text':''} if publication_uncertain else
                                    {'status':'interrupted','text':''} if publication_interrupted else owner.candidate)
@@ -506,7 +516,7 @@ def serve(factory_ref='worker:lifecycle_factory', roots=None):
                             code = 1
                         elif payload_valid(payload):
                             emit({'jsonrpc':'2.0','method':'event','params':{'session_id':session.sid,
-                                'type':'message.complete','payload':payload,'seq':1}},until)
+                                'type':'message.complete','payload':payload,'seq':1}},publish_until)
                         else: code = 1
             except (ProtocolError,OSError,ValueError): code = 1
         session.spent = True
