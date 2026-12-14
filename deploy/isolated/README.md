@@ -49,6 +49,19 @@ scripts/preflight/seed-hermes-state.sh           # 写入人格模板并重启 h
 - 人格与 provider 只在网关子进程启动时读取，**改完必须重启 `hermes`**。
 - 重启 `hermes` 后平台侧那条 TCP 连接是旧的，必须 `docker compose ... restart platform`，否则下一轮提交会以 `Hermes 执行单元不可用` 直接失败（503），而不是重连。
 
+## Web runner 的首次 capability 探测很慢（不是卡死）
+
+`/api/web-automation/capabilities` 由 runner 逐个真实启动浏览器探测；容器内 **firefox 起不来**（只读根 + 用户命名空间被禁：`CanCreateUserNamespace() clone() failure: EPERM`，且 `/.cache/dconf` 不可写），探测要等它 180s 超时。冷启动那几分钟里平台返回 `DEGRADED / browsers=[]`，探测完成后 runner 缓存结果，之后是毫秒级返回。
+
+- 可用的浏览器：**chromium、webkit**；chrome/msedge 需要 `npx playwright install`，firefox 在只读根容器里不可用。
+- 启完 runner 先预热一次，避免用户第一次点开就撞上降级态：
+
+```bash
+docker compose --env-file deploy/isolated/.env -f deploy/isolated/compose.yaml up -d web-runner
+docker run --rm --network haitlify-isolated-net --entrypoint node haitlify-isolated-web-runner:latest \
+  -e 'fetch("http://web-runner:9323/capabilities").then(r=>r.json()).then(j=>console.log(j.status))'
+```
+
 ## 边界说明
 
 - 预检只读：不启动、不停止、不删除容器/卷/网络/镜像；资源清单快照写在 `.preflight/`（不入库）。
