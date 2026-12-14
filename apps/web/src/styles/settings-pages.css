@@ -161,7 +161,7 @@
   border-bottom: 1px solid #eef2f4;
 }
 
-.jira-config-switch :deep(.el-switch__label) {
+.jira-config-switch .el-switch__label {
   color: #5d7b68;
   font-size: 12px;
 }
