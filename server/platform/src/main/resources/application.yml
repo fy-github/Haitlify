@@ -99,6 +99,7 @@ app:
     execution:
       dispatch:
         enabled: ${APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED:false}
+        lease-seconds: ${APP_ASSISTANT_EXECUTION_DISPATCH_LEASE_SECONDS:60}
     # 私有 MCP 端点。默认关闭；lease 是第二条路径，只接受不可猜的 lease id（真实 grant token 只在内存）。
     mcp:
       enabled: ${APP_ASSISTANT_MCP_ENABLED:false}

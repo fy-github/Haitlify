@@ -1,6 +1,7 @@
 package com.haitlify.aitest.platform.assistant.conversation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -103,7 +104,10 @@ class AssistantConversationGenerationHttpTest {
             .andExpect(status().isBadRequest());
     }
     JsonNode accepted(String id) throws Exception {
-        return json.readTree(submit(id, payload()).andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString());
+        return accepted(id, payload());
+    }
+    JsonNode accepted(String id, Map<String, Object> body) throws Exception {
+        return json.readTree(submit(id, body).andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString());
     }
 
     @Test
@@ -144,7 +148,7 @@ class AssistantConversationGenerationHttpTest {
         String generationId = original.path("generationId").asText();
 
         Map<String, Object> intent = jdbc.queryForMap(
-            "select generation_id,actor_id,project_id,tenant_id,status,claim_owner from assistant_generation_dispatch_intents where generation_id=?",
+            "select generation_id,actor_id,project_id,tenant_id,status,claim_owner,lease_id,lease_expires_at from assistant_generation_dispatch_intents where generation_id=?",
             generationId);
         assertThat(intent.get("generation_id")).isEqualTo(generationId);
         assertThat(((Number) intent.get("actor_id")).longValue()).isEqualTo(actor);
@@ -152,6 +156,8 @@ class AssistantConversationGenerationHttpTest {
         assertThat(((Number) intent.get("tenant_id")).longValue()).isEqualTo(tenant);
         assertThat(intent.get("status")).isEqualTo("PENDING");
         assertThat(intent.get("claim_owner")).isNull();
+        assertThat(intent.get("lease_id")).isNull();
+        assertThat(intent.get("lease_expires_at")).isNull();
         assertThat(jdbc.queryForObject("select count(*) from assistant_generation_executions where generation_id=?",
             Integer.class, generationId)).isZero();
         assertThat(STUB.creates()).isZero();
@@ -165,6 +171,16 @@ class AssistantConversationGenerationHttpTest {
         assertThat(claim).isPresent();
         assertThat(claim.get().generationId()).isEqualTo(generationId);
         assertThat(claim.get().ownerId()).isEqualTo("dispatcher-a");
+        assertThat(claim.get().leaseId()).isNotBlank();
+        assertThat(claim.get().leaseExpiresAt()).isAfter(Instant.now());
+        Map<String, Object> persistedClaim = jdbc.queryForMap(
+            "select claimed_at,lease_id,lease_expires_at from assistant_generation_dispatch_intents where generation_id=?",
+            generationId);
+        assertThat(((java.sql.Timestamp) persistedClaim.get("claimed_at")).toInstant())
+            .isEqualTo(claim.get().claimedAt());
+        assertThat(persistedClaim.get("lease_id")).isEqualTo(claim.get().leaseId());
+        assertThat(((java.sql.Timestamp) persistedClaim.get("lease_expires_at")).toInstant())
+            .isEqualTo(claim.get().leaseExpiresAt());
         assertThat(dispatch.claim(generationId, "dispatcher-b")).isEmpty();
         assertThat(jdbc.queryForObject("select status from assistant_generation_dispatch_intents where generation_id=?",
             String.class, generationId)).isEqualTo("CLAIMED");
@@ -176,6 +192,110 @@ class AssistantConversationGenerationHttpTest {
             Integer.class, generationId)).isZero();
         assertThat(STUB.creates()).isZero();
         assertThat(STUB.submits()).isZero();
+    }
+
+    @Test
+    void expiredSpecificClaimCanBeReclaimedWithFreshLease() throws Exception {
+        String generationId = accepted(conversation).path("generationId").asText();
+        var first = dispatch.claim(generationId, "dispatcher-a").orElseThrow();
+        jdbc.update("update assistant_generation_dispatch_intents set lease_expires_at=? where generation_id=?",
+            Instant.parse("1900-01-01T00:00:00Z"), generationId);
+
+        var reclaimed = dispatch.claim(generationId, "dispatcher-b").orElseThrow();
+        assertThat(reclaimed.ownerId()).isEqualTo("dispatcher-b");
+        assertThat(reclaimed.leaseId()).isNotEqualTo(first.leaseId());
+        assertThat(reclaimed.leaseExpiresAt()).isAfter(Instant.now());
+        assertThat(jdbc.queryForObject("select status from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, generationId)).isEqualTo("CLAIMED");
+        assertThat(jdbc.queryForObject("select state from assistant_generations where id=?", String.class, generationId))
+            .isEqualTo("WAITING_WORKER");
+    }
+
+    @Test
+    void claimNextReclaimsExpiredClaimBeforeSelectingWork() throws Exception {
+        String generationId = accepted(conversation).path("generationId").asText();
+        dispatch.claim(generationId, "dispatcher-a").orElseThrow();
+        jdbc.update("update assistant_generation_dispatch_intents set created_at=?, lease_expires_at=? where generation_id=?",
+            Instant.parse("1900-01-01T00:00:00Z"), Instant.parse("1900-01-01T00:00:00Z"), generationId);
+
+        var reclaimed = dispatch.claimNext("dispatcher-c").orElseThrow();
+        assertThat(reclaimed.generationId()).isEqualTo(generationId);
+        assertThat(reclaimed.ownerId()).isEqualTo("dispatcher-c");
+        assertThat(reclaimed.leaseId()).isNotBlank();
+        assertThat(jdbc.queryForObject("select claim_owner from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, generationId)).isEqualTo("dispatcher-c");
+    }
+
+    @Test
+    void reclaimExpiredClearsOnlyExpiredLeaseAndLeavesGenerationWaiting() throws Exception {
+        String expiredGeneration = accepted(conversation).path("generationId").asText();
+        var expired = dispatch.claim(expiredGeneration, "dispatcher-expired").orElseThrow();
+        var secondBody = payload();
+        secondBody.put("requestId", "generation-2");
+        secondBody.put("targetRevision", "revision-2");
+        String liveGeneration = accepted(conversation, secondBody).path("generationId").asText();
+        dispatch.claim(liveGeneration, "dispatcher-live").orElseThrow();
+        jdbc.update("update assistant_generation_dispatch_intents set lease_expires_at=? where generation_id=?",
+            Instant.parse("1900-01-01T00:00:00Z"), expiredGeneration);
+
+        int expiredBefore = jdbc.queryForObject("select count(*) from assistant_generation_dispatch_intents "
+            + "where status='CLAIMED' and lease_expires_at <= ?", Integer.class, Instant.now());
+        assertThat(dispatch.reclaimExpired()).isEqualTo(expiredBefore);
+        var reclaimed = jdbc.queryForMap("select status,claim_owner,claimed_at,lease_id,lease_expires_at from assistant_generation_dispatch_intents where generation_id=?", expiredGeneration);
+        assertThat(reclaimed.get("status")).isEqualTo("PENDING");
+        assertThat(reclaimed.get("claim_owner")).isNull();
+        assertThat(reclaimed.get("claimed_at")).isNull();
+        assertThat(reclaimed.get("lease_id")).isNull();
+        assertThat(reclaimed.get("lease_expires_at")).isNull();
+        assertThat(jdbc.queryForObject("select state from assistant_generations where id=?", String.class, expiredGeneration))
+            .isEqualTo("WAITING_WORKER");
+        assertThat(jdbc.queryForObject("select status from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, liveGeneration)).isEqualTo("CLAIMED");
+        assertThat(jdbc.queryForObject("select claim_owner from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, liveGeneration)).isEqualTo("dispatcher-live");
+        assertThat(expired.leaseId()).isNotEqualTo(jdbc.queryForObject(
+            "select lease_id from assistant_generation_dispatch_intents where generation_id=?", String.class, liveGeneration));
+    }
+
+    @Test
+    void concurrentClaimsForOneGenerationHaveExactlyOneWinner() throws Exception {
+        String generationId = accepted(conversation).path("generationId").asText();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { start.await(); return dispatch.claim(generationId, "dispatcher-concurrent-a"); });
+            var second = executor.submit(() -> { start.await(); return dispatch.claim(generationId, "dispatcher-concurrent-b"); });
+            start.countDown();
+            var results = java.util.List.of(first.get(15, java.util.concurrent.TimeUnit.SECONDS),
+                second.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(results.stream().filter(java.util.Optional::isPresent)).hasSize(1);
+            assertThat(results.stream().filter(java.util.Optional::isEmpty)).hasSize(1);
+        }
+        assertThat(jdbc.queryForObject("select status from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, generationId)).isEqualTo("CLAIMED");
+    }
+
+    @Test
+    void claimFailureRollsBackEarlierExpiredReclaimInSameTransaction() throws Exception {
+        String generationId = accepted(conversation).path("generationId").asText();
+        dispatch.claim(generationId, "dispatcher-before-failure").orElseThrow();
+        jdbc.update("update assistant_generation_dispatch_intents set created_at=?, lease_expires_at=? where generation_id=?",
+            Instant.parse("1900-01-01T00:00:00Z"), Instant.parse("1900-01-01T00:00:00Z"), generationId);
+        Map<String, Object> beforeFailure = jdbc.queryForMap(
+            "select status,claim_owner,claimed_at,lease_id,lease_expires_at,updated_at "
+                + "from assistant_generation_dispatch_intents where generation_id=?", generationId);
+        String constraint = "reject_claim_" + generationId.replace("-", "");
+        jdbc.execute("alter table assistant_generation_dispatch_intents add constraint " + constraint
+            + " check (generation_id <> '" + generationId + "' or status <> 'CLAIMED' or claim_owner = 'dispatcher-before-failure')");
+        try {
+            assertThatThrownBy(() -> dispatch.claimNext("dispatcher-after-failure"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        } finally {
+            jdbc.execute("alter table assistant_generation_dispatch_intents drop constraint " + constraint);
+        }
+        Map<String, Object> persisted = jdbc.queryForMap(
+            "select status,claim_owner,claimed_at,lease_id,lease_expires_at,updated_at from assistant_generation_dispatch_intents where generation_id=?",
+            generationId);
+        assertThat(persisted).containsExactlyInAnyOrderEntriesOf(beforeFailure);
     }
 
     @Test

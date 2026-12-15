@@ -1,6 +1,6 @@
 # 生成 Worker 单槽真实闭环计划
 
-状态：实施中。范围是让一个 `web_case_generation` 请求具备可审计的任务轮接线；不宣称真实 Worker、模型、MCP、容器隔离或生产就绪。
+状态：实施中。Phase A 已提交；当前按授权实施 Phase B 的 lease/reclaim 与 dispatcher 前置契约。不宣称真实 Worker、模型、MCP、容器隔离或生产就绪。
 
 ## 目标
 
@@ -44,6 +44,14 @@ WAITING_WORKER → CLAIMED/RUNNING → COMPLETED|FAILED|UNKNOWN
 - 不挂 Docker socket 到 platform，不把 capability/token 放进 worker 环境、日志或回执。
 - 任一 ACK 丢失、身份不一致、超时或清理不确定均进入 `UNKNOWN/QUARANTINED`，禁止复用 slot。
 
+### Phase B 前置切片：dispatch lease/reclaim（本轮）
+
+- 为 `CLAIMED` intent 增加不可变 `lease_id` 和 `lease_expires_at`，claim 返回完整 lease 句柄；不把 owner 字符串当作 fencing token。
+- dispatcher claim 前只回收已过期的 `CLAIMED` intent；回收清除 owner/claim 时间/lease 字段并回到 `PENDING`，不改变 generation 的 `WAITING_WORKER` 状态。
+- claim 与 reclaim 均在数据库事务内完成；claim 只写 dispatch intent，不创建 execution、binding、grant，不调用 worker、Docker、Hermes、MCP、模型或网络。
+- 通过目标测试验证：lease 字段持久化、未过期 lease 不可重复领取、过期 lease 可被下一 owner 接管、回收不触碰其他 generation，默认开关仍关闭。
+- 本切片不实现 lease heartbeat、execution binding、grant、worker 启动、物理清理或最终状态写回；这些仍属于后续 H1 runtime gate。
+
 ### Phase C：真实模型/MCP 生成
 
 - Worker 只访问固定 MCP edge，工具白名单为 `generation_context`、`draft_create`、`draft_get`。
@@ -68,7 +76,7 @@ WAITING_WORKER → CLAIMED/RUNNING → COMPLETED|FAILED|UNKNOWN
 
 - 计划文件：本文件。
 - 起点：`feat/assistant-h1-runtime-preflight`，工作树在实施前已确认干净。
-- 已完成 Phase A 的第一条垂直切片（未提交）：
+- 已完成 Phase A 的第一条垂直切片，已在本地提交 `cc03a2060457c5cfa2ff9e8dfabdb1e48a484e5c`，未推送：
   - `V85__assistant_generation_dispatch_intents.sql` 建立带身份快照、状态约束和唯一 `generation_id` 的 durable intent ledger。
   - generation admission 在同一数据库事务中写入 `PENDING` intent；重复 admission 仍只读原 receipt，不新增 intent。
   - `GenerationDispatchService` 在显式 feature flag 下只做原子 `PENDING -> CLAIMED` ledger claim；不创建 execution/binding/grant，不调用 Hermes、模型、MCP、Docker。
@@ -78,5 +86,6 @@ WAITING_WORKER → CLAIMED/RUNNING → COMPLETED|FAILED|UNKNOWN
 - 后续测试收紧：claim 专项测试不再批量修改其他 `PENDING` intent；新增 owner-aware `claim(generationId, ownerId)`，仅对当前 generation 做重复领取断言，避免共享 H2 队列污染。
 - 第三轮独立复核结论：PASS，无阻断性问题。复核确认 owner-aware claim 只更新 intent、重复领取被拒、`WAITING_WORKER` 保持不变，测试不再批量污染其他 intent。
 - 最新候选验收证据：目标测试 52/52、后端全量 1072/0/0/11，均退出码 0；`git diff --check` 退出码 0。
-- Phase A 第一垂直切片通过；这不等于真实 Worker、租约回收、H1 隔离运行时或生成业务闭环通过。下一阶段仍需实现 `CLAIMED` lease/reclaim、真实 dispatcher、binding/grant/readback、worker runtime 和最终 draft 状态闭环。
+- Phase B 前置切片当前实现：V86 增加 `lease_id`/`lease_expires_at`，服务在同一事务中先 reclaim 过期 claim，再领取 `PENDING` intent；claim 返回完整 lease 句柄，reclaim 只清理对应过期 intent，不触碰 generation 状态。目标类最新证据：57/57，0 failures，0 errors，0 skipped，退出码 0；后端全量 clean test：1077/0/0/11，`BUILD SUCCESS`，退出码 0。
+- Phase B 前置切片通过的范围仅限 durable intent lease/reclaim 与 dispatcher 前置契约；这不等于真实 Worker、H1 隔离运行时、binding/grant/readback、物理清理或生成业务闭环通过。V86 尚未在真实 MySQL 上运行，真实并发锁语义仍未验证。
 - 不推送、不合并；每阶段单独提交，提交前报告文件、测试、退出码和剩余 Gate。
