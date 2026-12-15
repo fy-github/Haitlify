@@ -52,14 +52,16 @@ class CleanupTests(unittest.TestCase):
     def test_supported_platform_is_not_rejected_by_name(self):
         import worker_lifecycle as lc
         with patch.object(lc.sys, 'platform', 'darwin'), patch.object(lc.sys, 'version_info', (3, 9, 6)):
-            lc.preflight(1, 2)
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
 
     def test_machine_and_libc_are_capabilities_not_admission_constants(self):
         import platform
         import worker_lifecycle as lc
-        with patch.object(platform, 'machine', return_value='x86_64'), \
-                patch.object(platform, 'libc_ver', return_value=('glibc', '2.39')):
-            lc.preflight(1, 2)
+        with patch.object(platform, 'machine', side_effect=AssertionError('machine must not gate preflight')), \
+                patch.object(platform, 'libc_ver', side_effect=AssertionError('libc must not gate preflight')):
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
 
     def test_subprocess_source_is_not_pinned_to_one_build(self):
         import worker_lifecycle as lc
@@ -67,7 +69,8 @@ class CleanupTests(unittest.TestCase):
         from worker_test_paths import scratch_root
         with tempfile.NamedTemporaryFile(dir=scratch_root()) as source, \
                 patch.object(lc.subprocess, '__file__', source.name):
-            lc.preflight(1, 2)
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
 
     def test_unselectable_pipe_transport_rejected_before_spawn(self):
         import worker_lifecycle as lc
@@ -76,6 +79,36 @@ class CleanupTests(unittest.TestCase):
             with self.assertRaises(lc.Blocked):
                 lc.preflight(1, 2)
             spawn.assert_not_called()
+
+    def test_custom_sigchld_handler_blocked_before_spawn(self):
+        import worker_lifecycle as lc
+        if not hasattr(signal, 'SIGCHLD') or lc.host_backend().name == 'portable':
+            self.skipTest('POSIX SIGCHLD backend required')
+        previous = signal.getsignal(signal.SIGCHLD)
+        try:
+            signal.signal(signal.SIGCHLD, lambda *args: None)
+            with patch.object(lc.subprocess.Popen, '__init__') as spawn:
+                with self.assertRaises(lc.Blocked, msg='SIGCHLD_NOT_DEFAULT'):
+                    lc.preflight(1, 2)
+                spawn.assert_not_called()
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
+
+    def test_waitpid_backend_was_killed_requires_sigkill_signal(self):
+        from types import SimpleNamespace
+        import worker_lifecycle as lc
+        backend = lc.WaitPidBackend()
+        self.assertTrue(backend.was_killed(SimpleNamespace(si_code='KILLED', si_status=signal.SIGKILL)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='KILLED', si_status=signal.SIGTERM)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=signal.SIGKILL)))
+        self.assertIsNone(backend.observe(None, os.getpid()))
+
+    def test_portable_backend_accepts_windows_terminate_exit_code(self):
+        from types import SimpleNamespace
+        import worker_lifecycle as lc
+        backend = lc.ProcessBackend()
+        self.assertTrue(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=1)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=0)))
 
 class LinuxOwnerTests(unittest.TestCase):
     def owner(self):

@@ -79,7 +79,9 @@ class ProcessBackend:
         return proc.poll() is not None
 
     def was_killed(self, record):
-        return record.si_status in (getattr(signal, 'SIGKILL', 9), 137, -getattr(signal, 'SIGKILL', 9))
+        # CPython's Windows TerminateProcess path exits with code 1.
+        return record.si_status in (getattr(signal, 'SIGKILL', 9), 137,
+                                    -getattr(signal, 'SIGKILL', 9), 1)
 
     def forget(self, proc):
         active = getattr(subprocess, '_active', None)
@@ -199,10 +201,11 @@ def preflight(startup, lifetime):
     finally:
         os.close(probe_read)
         os.close(probe_write)
-    if backend.uses_waitid:
+    if backend.uses_waitid or backend.uses_waitpid:
         if (getattr(signal, 'SIGCHLD', None) is not None and
                 signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL):
             raise Blocked('BLOCKED: SIGCHLD disposition')
+    if backend.uses_waitid:
         # Linux procfs exports ignored/caught dispositions. Only consult the
         # native sigaction ABI alongside it so the check is not applied to a
         # different libc layout on another waitid host.
