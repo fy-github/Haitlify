@@ -272,6 +272,13 @@ class LinuxOwnerTests(unittest.TestCase):
         layout = lc._native_sigchld_layout()
         if lc.host_backend().name == 'portable' or layout is None:
             self.skipTest('native SIGCHLD backend is not available on this host')
+        if Path('/proc/self/status').exists():
+            expected_layout = (ctypes.sizeof(ctypes.c_void_p) + 128, 2)
+        elif sys.platform == 'darwin':
+            expected_layout = (ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_uint32), 0x20)
+        else:
+            self.skipTest('native SIGCHLD ABI is not independently specified for this host')
+        self.assertEqual(layout, expected_layout, 'NATIVE_SIGACTION_LAYOUT')
         libc=ctypes.CDLL(None,use_errno=True)
         old=ctypes.create_string_buffer(256); current=ctypes.create_string_buffer(256)
         self.assertEqual(libc.sigaction(signal.SIGCHLD,None,old),0)

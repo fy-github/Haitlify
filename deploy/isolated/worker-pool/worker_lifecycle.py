@@ -25,11 +25,11 @@ def _native_sigchld_layout():
     try:
         import ctypes
         if Path('/proc/self/status').exists():
-            # Linux sigaction: handler, 16-word sigset_t, flags.
-            return ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_ulong) * 16, 2
+            # Linux sigaction: handler, 128-byte sigset_t, flags.
+            return ctypes.sizeof(ctypes.c_void_p) + 128, 2
         if sys.platform == 'darwin':
-            # Darwin sigaction: handler union, flags, sigset_t.
-            return ctypes.sizeof(ctypes.c_void_p), 0x20
+            # Darwin sigaction: handler union, 4-byte sigset_t, flags.
+            return ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_uint32), 0x20
     except (AttributeError, OSError):
         pass
     return None

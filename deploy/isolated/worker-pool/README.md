@@ -521,9 +521,11 @@ ABI or selectable pipe transport fail closed at preflight.
 This slice makes no Windows support claim: the Popen backend remains an explicit
 capability boundary, and hosts without selectable pipe transport are blocked
 before spawn. Windows gateway process-tree cleanup is not an accepted gate here.
-Mutations that assert `waitid`-only behaviour are skipped rather than treated as
-passes on other backends. `/proc/self/status` and the native sigaction check are
-consulted only where that backend exists. Native/thread reaper exclusion beyond
+The dedicated lifecycle mutation runner requires the `waitid` capability and
+exits `BLOCKED` on other backends; it never treats that as a pass. Unit tests
+that assert `waitid`-only behaviour are skipped rather than treated as passes.
+`/proc/self/status` and the native sigaction check are consulted only where that
+backend exists. Native/thread reaper exclusion beyond
 this narrow supervisor still needs independent call-graph/syscall review.
 
 The owner retains a partial `SpawnOnly` before construction and keeps caller-owned
@@ -566,8 +568,7 @@ The deadline checks bound cooperative I/O, not Python parsing or OS scheduling.
 New tests queue controls behind a real HELD barrier; they cover 127/128/256 health
 frames plus cancel, byte-cap/below-cap queues, buffered versus kernel remainder,
 real 1MiB input, time-barrier/slow-drip and actual stdout backpressure. These are
-lifecycle fixtures, not a real MCP/model acceptance claim. The mutation runner
-retains its original ten sites and adds publication-specific sites. Classification
+lifecycle fixtures, not a real MCP/model acceptance claim. The mutation runner retains its lifecycle sites and adds publication-specific sites. Classification
 requires a green baseline, exactly one started test, exact failure/subtest IDs and
 counts, and the specified AssertionError diagnostic. Duplicate identities,
 unrelated failures, errors, skips and timeouts cannot pass the gate.

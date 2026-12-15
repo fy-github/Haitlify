@@ -11,11 +11,12 @@ import tempfile
 from worker_test_paths import scratch_root
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 CASES=[
  ('fd-baseexception','worker_lifecycle.py',"except BaseException:\n            self.failed = True\n    def close_all", "except BaseException:\n            self.failed = False\n    def close_all",'test_worker_cleanup_evidence.CleanupTests.test_fd_close_baseexception_attempts_each_fd_and_sticks','CLOSE_BASEEXCEPTION_STICKY'),
  ('expired-spawn','worker_lifecycle.py',"if time.monotonic_ns() >= self.deadline: raise Blocked('expired before spawn')","if False: raise Blocked('expired before spawn')",'test_worker_cleanup_evidence.LinuxOwnerTests.test_expired_before_launch_never_spawns','EXPIRED_NO_SPAWN'),
  ('candidate-holding','worker_lifecycle.py',"self.candidate = frame['payload']; self.phase = 'holding'","self.candidate = frame['payload']; self.phase = 'held'",'test_worker_cleanup_evidence.LinuxOwnerTests.test_candidate_alone_never_held','CANDIDATE_NOT_HELD'),
- ('native-disposition','worker_lifecycle.py','or action.flags & 2:', 'or False:', 'test_worker_cleanup_evidence.LinuxOwnerTests.test_native_nocldwait_refused_before_spawn','NATIVE_NOCLDWAIT_REJECTED'),
+ ('native-disposition','worker_lifecycle.py','if handler is not None or flags & no_cldwait:', 'if handler is not None or False:', 'test_worker_cleanup_evidence.LinuxOwnerTests.test_native_nocldwait_refused_before_spawn','NATIVE_NOCLDWAIT_REJECTED'),
  ('close-sticky','worker_lifecycle.py','if self.ledger.failed or time.monotonic_ns() >= self.clean_deadline:', 'if time.monotonic_ns() >= self.clean_deadline:', 'test_worker_cleanup_evidence.LinuxOwnerTests.test_close_error_after_kill_is_sticky','OWNER_CLOSE_NOT_GREEN'),
  ('failed-reap','worker_lifecycle.py','if self.failed and self.pid is not None and constructor_exit is None and self.exit_record is None:', 'if False:', 'test_worker_cleanup_evidence.LinuxOwnerTests.test_permission_failure_reaps_after_eof_without_success','FAILED_PATH_EXACT_REAP'),
  ('strict-turn','worker_lifecycle.py',"or frame['generation'] != self.generation or type(frame['turn']) is not int or frame['turn'] != 1):", "or frame['generation'] != self.generation or frame['turn'] != 1):", 'test_worker_cleanup_evidence.LinuxOwnerTests.test_held_requires_exact_turn_and_schema','STRICT_HOLDING'),
