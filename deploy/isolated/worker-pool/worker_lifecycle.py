@@ -20,6 +20,37 @@ class Blocked(RuntimeError): pass
 # deadline, and never spent by the publication drain that precedes it.
 TERMINAL_PUBLISH_NS = 250_000_000
 
+def _native_sigchld_layout():
+    """Return (flags offset, SA_NOCLDWAIT) for a known sigaction ABI."""
+    try:
+        import ctypes
+        if Path('/proc/self/status').exists():
+            # Linux sigaction: handler, 16-word sigset_t, flags.
+            return ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_ulong) * 16, 2
+        if sys.platform == 'darwin':
+            # Darwin sigaction: handler union, flags, sigset_t.
+            return ctypes.sizeof(ctypes.c_void_p), 0x20
+    except (AttributeError, OSError):
+        pass
+    return None
+
+def _native_sigchld_state():
+    layout = _native_sigchld_layout()
+    if layout is None:
+        return None
+    try:
+        import ctypes
+        raw = ctypes.create_string_buffer(256)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.sigaction(signal.SIGCHLD, None, ctypes.byref(raw)) != 0:
+            return None
+        flags_offset, no_cldwait = layout
+        handler = ctypes.c_void_p.from_buffer(raw, 0).value
+        flags = ctypes.c_int.from_buffer(raw, flags_offset).value
+        return handler, flags, no_cldwait
+    except (AttributeError, OSError, ValueError):
+        return None
+
 class FDLedger:
     def __init__(self):
         self.fds = {}
@@ -205,6 +236,12 @@ def preflight(startup, lifetime):
         if (getattr(signal, 'SIGCHLD', None) is not None and
                 signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL):
             raise Blocked('BLOCKED: SIGCHLD disposition')
+        native = _native_sigchld_state()
+        if native is None:
+            raise Blocked('BLOCKED: native SIGCHLD ABI unavailable')
+        handler, flags, no_cldwait = native
+        if handler is not None or flags & no_cldwait:
+            raise Blocked('BLOCKED: native SIGCHLD disposition')
     if backend.uses_waitid:
         # Linux procfs exports ignored/caught dispositions. Only consult the
         # native sigaction ABI alongside it so the check is not applied to a
@@ -215,20 +252,6 @@ def preflight(startup, lifetime):
             mask = 1 << (signal.SIGCHLD-1)
             if int(fields.get('SigIgn', '0'),16)&mask or int(fields.get('SigCgt', '0'),16)&mask:
                 raise Blocked('BLOCKED: SIGCHLD disposition')
-            try:
-                import ctypes
-                class Sigaction(ctypes.Structure):
-                    _fields_ = [('handler', ctypes.c_void_p),
-                                ('mask', ctypes.c_ulong * 16),
-                                ('flags', ctypes.c_int),
-                                ('restorer', ctypes.c_void_p)]
-                action = Sigaction()
-                libc = ctypes.CDLL(None, use_errno=True)
-                if (libc.sigaction(signal.SIGCHLD, None, ctypes.byref(action)) != 0
-                        or action.handler is not None or action.flags & 2):
-                    raise Blocked('BLOCKED: native SIGCHLD disposition')
-            except AttributeError:
-                pass
         try:
             os.waitid(os.P_PID, os.getpid(), os.WEXITED|os.WNOHANG|os.WNOWAIT)
         except ChildProcessError:

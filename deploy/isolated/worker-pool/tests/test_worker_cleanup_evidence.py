@@ -269,14 +269,16 @@ class LinuxOwnerTests(unittest.TestCase):
     def test_native_nocldwait_refused_before_spawn(self):
         import ctypes
         import worker_lifecycle as lc
-        if not lc.host_backend().uses_waitid:
+        layout = lc._native_sigchld_layout()
+        if lc.host_backend().name == 'portable' or layout is None:
             self.skipTest('native SIGCHLD backend is not available on this host')
         libc=ctypes.CDLL(None,use_errno=True)
         old=ctypes.create_string_buffer(256); current=ctypes.create_string_buffer(256)
         self.assertEqual(libc.sigaction(signal.SIGCHLD,None,old),0)
         ctypes.memmove(current,old,256)
-        flags=ctypes.c_int.from_buffer(current,136)
-        flags.value |= 2  # Linux/glibc SA_NOCLDWAIT, target ABI only
+        flags_offset, no_cldwait = layout
+        flags=ctypes.c_int.from_buffer(current,flags_offset)
+        flags.value |= no_cldwait
         try:
             self.assertEqual(libc.sigaction(signal.SIGCHLD,current,None),0)
             with self.assertRaises(lc.Blocked,msg='NATIVE_NOCLDWAIT_REJECTED'): lc.preflight(1,4)
