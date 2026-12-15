@@ -426,7 +426,7 @@ list/call forwarding exists, but real Hermes MCP SDK negotiation through this
 edge and the platform endpoint remains unverified. No actual provider API was
 contacted. Docker `apply` remains **BLOCKED** and real isolation is unverified.
 
-## Opt-in Linux lifecycle entry (development slice; production BLOCKED)
+## Opt-in lifecycle entry (development slice; production BLOCKED)
 
 `worker_lifecycle.py` is a **new explicit entry**, not a replacement for
 `worker.py`, its default `serve`, deployment templates or original regression gates.
@@ -490,7 +490,9 @@ and real MCP/provider-edge flows remain separate, unverified acceptance gates.
 Trusted `POOL_STARTUP_SECONDS` is REQUIRED (integer seconds, positive and no greater
 than `POOL_MAX_LIFETIME_SECONDS`); it has no default and cannot come from RPC.
 Existing lifetime rules remain 1–300 seconds. Startup does not reset on activity.
-The developer fixture can be invoked on the selected Linux/CPython 3.14.7 target:
+The developer fixture can be invoked on any host with the required process
+capabilities (the preflight checks capabilities, not OS name or Python patch
+version):
 
 ```sh
 POOL_STARTUP_SECONDS=1 POOL_MAX_LIFETIME_SECONDS=4 \
@@ -507,19 +509,26 @@ python3 -B deploy/isolated/worker-pool/tests/verify_worker_lifecycle_mutations.p
 configured factory), but **real
 factory/dependency/HOME loading through this new entry is NOT integrated or
 accepted**. No model, provider, MCP or context-capacity policy was changed to make
-fixtures pass. This entry is not wired into the launcher or provisioner. Tests fail
-rather than silently skip on unsupported systems; macOS/default Python 3.9 remains
-BLOCKED. Local macOS bootstrap-only tests are development probes, not platform
-support. Current preflight permits only the verified Linux aarch64/glibc 2.41
-CPython 3.14.7 tuple and exact audited `subprocess.py` SHA256
-`6628ffdd65c093a6c08cae01ffe82877d3ced515aac9e7be0cff16512c30a7d9`, plus the declared 64-bit glibc
-sigaction ABI, waitid/WNOWAIT, default native SIGCHLD without SA_NOCLDWAIT, one
-Python thread and no pending Popen reaper list. Native/thread reaper exclusion
-beyond this narrow supervisor still needs independent call-graph/syscall review.
+fixtures pass. This entry is not wired into the launcher or provisioner. Preflight
+selects a host process backend by capability (`waitid`, POSIX `waitpid`, or the
+portable Popen fallback) instead of pinning an OS name, machine, libc version or
+Python patch release, and probes pipe-select transport before spawning. On the
+POSIX backend it requires default Python-visible and native SIGCHLD disposition;
+the `waitid` backend additionally rejects SA_NOCLDWAIT and requires one Python
+thread with no pending Popen reaper list. The `waitpid` backend is the POSIX
+fallback used where `waitid` is absent. Hosts without a known native sigaction
+ABI or selectable pipe transport fail closed at preflight.
+This slice makes no Windows support claim: the Popen backend remains an explicit
+capability boundary, and hosts without selectable pipe transport are blocked
+before spawn. Windows gateway process-tree cleanup is not an accepted gate here.
+Mutations that assert `waitid`-only behaviour are skipped rather than treated as
+passes on other backends. `/proc/self/status` and the native sigaction check are
+consulted only where that backend exists. Native/thread reaper exclusion beyond
+this narrow supervisor still needs independent call-graph/syscall review.
 
 The owner retains a partial `SpawnOnly` before construction and keeps caller-owned
 raw fds in a consume-before-close ledger. Owned cleanup has one destructive group
-signal, non-consuming live observation, sole-owner bounded exact waitid reap,
+signal, non-consuming live observation, sole-owner bounded host-backend reap,
 SIGKILL exit verification, post-reap ESRCH and both endpoint closes. Candidate is
 not terminal: holding and GREEN resource cleanup are required before publication.
 Protocol outcome and resource cleanup remain separate; injected permission/close
