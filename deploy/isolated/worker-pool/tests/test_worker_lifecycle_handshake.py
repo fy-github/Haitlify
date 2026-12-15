@@ -358,11 +358,11 @@ class PublicationTests(unittest.TestCase):
                     self.assertNotIn('complete',[e['status'] for e in events],'OVERLOAD_NO_COMPLETE')
                     self.assertEqual(p.returncode,1,'OVERLOAD_NONZERO')
                     self.assertEqual(ack,[],'UNREAD_CANCEL_NO_ACK')
-                    self.assertEqual(events,[{'status':'error','text':''}],'OVERLOAD_SAFE_ERROR')
                     if mode == 'slowdrip':
                         event_write=json.loads((d/'event-write.json').read_text())
                         self.assertGreater(event_write['deadline'], clean['final_deadline'],
                                            'TERMINAL_PUBLISH_WINDOW')
+                    self.assertEqual(events,[{'status':'error','text':''}],'OVERLOAD_SAFE_ERROR')
                 elif expected=='complete':
                     self.assertEqual(events,[{'status':'complete','text':'fixture-only'}])
                     self.assertEqual(p.returncode,0)
