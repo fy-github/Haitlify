@@ -83,6 +83,13 @@ class AssistantConversationGenerationService {
                     digest(plain), encrypted, Instant.now());
                 jdbc.update("insert into assistant_conversation_generation_requests(conversation_id,request_id,generation_id,task_type,request_digest,target_revision,admission_state) values (?,?,?,?,?,?,'WAITING_WORKER')",
                     conversationId, requestId, id, payload.get("taskType"), requestDigest, payload.get("targetRevision"));
+                // This is a transactional intent only. A future dispatcher must
+                // claim it with owner/lease fencing before any external I/O.
+                // Admission never creates an execution, binding, grant or worker.
+                Instant now = Instant.now();
+                jdbc.update("insert into assistant_generation_dispatch_intents(generation_id,actor_id,project_id,tenant_id,task_type,target_revision,status,created_at,updated_at) values (?,?,?,?,?,?, 'PENDING',?,?)",
+                    id, conversation.actorId(), conversation.projectId(), conversation.tenantId(),
+                    payload.get("taskType"), payload.get("targetRevision"), now, now);
                 return receipt(conversation, id, true);
             });
         } catch (DataAccessException | TransactionException failure) {

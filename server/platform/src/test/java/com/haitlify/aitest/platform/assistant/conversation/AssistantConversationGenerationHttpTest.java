@@ -26,9 +26,11 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.haitlify.aitest.platform.security.SecretCipher;
+import com.haitlify.aitest.platform.assistant.execution.GenerationDispatchService;
 
 @SpringBootTest(properties = {
     "app.assistant.conversation.enabled=true", "app.assistant.hermes.transport=tcp",
+    "app.assistant.execution.dispatch.enabled=true",
     "app.security.enabled=false",
     "APP_SECRET_KEY=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
     "spring.datasource.url=jdbc:h2:mem:conversation-generation;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
@@ -46,6 +48,7 @@ class AssistantConversationGenerationHttpTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired SecretCipher cipher;
+    @Autowired GenerationDispatchService dispatch;
     @org.junit.jupiter.api.AfterAll
     static void closeStub() throws java.io.IOException { STUB.close(); }
     String owner;
@@ -131,6 +134,46 @@ class AssistantConversationGenerationHttpTest {
         assertThat(live.path("state").asText()).isEqualTo("UNKNOWN");
         assertThat(live.path("reconcileRequired").asBoolean()).isTrue();
         assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_messages where conversation_id=?", Integer.class, conversation)).isZero();
+        assertThat(STUB.creates()).isZero();
+        assertThat(STUB.submits()).isZero();
+    }
+
+    @Test
+    void admissionCreatesOneDispatchIntentWithoutClaimingOrCallingHermes() throws Exception {
+        JsonNode original = accepted(conversation);
+        String generationId = original.path("generationId").asText();
+
+        Map<String, Object> intent = jdbc.queryForMap(
+            "select generation_id,actor_id,project_id,tenant_id,status,claim_owner from assistant_generation_dispatch_intents where generation_id=?",
+            generationId);
+        assertThat(intent.get("generation_id")).isEqualTo(generationId);
+        assertThat(((Number) intent.get("actor_id")).longValue()).isEqualTo(actor);
+        assertThat(((Number) intent.get("project_id")).longValue()).isEqualTo(project);
+        assertThat(((Number) intent.get("tenant_id")).longValue()).isEqualTo(tenant);
+        assertThat(intent.get("status")).isEqualTo("PENDING");
+        assertThat(intent.get("claim_owner")).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_generation_executions where generation_id=?",
+            Integer.class, generationId)).isZero();
+        assertThat(STUB.creates()).isZero();
+        assertThat(STUB.submits()).isZero();
+    }
+
+    @Test
+    void dispatcherClaimsSpecificPendingIntentWithoutExecutionOrExternalIo() throws Exception {
+        String generationId = accepted(conversation).path("generationId").asText();
+        var claim = dispatch.claim(generationId, "dispatcher-a");
+        assertThat(claim).isPresent();
+        assertThat(claim.get().generationId()).isEqualTo(generationId);
+        assertThat(claim.get().ownerId()).isEqualTo("dispatcher-a");
+        assertThat(dispatch.claim(generationId, "dispatcher-b")).isEmpty();
+        assertThat(jdbc.queryForObject("select status from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, generationId)).isEqualTo("CLAIMED");
+        assertThat(jdbc.queryForObject("select claim_owner from assistant_generation_dispatch_intents where generation_id=?",
+            String.class, generationId)).isEqualTo("dispatcher-a");
+        assertThat(jdbc.queryForObject("select state from assistant_generations where id=?", String.class, generationId))
+            .isEqualTo("WAITING_WORKER");
+        assertThat(jdbc.queryForObject("select count(*) from assistant_generation_executions where generation_id=?",
+            Integer.class, generationId)).isZero();
         assertThat(STUB.creates()).isZero();
         assertThat(STUB.submits()).isZero();
     }
@@ -342,6 +385,22 @@ class AssistantConversationGenerationHttpTest {
             assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_generation_requests where conversation_id=?", Integer.class, conversation)).isZero();
             assertThat(STUB.submits()).isZero();
         } finally { jdbc.execute("alter table assistant_conversation_generation_requests drop constraint test_admission_failure"); }
+        accepted(conversation);
+    }
+
+    @Test
+    void dispatchIntentWriteFailureRollsBackAllAdmissionRows() throws Exception {
+        jdbc.execute("alter table assistant_generation_dispatch_intents add constraint test_dispatch_intent_failure check (target_revision <> 'blocked-revision')");
+        try {
+            var body = payload();
+            body.put("targetRevision", "blocked-revision");
+            var result = submit(conversation, body).andExpect(status().isServiceUnavailable()).andReturn();
+            assertThat(result.getResponse().getErrorMessage()).isEqualTo("Generation admission unavailable");
+            assertThat(jdbc.queryForObject("select count(*) from assistant_generations where actor_id=?", Integer.class, actor)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_generation_requests where conversation_id=?", Integer.class, conversation)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from assistant_generation_dispatch_intents where actor_id=?", Integer.class, actor)).isZero();
+            assertThat(STUB.submits()).isZero();
+        } finally { jdbc.execute("alter table assistant_generation_dispatch_intents drop constraint test_dispatch_intent_failure"); }
         accepted(conversation);
     }
 
