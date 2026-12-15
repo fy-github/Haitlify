@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Opt-in Linux lifecycle owner. Not production admission or an external owner."""
+"""Opt-in cross-platform lifecycle owner.
+
+The worker protocol is shared across hosts; process observation and termination
+are delegated to the host backend. This module is not production admission or
+an external owner.
+"""
 import os
 from pathlib import Path
-import hashlib
-import platform
 import signal
 import subprocess
 import sys
 import threading
 import tempfile
+from types import SimpleNamespace
 
 class Blocked(RuntimeError): pass
-
-AUDITED_MACHINE = 'aarch64'
-AUDITED_GLIBC = '2.41'
-AUDITED_SUBPROCESS_SHA256 = '6628ffdd65c093a6c08cae01ffe82877d3ced515aac9e7be0cff16512c30a7d9'
 
 # Independent window for the single terminal frame. Bounded by the owner's lifetime
 # deadline, and never spent by the publication drain that precedes it.
@@ -39,46 +39,201 @@ class FDLedger:
     def close_all(self):
         for name in list(self.fds): self.close(name)
 
+class ProcessBackend:
+    """Small host boundary for process identity, observation and cleanup."""
+    name = 'portable'
+    uses_waitid = False
+    uses_waitpid = False
+
+    def launch_kwargs(self):
+        if os.name == 'nt':
+            return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+        return {'start_new_session': True}
+
+    def identity(self, proc, pid):
+        return type(pid) is int and pid > 1 and proc.returncode is None
+
+    def observe(self, proc, pid):
+        code = proc.poll()
+        if code is None:
+            return None
+        return SimpleNamespace(si_pid=pid, si_code='EXITED', si_status=code)
+
+    def reap(self, proc, pid):
+        return self.observe(proc, pid)
+
+    def kill(self, proc, pid, owned):
+        if os.name != 'nt' and owned and hasattr(os, 'killpg'):
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            subprocess.Popen.kill(proc)
+        return True
+
+    def absent(self, proc, pid):
+        if os.name != 'nt' and hasattr(os, 'killpg'):
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+        return proc.poll() is not None
+
+    def was_killed(self, record):
+        return record.si_status in (getattr(signal, 'SIGKILL', 9), 137, -getattr(signal, 'SIGKILL', 9))
+
+    def forget(self, proc):
+        active = getattr(subprocess, '_active', None)
+        if active is not None and proc in active:
+            active.remove(proc)
+
+
+class WaitIdBackend(ProcessBackend):
+    """Linux/POSIX non-consuming observation when the host exposes waitid."""
+    name = 'waitid'
+    uses_waitid = True
+
+    def observe(self, proc, pid):
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
+    def reap(self, proc, pid):
+        record = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG)
+        if record is not None:
+            self.forget(proc)
+        return record
+
+    def identity(self, proc, pid):
+        try:
+            return (type(pid) is int and pid > 1 and proc.returncode is None
+                    and os.getpgid(pid) == pid
+                    and os.getsid(pid) == pid)
+        except ProcessLookupError:
+            return False
+
+    def kill(self, proc, pid, owned):
+        if owned:
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
+        return True
+
+    def absent(self, proc, pid):
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    def was_killed(self, record):
+        return (record.si_code == os.CLD_KILLED and
+                record.si_status == signal.SIGKILL)
+
+
+class WaitPidBackend(ProcessBackend):
+    """POSIX fallback for hosts such as macOS without waitid."""
+    name = 'waitpid'
+    uses_waitpid = True
+
+    def identity(self, proc, pid):
+        try:
+            return (type(pid) is int and pid > 1 and proc.returncode is None
+                    and os.getpgid(pid) == pid
+                    and os.getsid(pid) == pid)
+        except ProcessLookupError:
+            return False
+
+    def observe(self, proc, pid):
+        # waitpid consumes the status, so observation is deferred to reap().
+        return None
+
+    def reap(self, proc, pid):
+        result, status = os.waitpid(pid, os.WNOHANG)
+        if result == 0:
+            return None
+        self.forget(proc)
+        if os.WIFSIGNALED(status):
+            return SimpleNamespace(si_pid=result, si_code='KILLED', si_status=os.WTERMSIG(status))
+        return SimpleNamespace(si_pid=result, si_code='EXITED',
+                               si_status=os.waitstatus_to_exitcode(status))
+
+    def kill(self, proc, pid, owned):
+        try:
+            if owned and hasattr(os, 'killpg'):
+                os.killpg(pid, signal.SIGKILL)
+            else:
+                os.kill(pid, signal.SIGKILL)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def was_killed(self, record):
+        return record.si_code == 'KILLED' and record.si_status == signal.SIGKILL
+
+
+def host_backend():
+    required = ('waitid', 'WNOWAIT', 'WNOHANG', 'WEXITED', 'P_PID')
+    if all(hasattr(os, name) for name in required) and os.name != 'nt':
+        return WaitIdBackend()
+    if os.name != 'nt' and hasattr(os, 'waitpid'):
+        return WaitPidBackend()
+    return ProcessBackend()
+
+
 def preflight(startup, lifetime):
-    if (sys.platform != 'linux' or sys.implementation.name != 'cpython'
-            or sys.version_info[:3] != (3, 14, 7)):
-        raise Blocked('BLOCKED: Linux CPython 3.14.7 development target required')
     if (type(startup) not in (int,float) or not 0 < startup <= lifetime <= 300):
         raise Blocked('BLOCKED: explicit startup budget within lifetime required')
-    if not all(hasattr(os, n) for n in ('waitid','WNOWAIT','WNOHANG','WEXITED','P_PID','CLD_KILLED')):
-        raise Blocked('BLOCKED: observer unavailable')
-    if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL or threading.active_count() != 1 or subprocess._active:
+    backend = host_backend()
+    if threading.active_count() != 1 or getattr(subprocess, '_active', None):
         raise Blocked('BLOCKED: sole-reaper precondition')
-    # Linux exports ignored/caught dispositions, including native-installed ignore.
-    fields = dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
-    mask = 1 << (signal.SIGCHLD-1)
-    if int(fields['SigIgn'],16)&mask or int(fields['SigCgt'],16)&mask:
-        raise Blocked('BLOCKED: SIGCHLD disposition')
-    # Explicit Linux/glibc 64-bit development ABI, not a portable ctypes promise.
-    import ctypes
-    import platform
-    if (platform.machine() != AUDITED_MACHINE or platform.libc_ver() != ('glibc', AUDITED_GLIBC)
-            or ctypes.sizeof(ctypes.c_void_p) != 8):
-        raise Blocked('BLOCKED: unaudited sigaction ABI')
+    # The supervised stdio loop needs pipe descriptors selectable on both ends.
+    # Probe the capability rather than naming an OS; hosts whose select only
+    # handles sockets fail closed before any child is spawned.
     try:
-        subprocess_hash = hashlib.sha256(Path(subprocess.__file__).read_bytes()).hexdigest()
-    except (OSError, TypeError):
-        raise Blocked('BLOCKED: audited subprocess source unavailable')
-    if subprocess_hash != AUDITED_SUBPROCESS_SHA256:
-        raise Blocked('BLOCKED: unaudited subprocess source')
-    class Sigaction(ctypes.Structure):
-        _fields_ = [('handler',ctypes.c_void_p),('mask',ctypes.c_ulong*16),
-                    ('flags',ctypes.c_int),('restorer',ctypes.c_void_p)]
-    action = Sigaction()
-    libc = ctypes.CDLL(None,use_errno=True)
-    if libc.sigaction(signal.SIGCHLD,None,ctypes.byref(action)) != 0 or action.handler is not None or action.flags & 2:
-        raise Blocked('BLOCKED: native SIGCHLD disposition')
-    # Query without consuming any child and before spawning the first one.
+        probe_read, probe_write = os.pipe()
+    except OSError:
+        raise Blocked('BLOCKED: pipe transport unavailable')
     try:
-        os.waitid(os.P_PID, os.getpid(), os.WEXITED|os.WNOHANG|os.WNOWAIT)
-    except ChildProcessError: pass
-    else: raise Blocked('BLOCKED: observer precondition')
+        try:
+            select.select([probe_read], [], [], 0)
+        except (OSError, ValueError):
+            raise Blocked('BLOCKED: selectable pipe transport required')
+    finally:
+        os.close(probe_read)
+        os.close(probe_write)
+    if backend.uses_waitid:
+        if (getattr(signal, 'SIGCHLD', None) is not None and
+                signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL):
+            raise Blocked('BLOCKED: SIGCHLD disposition')
+        # Linux procfs exports ignored/caught dispositions. Only consult the
+        # native sigaction ABI alongside it so the check is not applied to a
+        # different libc layout on another waitid host.
+        status = Path('/proc/self/status')
+        if status.exists():
+            fields = dict(line.split(':',1) for line in status.read_text().splitlines() if ':' in line)
+            mask = 1 << (signal.SIGCHLD-1)
+            if int(fields.get('SigIgn', '0'),16)&mask or int(fields.get('SigCgt', '0'),16)&mask:
+                raise Blocked('BLOCKED: SIGCHLD disposition')
+            try:
+                import ctypes
+                class Sigaction(ctypes.Structure):
+                    _fields_ = [('handler', ctypes.c_void_p),
+                                ('mask', ctypes.c_ulong * 16),
+                                ('flags', ctypes.c_int),
+                                ('restorer', ctypes.c_void_p)]
+                action = Sigaction()
+                libc = ctypes.CDLL(None, use_errno=True)
+                if (libc.sigaction(signal.SIGCHLD, None, ctypes.byref(action)) != 0
+                        or action.handler is not None or action.flags & 2):
+                    raise Blocked('BLOCKED: native SIGCHLD disposition')
+            except AttributeError:
+                pass
+        try:
+            os.waitid(os.P_PID, os.getpid(), os.WEXITED|os.WNOHANG|os.WNOWAIT)
+        except ChildProcessError:
+            pass
+        else:
+            raise Blocked('BLOCKED: observer precondition')
     for fd in (0,1,2): os.fstat(fd)
+    return backend
 
 import json
 import select
@@ -137,6 +292,7 @@ class Owner:
         self.clean_deadline = None
         self.final_deadline = None
         self.events = []
+        self.backend = host_backend()
 
     def note(self, event):
         self.events.append((event, time.monotonic_ns()))
@@ -144,14 +300,17 @@ class Owner:
     def launch(self):
         # All checks happen before any pipe/spawn. No callback or factory import here.
         if time.monotonic_ns() >= self.deadline: raise Blocked('expired before spawn')
-        preflight(self.startup, max(self.startup, (self.deadline-time.monotonic_ns())/1e9))
+        self.backend = preflight(self.startup, max(self.startup, (self.deadline-time.monotonic_ns())/1e9))
         self.start_deadline = min(self.deadline, time.monotonic_ns()+int(self.startup*1e9))
         self.state = 'CONSTRUCTING'
         try:
             r,w = os.pipe(); self.ledger.add('child_read',r); self.ledger.add('input',w)
             r,w = os.pipe(); self.ledger.add('output',r); self.ledger.add('child_write',w)
             self.ledger.add('null',os.open(os.devnull, os.O_WRONLY))
-            self.proc = object.__new__(SpawnOnly)  # strong reference BEFORE __init__
+            # Keep the no-reaper subprocess wrapper on every POSIX backend. The
+            # portable Windows backend uses Popen's normal process handle API.
+            process_type = subprocess.Popen if os.name == 'nt' else SpawnOnly
+            self.proc = object.__new__(process_type)  # strong reference BEFORE __init__
             argv = [sys.executable,'-I','-S','-B',str(Path(__file__).with_name('worker_bootstrap.py')),
                     self.ref,self.generation,str(self.start_deadline),str(self.deadline),json.dumps(self.roots)]
             # Only the lifecycle entry's explicitly trusted, non-secret slot settings cross
@@ -169,14 +328,14 @@ class Owner:
                 raise Blocked('fresh per-slot HERMES_HOME required')
             subprocess.Popen.__init__(self.proc, argv, stdin=self.ledger.fds['child_read'],
                 stdout=self.ledger.fds['child_write'],stderr=self.ledger.fds['null'],
-                bufsize=0,close_fds=True,start_new_session=True,
+                bufsize=0,close_fds=True,**self.backend.launch_kwargs(),
                 env=child_env)
             self.pid = self.proc.pid
             for name in ('child_read','child_write','null'): self.ledger.close(name)
             if self.ledger.failed: raise ProtocolError('close')
             if type(self.pid) is not int or self.pid <= 1: raise ProtocolError('pid')
             observed = self.observe()
-            if observed is not None or os.getpgid(self.pid) != self.pid or os.getsid(self.pid) != self.pid:
+            if observed is not None or not self.backend.identity(self.proc, self.pid):
                 raise ProtocolError('identity')
             for name in ('input','output'): os.set_blocking(self.ledger.fds[name],False)
             self.owned = True
@@ -193,7 +352,10 @@ class Owner:
             raise
 
     def observe(self):
-        return os.waitid(os.P_PID,self.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+        return self.backend.observe(self.proc, self.pid)
+
+    def reap(self):
+        return self.backend.reap(self.proc, self.pid)
 
     def permit(self):
         if not self.owned or self.phase != 'permit' or self.permitted or time.monotonic_ns() >= self.start_deadline:
@@ -273,27 +435,29 @@ class Owner:
                 if observed is None:
                     self.signals += 1
                     # Pre-OWNED failure permits only an exact direct-child signal.
-                    if self.owned: os.killpg(self.pid,signal.SIGKILL)
-                    else: os.kill(self.pid,signal.SIGKILL)
-                    killed = True
+                    killed = self.backend.kill(self.proc, self.pid, self.owned)
+                    if not killed:
+                        self.failed = True
                     self.note('signal')
                 else: self.failed = True
                 while time.monotonic_ns() < self.clean_deadline:
-                    try: record = os.waitid(os.P_PID,self.pid,os.WEXITED|os.WNOHANG)
+                    try: record = self.reap()
                     except InterruptedError: continue
                     if record is not None:
                         if record.si_pid != self.pid: raise ProtocolError('wrong-pid')
-                        self.exit_record = {'pid':record.si_pid,'code':record.si_code,'status':record.si_status,'source':'waitid'}
+                        self.exit_record = {'pid':record.si_pid,'code':record.si_code,'status':record.si_status,'source':self.backend.name}
                         self.note('reap')
                         break
                     time.sleep(min(.005,max(0,(self.clean_deadline-time.monotonic_ns())/1e9)))
                 if self.exit_record is None: self.failed = True
                 elif killed and self.owned:
-                    if self.exit_record['code'] != os.CLD_KILLED or self.exit_record['status'] != signal.SIGKILL:
+                    if not self.backend.was_killed(SimpleNamespace(
+                            si_code=self.exit_record['code'],
+                            si_status=self.exit_record['status'])):
                         self.failed = True
                     while time.monotonic_ns() < self.clean_deadline:
-                        try: os.killpg(self.pid,0)
-                        except ProcessLookupError: absent = True; self.note('absent'); break
+                        if self.backend.absent(self.proc, self.pid):
+                            absent = True; self.note('absent'); break
                         time.sleep(.005)
         except (OSError,ProtocolError):
             self.failed = True
@@ -308,12 +472,12 @@ class Owner:
             # Only this owner may reap it, within the SAME cleanup deadline.
             if self.failed and self.pid is not None and constructor_exit is None and self.exit_record is None:
                 while time.monotonic_ns() < self.clean_deadline:
-                    try: record = os.waitid(os.P_PID,self.pid,os.WEXITED|os.WNOHANG)
+                    try: record = self.reap()
                     except InterruptedError: continue
                     except OSError: break
                     if record is not None:
                         if record.si_pid == self.pid:
-                            self.exit_record = {'pid':record.si_pid,'code':record.si_code,'status':record.si_status,'source':'waitid'}
+                            self.exit_record = {'pid':record.si_pid,'code':record.si_code,'status':record.si_status,'source':self.backend.name}
                             self.note('failure-reap')
                         break
                     time.sleep(.005)

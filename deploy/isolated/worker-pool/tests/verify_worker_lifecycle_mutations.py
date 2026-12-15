@@ -21,7 +21,6 @@ CASES=[
  ('strict-turn','worker_lifecycle.py',"or frame['generation'] != self.generation or type(frame['turn']) is not int or frame['turn'] != 1):", "or frame['generation'] != self.generation or frame['turn'] != 1):", 'test_worker_cleanup_evidence.LinuxOwnerTests.test_held_requires_exact_turn_and_schema','STRICT_HOLDING'),
  ('permit-gate','worker_bootstrap.py',"if not control(permit, 'start_factory', generation): raise ProtocolError('permit')", "if False: raise ProtocolError('permit')", 'test_worker_lifecycle_handshake.BootstrapTests.test_refusal_matrix_never_imports_factory','INVALID_PERMIT_NO_IMPORT'),
  ('publication-cancel','worker_lifecycle.py',"                    publication_uncertain = not drain_publication_control(until)\n", "                    publication_uncertain = False\n",'test_worker_lifecycle_handshake.ServeTests.test_rpc_cancel_after_candidate_consumed_before_publication','CANCEL_ACK'),
- ('subprocess-hash','worker_lifecycle.py',"    if subprocess_hash != AUDITED_SUBPROCESS_SHA256:\n", "    if False:\n",'test_worker_cleanup_evidence.CleanupTests.test_unverified_subprocess_source_rejected_before_spawn','Blocked not raised'),
 ]
 
 PUBLICATION='test_worker_lifecycle_handshake.PublicationTests.'
@@ -72,8 +71,9 @@ def valid_result(exit_code, result, test, identities, assertion=None):
 
 
 def main():
-    if sys.platform != 'linux':
-        print('BLOCKED: mutation runtime must be Linux development target'); return 2
+    from worker_lifecycle import host_backend
+    if not host_backend().uses_waitid:
+        print('BLOCKED: mutation runtime requires the waitid capability'); return 2
     out=Path(tempfile.mkdtemp(prefix='worker-lifecycle-mutations-', dir=scratch_root()))
     results=[]
     files=['worker.py','gate.py','worker_bootstrap.py','worker_lifecycle.py']

@@ -49,34 +49,32 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(calls, [r, w], 'CLOSE_ONCE_AND_BOTH')
         self.assertTrue(ledger.failed, 'CLOSE_ERROR_STICKY')
 
-    def test_platform_rejected_before_spawn(self):
+    def test_supported_platform_is_not_rejected_by_name(self):
         import worker_lifecycle as lc
-        with patch.object(lc.sys, 'platform', 'darwin'), patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
-            spawn.assert_not_called()
+        with patch.object(lc.sys, 'platform', 'darwin'), patch.object(lc.sys, 'version_info', (3, 9, 6)):
+            lc.preflight(1, 2)
 
-    def test_unverified_machine_rejected_before_spawn(self):
+    def test_machine_and_libc_are_capabilities_not_admission_constants(self):
         import platform
         import worker_lifecycle as lc
-        with patch.object(lc.sys, 'version_info', (3,14,7)), \
-                patch.object(platform, 'machine', return_value='x86_64'), \
-                patch.object(platform, 'libc_ver', return_value=('glibc', '2.41')), \
-                patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
-            spawn.assert_not_called()
+        with patch.object(platform, 'machine', return_value='x86_64'), \
+                patch.object(platform, 'libc_ver', return_value=('glibc', '2.39')):
+            lc.preflight(1, 2)
 
-    def test_unverified_subprocess_source_rejected_before_spawn(self):
-        import platform
+    def test_subprocess_source_is_not_pinned_to_one_build(self):
         import worker_lifecycle as lc
         import tempfile
         from worker_test_paths import scratch_root
         with tempfile.NamedTemporaryFile(dir=scratch_root()) as source, \
-                patch.object(lc.sys, 'version_info', (3,14,7)), \
-                patch.object(platform, 'machine', return_value='aarch64'), \
-                patch.object(platform, 'libc_ver', return_value=('glibc', '2.41')), \
-                patch.object(lc.subprocess, '__file__', source.name), \
+                patch.object(lc.subprocess, '__file__', source.name):
+            lc.preflight(1, 2)
+
+    def test_unselectable_pipe_transport_rejected_before_spawn(self):
+        import worker_lifecycle as lc
+        with patch.object(lc.select, 'select', side_effect=OSError(9, 'injected')), \
                 patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
+            with self.assertRaises(lc.Blocked):
+                lc.preflight(1, 2)
             spawn.assert_not_called()
 
 class LinuxOwnerTests(unittest.TestCase):
@@ -160,6 +158,8 @@ class LinuxOwnerTests(unittest.TestCase):
 
     def test_waitid_is_only_owned_reaper(self):
         import worker_lifecycle as lc
+        if not lc.host_backend().uses_waitid:
+            self.skipTest('waitid backend is not available on this host')
         import gc
         calls=[]
         def profile(frame,event,arg):
@@ -208,6 +208,8 @@ class LinuxOwnerTests(unittest.TestCase):
 
     def test_reap_timeout_no_resignal(self):
         import worker_lifecycle as lc
+        if not lc.host_backend().uses_waitid:
+            self.skipTest('waitid backend is not available on this host')
         owner=self.owner(); owner.launch(); owner.await_kind('spawn_waiting')
         real=lc.os.waitid
         def waitid(kind,pid,flags):
@@ -234,6 +236,8 @@ class LinuxOwnerTests(unittest.TestCase):
     def test_native_nocldwait_refused_before_spawn(self):
         import ctypes
         import worker_lifecycle as lc
+        if not lc.host_backend().uses_waitid:
+            self.skipTest('native SIGCHLD backend is not available on this host')
         libc=ctypes.CDLL(None,use_errno=True)
         old=ctypes.create_string_buffer(256); current=ctypes.create_string_buffer(256)
         self.assertEqual(libc.sigaction(signal.SIGCHLD,None,old),0)
