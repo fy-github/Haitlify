@@ -514,9 +514,9 @@ selects a host process backend by capability (`waitid`, POSIX `waitpid`, or the
 portable Popen fallback) instead of pinning an OS name, machine, libc version or
 Python patch release, and probes pipe-select transport before spawning. On the
 POSIX backend it requires default Python-visible and native SIGCHLD disposition;
-the `waitid` backend additionally rejects SA_NOCLDWAIT and requires one Python
-thread with no pending Popen reaper list. The `waitpid` backend is the POSIX
-fallback used where `waitid` is absent. Hosts without a known native sigaction
+all backends require one Python thread with no pending Popen reaper list. The
+`waitid` backend additionally rejects SA_NOCLDWAIT; the `waitpid` backend is the
+POSIX fallback used where `waitid` is absent. Hosts without a known native
 ABI or selectable pipe transport fail closed at preflight.
 This slice makes no Windows support claim: the Popen backend remains an explicit
 capability boundary, and hosts without selectable pipe transport are blocked
