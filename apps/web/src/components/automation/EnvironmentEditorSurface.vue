@@ -25,7 +25,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
   overflow: visible;
   padding: 18px 24px;
 }
-.environment-inline-surface .environment-drawer-actions { position: sticky; bottom: 0; background: #fff; padding: 12px 0; }
+.environment-inline-surface .environment-drawer-actions { position: static; background: #fff; padding: 12px 0; }
 .environment-inline-surface:has(.web-logout-step-row) .environment-drawer-actions { position: static; margin-top: 12px; }
 @media (max-width: 640px) { .environment-inline-surface .environment-editor { padding: 12px; } }
 </style>

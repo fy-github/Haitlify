@@ -29,31 +29,31 @@ defineExpose({
         />
         <header v-if="automationKind === 'api'" v-show="apiAutomationWorkspaceMode === 'prepare'" class="topbar automation-topbar">
           <div class="automation-topbar__title">
-            <h1>自动化</h1>
+            <h1>API 自动化</h1>
             <p class="automation-topbar__subtitle">
-              准备 {{ filteredAutomationCases.length }} 条可用例；运行环境与参数在「运行配置」中维护。
+              当前筛选 {{ filteredAutomationCases.length }} 条用例；运行环境与参数在「运行配置」中维护。
             </p>
           </div>
           <div class="toolbar">
             <el-button :disabled="!canEdit" @click="openEnvironmentManagement('api')">
-              <Settings :size="16" />
+              <Settings :size="14" />
               环境配置
             </el-button>
             <el-button @click="automationConfigVisible = true">
-              <Settings :size="16" />
+              <Settings :size="14" />
               运行配置
             </el-button>
             <button v-if="apiRunMonitor" ref="apiMonitorEntry" type="button" class="api-preparation-monitor-entry" data-testid="api-monitor-entry" @click="enterApiRunMonitor">返回运行监控 ↗</button>
             <el-button v-if="automationKind === 'api'" type="primary" :loading="apiAutomationRunning || apiRunConfirming" :disabled="!canEdit || apiAutomationRunning || apiRunConfirming || filteredAutomationCases.length === 0" @click="executeAllAutomationCases">
-              <Play :size="16" />
+              <Play :size="14" />
               {{ apiExecutionScopeLabel }}
             </el-button>
             <el-button @click="openReportsModule">
-              <FileText :size="16" />
+              <FileText :size="14" />
               查看报告
             </el-button>
             <el-button @click="exportAutomationJson">
-              <Download :size="16" />
+              <Download :size="14" />
               导出用例
             </el-button>
           </div>
@@ -283,11 +283,167 @@ defineExpose({
 </template>
 
 <style scoped>
-/* API 执行准备：页头副标题 + 循环次数步进（仅本页/本抽屉使用，不改全局样式） */
+/* 执行模块统一页头：与 Web / 环境配置共享同一标题、副标题、留白与控件语言（仅本页作用域） */
+:global(.workbench__pane--api:has(> .automation-topbar)) {
+  background: var(--surface-page, #f2f7f5);
+}
+
+.automation-topbar {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 20px 24px 14px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.automation-topbar__title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 660px;
+  padding-block: 0;
+}
+
+.automation-topbar__title h1 {
+  margin: 0;
+  color: #222936;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  line-height: 1.35;
+}
+
 .automation-topbar__subtitle {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6c7480;
+}
+
+.automation-topbar .toolbar {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.automation-topbar .toolbar .el-button {
+  margin-left: 0;
+}
+
+/* 工作区：去掉旧浅绿渐变叠层，统一浅色画布 + 24px 留白 */
+.automation-workspace {
+  padding: 0 24px 24px;
+  gap: 14px;
+  background: transparent;
+}
+
+/* 指标条合并为单一白色摘要面板，减少卡片叠层 */
+.automation-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid #e2eeea;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.automation-metrics .metric-card {
+  min-height: 0;
+  gap: 3px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.automation-metrics .metric-card + .metric-card {
+  border-left: 1px solid #eef3f1;
+}
+
+.automation-metrics .metric-card span {
+  color: #6c7480;
   font-size: 11px;
-  color: var(--ink-muted, #6b707a);
+  line-height: 1.4;
+}
+
+.automation-metrics .metric-card strong {
+  color: #222936;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.automation-panel {
+  border: 1px solid #e2eeea;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.automation-panel .automation-panel-head {
+  gap: 12px;
+  padding: 14px 16px;
+  background: #fff;
+  border-bottom: 1px solid #eef3f1;
+}
+
+.automation-panel-title-row strong {
+  color: #222936;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.automation-panel-title-row > span {
+  color: #8a9890;
+  font-size: 11px;
+}
+
+.automation-panel .automation-control-row {
+  gap: 10px 14px;
+}
+
+.automation-panel .automation-filter-row .filter-fields {
+  gap: 8px;
+}
+
+.automation-panel .automation-filter-row .filter-fields :deep(.el-select__wrapper),
+.automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper) {
+  min-height: 34px;
+  padding-inline: 10px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #e2eeea inset;
+}
+
+.automation-panel .automation-filter-row .filter-fields :deep(.el-select__wrapper.is-focused),
+.automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--brand-primary) inset, 0 0 0 3px var(--brand-primary-focus);
+}
+
+.automation-panel .automation-filter-row .filter-fields :deep(.el-select__selected-item),
+.automation-panel .automation-filter-row .filter-fields :deep(.el-input__inner) {
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.automation-panel .automation-panel-actions .action-cluster-danger {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .api-run-count-stepper {
@@ -340,6 +496,41 @@ defineExpose({
   color: var(--color-danger, #b4423f);
 }
 
+@media (max-width: 900px) {
+  .automation-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .automation-topbar .toolbar {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 768px) {
+  .automation-workspace {
+    padding: 0 14px 18px;
+    gap: 12px;
+  }
+
+  .automation-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .automation-metrics .metric-card:nth-child(3) {
+    border-left: 0;
+  }
+
+  .automation-metrics .metric-card:nth-child(n + 3) {
+    border-top: 1px solid #eef3f1;
+  }
+
+  .automation-panel .automation-panel-head {
+    padding: 12px 14px;
+  }
+}
+
 @media (max-width: 640px) {
   .automation-config-drawer .execution-control-group-count .execution-control-row {
     flex-wrap: wrap;
@@ -352,6 +543,31 @@ defineExpose({
   .automation-config-drawer .execution-control-group-count .api-run-count-error {
     flex-basis: 100%;
     margin-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .automation-topbar {
+    padding: 14px 14px 12px;
+    gap: 12px;
+  }
+
+  .automation-topbar__title h1 {
+    font-size: 22px;
+  }
+
+  .automation-topbar .toolbar {
+    justify-content: flex-start;
+  }
+
+  .automation-topbar .toolbar .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .automation-panel .automation-filter-row .filter-fields :deep(.el-select__wrapper),
+  .automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper) {
+    min-height: 38px;
   }
 }
 

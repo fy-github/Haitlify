@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, RotateCcwClock, Settings } from '@lucide/vue'
+import { Download, RotateCcwClock, Settings, SlidersHorizontal } from '@lucide/vue'
 
 const props = withDefaults(defineProps<{
   executableCount: number
@@ -42,6 +42,7 @@ const execute = () => {
         执行历史
       </button>
       <button type="button" class="web-ed-btn" data-testid="open-web-environment" @click="emit('editEnvironment')">
+        <SlidersHorizontal :size="14" aria-hidden="true" />
         环境配置
       </button>
       <button type="button" class="web-ed-btn" data-testid="open-web-runtime-config" @click="emit('openRuntimeConfig')">
