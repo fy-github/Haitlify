@@ -13,7 +13,9 @@ public final class GenerationExecutionRepository {
         this.jdbc = jdbc; this.transaction = new TransactionTemplate(manager);
         this.transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
-    public record Attempt(ExecutionBindingService.Binding binding, String ownerId, String incarnation, String status, String cleanupEpoch) {}
+    public record Attempt(ExecutionBindingService.Binding binding, String ownerId, String incarnation, String status, String cleanupEpoch) {
+        Attempt withStatus(String next, String epoch) { return new Attempt(binding, ownerId, incarnation, next, epoch); }
+    }
     public Attempt find(String generation) {
         return jdbc.query("select * from assistant_generation_executions where generation_id=?", (r,n) -> attempt(r), generation).stream().findFirst().orElse(null);
     }
@@ -34,7 +36,7 @@ public final class GenerationExecutionRepository {
             jdbc.queryForList("select id from assistant_generations where id=? for update", a.binding().generationId());
             int changed = jdbc.update("update assistant_generation_executions set status='REVOKING' where generation_id=? and binding_id=? and worker_unit_id=? and lease_generation=? and incarnation=? and owner_id=? and status in ('CONFIGURING','CONFIGURE_SENT','GRANT_ISSUED','AUTHORIZED','UNKNOWN','QUARANTINED')",
                 a.binding().generationId(), a.binding().bindingId(), a.binding().workerUnitId(), a.binding().leaseGeneration(), a.incarnation(), a.ownerId());
-            if (changed == 1) jdbc.update("update assistant_generations set state='UNKNOWN' where id=?", a.binding().generationId());
+            if (changed == 1) failInProgress(a.binding().generationId());
             return changed == 1;
         });
     }
@@ -64,18 +66,19 @@ public final class GenerationExecutionRepository {
     void markQuarantined(WorkerCleanupReceiptService.CleanupIdentity identity) {
         transaction.executeWithoutResult(s -> fence(identity, "QUARANTINED"));
     }
+    private void failInProgress(String generation) {
+        jdbc.update("update assistant_generations set state='UNKNOWN' where id=? and state in ('CONFIGURING','RUNNING')", generation);
+    }
     private void fence(Attempt a, String status) {
         transaction.executeWithoutResult(s -> {
-            if (jdbc.update("update assistant_generations set state='UNKNOWN' where id=?", a.binding().generationId()) != 1)
-                throw new ExecutionBindingService.AuthorizationException("Generation missing");
+            failInProgress(a.binding().generationId());
             if (jdbc.update("update assistant_generation_executions set status=? where generation_id=? and binding_id=? and lease_generation=? and incarnation=? and owner_id=? and status<>'CLEANED'",
                 status, a.binding().generationId(), a.binding().bindingId(), a.binding().leaseGeneration(), a.incarnation(), a.ownerId()) != 1)
                 throw new ExecutionBindingService.AuthorizationException("Execution fence changed");
         });
     }
     private void fence(WorkerCleanupReceiptService.CleanupIdentity i, String status) {
-        if (jdbc.update("update assistant_generations set state='UNKNOWN' where id=?", i.generationId()) != 1)
-            throw new ExecutionBindingService.AuthorizationException("Generation missing");
+        failInProgress(i.generationId());
         if (jdbc.update("update assistant_generation_executions set status=? where generation_id=? and binding_id=? and worker_unit_id=? and lease_generation=? and incarnation=? and owner_id=? and (cleanup_epoch=? or (cleanup_epoch is null and ? is null)) and status<>'CLEANED'",
             status, i.generationId(), i.bindingId(), i.workerUnitId(), i.leaseGeneration(), i.incarnation(), i.ownerId(), i.cleanupEpoch(), i.cleanupEpoch()) != 1)
             throw new ExecutionBindingService.AuthorizationException("Execution fence changed");

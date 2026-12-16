@@ -3,7 +3,7 @@ package com.haitlify.aitest.platform.assistant.execution;
 import java.time.Duration;
 
 /**
- * Explicitly constructed internal contract slice. No bean, scheduler, endpoint or production caller.
+ * Internal coordinator shared by the opt-in dispatcher and explicit recovery callers.
  * The gateway is trusted code: it must fence owner/incarnation/lease/expiry at every host operation;
  * DB preflight cannot prevent a revocation racing subsequent external I/O. Pair readback is a
  * typed adapter assertion, not independently verified Docker/network isolation evidence.
@@ -94,6 +94,16 @@ public final class GenerationExecutionCoordinator {
     public GenerationExecutionRepository.Attempt revoke(GenerationExecutionRepository.Attempt expected) {
         rejectAmbient(); requireIdentity(expected);
         if (!repository.beginCleanup(expected)) return repository.find(expected.binding().generationId());
+        revokeEdges(expected);
+        try { repository.quarantine(expected); }
+        catch (RuntimeException failure) { throw markUnknown(expected, failure("quarantine", failure)); }
+        return repository.find(expected.binding().generationId());
+    }
+
+    /** Caller owns the REVOKING transition. No physical cleanup is inferred here. */
+    WorkerPoolGateway.CleanupReadback revokeEdges(GenerationExecutionRepository.Attempt expected) {
+        rejectAmbient();
+        requireIdentity(expected);
         try {
             execution.revoke(expected.binding().bindingId());
             var ticket = execution.requestCleanup(expected.binding().bindingId(), expected.binding().leaseGeneration());
@@ -103,14 +113,10 @@ public final class GenerationExecutionCoordinator {
             if (readback == null || !lease.equals(readback.lease()) || !ticket.epoch().equals(readback.epoch())
                     || readback.modelProxyRevoked() == null || readback.toolProxyRevoked() == null)
                 throw new ExecutionBindingService.AuthorizationException("Invalid revoke readback");
-            // A valid UNKNOWN readback is not edge revocation success. Even SUCCESS for both
-            // proxies is NOT a physical clean acknowledgement; either remains quarantined.
+            return readback;
         } catch (RuntimeException failure) {
             throw markUnknown(expected, failure("revoke", failure));
         }
-        try { repository.quarantine(expected); }
-        catch (RuntimeException failure) { throw markUnknown(expected, failure("quarantine", failure)); }
-        return repository.find(expected.binding().generationId());
     }
 
     private OperationFailure markUnknown(GenerationExecutionRepository.Attempt expected, OperationFailure primary) {

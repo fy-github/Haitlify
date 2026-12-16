@@ -127,35 +127,40 @@ public final class ExecutionBindingService {
     /** Package-only DB callback; commit claim and allocation together, never external I/O. */
     <T> T allocate(AllocationRequest request, Function<Binding,T> persistClaim) {
         rejectAmbientTransaction();
-        return transaction.execute(status -> {
-            UnitRow unit = jdbc.query("select * from assistant_execution_worker_units where unit_id=? for update", this::unit, request.workerUnitId())
-                .stream().findFirst().orElseThrow(() -> new AllocationConflictException("worker unit is not allocator-registered"));
-            if (!unit.active() || !unit.cleanupConfirmed() || unit.currentBindingId()!=null || unit.cleanupEpoch()!=null) throw new AllocationConflictException("worker unit is inactive or cleanup is unconfirmed");
-            GenerationRow generation = jdbc.query("select * from assistant_generations where id=? for update", this::generation, request.generationId())
-                .stream().findFirst().orElseThrow(() -> new AllocationConflictException("generation not found"));
-            if (!generation.state().equals("WAITING_WORKER")) throw new AllocationConflictException("generation is not allocatable");
-            Instant now = clock.instant();
-            // Generation lock serializes all writers of this unique active key; no cross-unit binding locks.
-            var activeForGeneration = jdbc.query("select * from assistant_execution_bindings where generation_id=? and active_generation_key is not null", this::bindingMinimal, request.generationId());
-            if (!activeForGeneration.isEmpty()) throw new AllocationConflictException("generation already has an active binding");
-            var activeForUnit = jdbc.query("select * from assistant_execution_bindings where worker_unit_id=? and active_worker_unit_key is not null", this::bindingMinimal, request.workerUnitId());
-            if (!activeForUnit.isEmpty()) throw new AllocationConflictException("worker unit is already bound");
-            long lease = Math.addExact(unit.currentLease(), 1);
-            String id = UUID.randomUUID().toString();
-            Instant expiry = now.plus(request.ttl());
-            try {
-                jdbc.update("insert into assistant_execution_bindings(id,generation_id,worker_unit_id,lease_generation,state,active_generation_key,active_worker_unit_key,expires_at,created_at) values (?,?,?,?,?,?,?,?,?)",
-                    id, request.generationId(), request.workerUnitId(), lease, "ACTIVE", request.generationId(), request.workerUnitId(), expiry, now);
-            } catch (DataIntegrityViolationException ex) {
-                throw new AllocationConflictException("binding allocation conflict");
-            }
-            // New binding insert is locked before authority rows. Allocation consumes the cleaned epoch.
-            authorizeActor(generation.actorId(), new BindingRow(id, request.generationId(), unit.id(), lease, "ACTIVE", expiry, generation.actorId(), generation.tenantId(), generation.projectId()));
-            int changed = jdbc.update("update assistant_execution_worker_units set current_binding_id=?,current_lease_generation=?,cleanup_confirmed=false,updated_at=? where unit_id=? and current_binding_id is null and current_lease_generation=? and cleanup_confirmed=true and cleanup_epoch is null",
-                id, lease, now, unit.id(), unit.currentLease());
-            if (changed!=1) throw new AllocationConflictException("worker lease changed");
-            return persistClaim.apply(new Binding(id, request.generationId(), unit.id(), lease, unit.imageDigest(), unit.policyVersion(), expiry));
-        });
+        return transaction.execute(status -> persistClaim.apply(allocateLocked(request)));
+    }
+
+    /** Dispatcher holds the unit and intent locks in the same DB-only transaction. */
+    Binding allocateLocked(AllocationRequest request) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+            throw new AuthorizationException("Allocation transaction required");
+        UnitRow unit = jdbc.query("select * from assistant_execution_worker_units where unit_id=? for update", this::unit, request.workerUnitId())
+            .stream().findFirst().orElseThrow(() -> new AllocationConflictException("worker unit is not allocator-registered"));
+        if (!unit.active() || !unit.cleanupConfirmed() || unit.currentBindingId()!=null || unit.cleanupEpoch()!=null) throw new AllocationConflictException("worker unit is inactive or cleanup is unconfirmed");
+        GenerationRow generation = jdbc.query("select * from assistant_generations where id=? for update", this::generation, request.generationId())
+            .stream().findFirst().orElseThrow(() -> new AllocationConflictException("generation not found"));
+        if (!generation.state().equals("WAITING_WORKER")) throw new AllocationConflictException("generation is not allocatable");
+        Instant now = clock.instant();
+        // Generation lock serializes all writers of this unique active key; no cross-unit binding locks.
+        var activeForGeneration = jdbc.query("select * from assistant_execution_bindings where generation_id=? and active_generation_key is not null", this::bindingMinimal, request.generationId());
+        if (!activeForGeneration.isEmpty()) throw new AllocationConflictException("generation already has an active binding");
+        var activeForUnit = jdbc.query("select * from assistant_execution_bindings where worker_unit_id=? and active_worker_unit_key is not null", this::bindingMinimal, request.workerUnitId());
+        if (!activeForUnit.isEmpty()) throw new AllocationConflictException("worker unit is already bound");
+        long lease = Math.addExact(unit.currentLease(), 1);
+        String id = UUID.randomUUID().toString();
+        Instant expiry = now.plus(request.ttl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        try {
+            jdbc.update("insert into assistant_execution_bindings(id,generation_id,worker_unit_id,lease_generation,state,active_generation_key,active_worker_unit_key,expires_at,created_at) values (?,?,?,?,?,?,?,?,?)",
+                id, request.generationId(), request.workerUnitId(), lease, "ACTIVE", request.generationId(), request.workerUnitId(), expiry, now);
+        } catch (DataIntegrityViolationException ex) {
+            throw new AllocationConflictException("binding allocation conflict");
+        }
+        // New binding insert is locked before authority rows. Allocation consumes the cleaned epoch.
+        authorizeActor(generation.actorId(), new BindingRow(id, request.generationId(), unit.id(), lease, "ACTIVE", expiry, generation.actorId(), generation.tenantId(), generation.projectId()));
+        int changed = jdbc.update("update assistant_execution_worker_units set current_binding_id=?,current_lease_generation=?,cleanup_confirmed=false,updated_at=? where unit_id=? and current_binding_id is null and current_lease_generation=? and cleanup_confirmed=true and cleanup_epoch is null",
+            id, lease, now, unit.id(), unit.currentLease());
+        if (changed!=1) throw new AllocationConflictException("worker lease changed");
+        return new Binding(id, request.generationId(), unit.id(), lease, unit.imageDigest(), unit.policyVersion(), expiry);
     }
 
     /** Preflight only; the host must fence the same lease again at external use. */
@@ -170,6 +175,28 @@ public final class ExecutionBindingService {
                 || !locked.generation().state().equals("CONFIGURING")) throw new AuthorizationException("Stale configure lease");
             authorizeActor(b.actorId(), b);
         });
+    }
+
+    /** Dispatcher transaction only: repeat authorization after external waits, in canonical lock order. */
+    void requireLiveGrant(Binding expected, Scope scope) {
+        requireDispatchBinding(expected, null, scope);
+    }
+    void requireRevoked(Binding expected, String epoch, Scope scope) {
+        requireDispatchBinding(expected, Objects.requireNonNull(epoch), scope);
+    }
+    private void requireDispatchBinding(Binding expected, String epoch, Scope scope) {
+        LockedBinding locked = lockBinding(expected.bindingId());
+        BindingRow b = locked.binding();
+        UnitRow u = locked.unit();
+        var grant = jdbc.query("select * from assistant_execution_grants where binding_id=? for update", this::grant, b.id())
+            .stream().findFirst().orElseThrow(() -> new AuthorizationException("Missing grant"));
+        if (!currentOwner(locked) || !u.active() || u.cleanupConfirmed() || !Objects.equals(epoch, u.cleanupEpoch())
+                || !expected.equals(new Binding(b.id(), b.generationId(), u.id(), b.leaseGeneration(), u.imageDigest(), u.policyVersion(), b.expiresAt()))
+                || !locked.generation().state().equals("RUNNING") || !b.state().equals(epoch == null ? "ACTIVE" : "REVOKED")
+                || grant.revoked() != (epoch != null) || !grant.audience().equals(AUDIENCE)
+                || !grant.expiresAt().equals(expected.expiresAt()) || grant.actorId() != b.actorId()
+                || !scope.equals(authorizeActor(b.actorId(), b)) || !b.expiresAt().isAfter(clock.instant()))
+            throw new AuthorizationException("Stale dispatch binding");
     }
 
     public IssuedGrant issueGrant(IssueRequest request) {
