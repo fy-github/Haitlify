@@ -116,7 +116,7 @@ class AssistantConversationGenerationService {
         } catch (DataAccessException | TransactionException failure) { throw unavailable(); }
     }
 
-    private AssistantConversationRepository.Conversation authorized(String id, boolean lock) {
+    AssistantConversationRepository.Conversation authorized(String id, boolean lock) {
         var actor = access.requireActor();
         // Database lock, not a JVM monitor: serializes admissions for a conversation
         // across platform instances. A duplicate sees the committed winner after this lock.
@@ -153,7 +153,7 @@ class AssistantConversationGenerationService {
             .stream().findFirst().orElseThrow(AssistantConversationGenerationService::notFound);
     }
 
-    private static void validate(Map<String, Object> payload) {
+    static void validate(Map<String, Object> payload) {
         if (!payload.keySet().equals(KEYS) || !"web_case_generation".equals(payload.get("taskType"))) throw invalid();
         text(payload, "requestId", 64);
         if (!((String) payload.get("requestId")).matches("[A-Za-z0-9._-]{1,64}")) throw invalid();
@@ -169,7 +169,7 @@ class AssistantConversationGenerationService {
     private static ResponseStatusException invalid() { return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid generation request"); }
     private static ResponseStatusException notFound() { return new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation request not found"); }
     private static ResponseStatusException unavailable() { return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Generation admission unavailable"); }
-    private static String digest(String text) {
+    static String digest(String text) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))); }
         catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException("SHA-256 unavailable", impossible); }
     }

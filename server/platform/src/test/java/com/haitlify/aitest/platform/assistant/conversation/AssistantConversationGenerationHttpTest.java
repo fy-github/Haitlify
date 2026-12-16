@@ -27,7 +27,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.haitlify.aitest.platform.security.SecretCipher;
+import com.haitlify.aitest.platform.assistant.draft.AssistantDraftService.DraftView;
+import com.haitlify.aitest.platform.assistant.execution.ExecutionBindingService;
 import com.haitlify.aitest.platform.assistant.execution.GenerationDispatchService;
+import com.haitlify.aitest.platform.assistant.generation.tool.GenerationDraftTools;
 
 @SpringBootTest(properties = {
     "app.assistant.conversation.enabled=true", "app.assistant.hermes.transport=tcp",
@@ -108,6 +111,286 @@ class AssistantConversationGenerationHttpTest {
     }
     JsonNode accepted(String id, Map<String, Object> body) throws Exception {
         return json.readTree(submit(id, body).andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString());
+    }
+
+    @Autowired ExecutionBindingService bindings;
+    @Autowired GenerationDraftTools tools;
+
+    record Generated(String id, String path, DraftView draft) {}
+
+    private Generated generated() throws Exception {
+        return generated(payload());
+    }
+
+    private Generated generated(Map<String, Object> body) throws Exception {
+        String id = accepted(conversation, body).path("generationId").asString();
+        String unit = "review-" + id;
+        bindings.confirmUnitCleaned(bindings.registerUnit(new ExecutionBindingService.WorkerUnit(
+            unit, "sha256:" + "a".repeat(64), "policy-v1")));
+        var binding = bindings.allocate(new ExecutionBindingService.AllocationRequest(id, unit, java.time.Duration.ofMinutes(5)));
+        var grant = bindings.issueGrant(new ExecutionBindingService.IssueRequest(binding.bindingId(), actor));
+        var draft = tools.create(grant.rawToken().reveal(), """
+            {"id":"case-1","name":"Checkout","startUrl":"https://example.com/checkout","steps":[
+              {"id":"check","action":"assertVisible","target":"#checkout"}]}
+            """);
+        // Stand in only for upstream completion. Review cannot depend on a live grant.
+        assertThat(jdbc.update("update assistant_generations set state='READY' where id=?", id)).isOne();
+        bindings.revoke(binding.bindingId());
+        bindings.confirmUnitCleaned(bindings.requestCleanup(binding.bindingId(), binding.leaseGeneration()));
+        return new Generated(id, uri(conversation) + "/" + id, draft);
+    }
+
+    private JsonNode ok(ResultActions result) throws Exception {
+        return json.readTree(result.andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    @Test
+    void reviewReadsTheGeneratedDraftAfterWorkerCleanupWithoutConfirmingIt() throws Exception {
+        var result = generated();
+        var view = ok(mvc.perform(get(result.path() + "/draft").with(user(owner))));
+        assertThat(view).isEqualTo(json.readTree(json.writeValueAsString(result.draft())));
+        assertThat(view.path("state").asString()).isEqualTo("DRAFT");
+        assertThat(view.toString()).doesNotContain("Sensitive checkout", "enc:v1:", "bindingId");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WAITING_WORKER", "CONFIGURING", "RUNNING", "UNKNOWN", "FAILED", "ready"})
+    void reviewRejectsNonReadyEvenWithStoredDraft(String state) throws Exception {
+        var g = generated();
+        assertThat(jdbc.update("update assistant_generations set state=? where id=?", state, g.id())).isOne();
+        denied(g, g.path(), owner, 409);
+        assertThat(decision(g)).containsEntry("state", "DRAFT");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "p.binding_id='wrong'", "p.lease_generation=999", "p.snapshot_digest='bad'", "p.spec_digest='bad'",
+        "p.provenance_digest='bad'", "p.draft_id='missing'", "g.snapshot_ciphertext='enc:v1:bad'", "g.payload_digest='bad'",
+        "r.request_digest='bad'", "r.target_revision='wrong'", "d.draft_json='{}'", "d.requirement_digest='bad'",
+        "d.requirement_ref='wrong'", "d.inputs_json='{}'", "d.inputs_digest='bad'", "d.target_ref='project:0'",
+        "d.action_code='other'", "d.target_revision='wrong'", "d.created_by=999999", "d.project_id=999999",
+        "d.tenant_id=999999", "d.revision=2", "d.root_draft_id='wrong'", "d.state='REJECTED'",
+        "d.state='SUPERSEDED'", "d.superseded_by='new'", "d.state='CONFIRMED'", "d.requirement_summary_json='{}'"})
+    void reviewRejectsBrokenProvenanceOrStaleDraft(String corruption) throws Exception {
+        var g = generated();
+        String target = switch (corruption.charAt(0)) {
+            case 'p' -> "assistant_generation_drafts";
+            case 'r' -> "assistant_conversation_generation_requests";
+            case 'g' -> "assistant_generations";
+            default -> "assistant_draft";
+        };
+        String key = switch (corruption.charAt(0)) {
+            case 'g' -> "id";
+            case 'd' -> "draft_id";
+            default -> "generation_id";
+        };
+        assertThat(jdbc.update("update " + target + " set " + corruption.substring(2) + " where " + key + "=?",
+            key.equals("draft_id") ? g.draft().draftId() : g.id())).isOne();
+        var before = decision(g);
+        denied(g, g.path(), owner, 409);
+        assertThat(decision(g)).isEqualTo(before);
+    }
+
+    private String pin(Generated g) {
+        return json.writeValueAsString(Map.of("draftId", g.draft().draftId(), "revision", g.draft().revision(),
+            "specDigest", g.draft().specDigest()));
+    }
+
+    private ResultActions action(String path, String body) throws Exception {
+        return mvc.perform(post(path).with(user(owner)).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private Map<String, Object> decision(Generated g) {
+        return jdbc.queryForMap("select state,confirmed_by,confirmed_at from assistant_draft where draft_id=?", g.draft().draftId());
+    }
+
+    @Test
+    void reviewConfirmsTheExactDraftOnceAndReadsBackTheOwner() throws Exception {
+        var g = generated();
+        var confirmed = ok(action(g.path() + "/confirm", pin(g)));
+        var row = decision(g);
+        assertThat(row).containsEntry("state", "CONFIRMED").containsEntry("confirmed_by", actor);
+        assertThat(row.get("confirmed_at")).isNotNull();
+        assertThat(confirmed.path("confirmedBy").asLong()).isEqualTo(actor);
+        assertThat(confirmed.path("state").asString()).isEqualTo("CONFIRMED");
+        assertThat(confirmed.path("draftId").asString()).isEqualTo(g.draft().draftId());
+        assertThat(confirmed.path("specDigest").asString()).isEqualTo(g.draft().specDigest());
+        assertThat(ok(mvc.perform(get(g.path() + "/draft").with(user(owner))))).isEqualTo(confirmed);
+        assertThat(ok(action(g.path() + "/confirm", pin(g)))).isEqualTo(confirmed);
+        assertThat(decision(g)).isEqualTo(row);
+    }
+
+    private void rejectsInvalidPins(Generated g, String path) throws Exception {
+        String valid = pin(g);
+        for (String invalid : new String[]{"null", "[]", "{}", "{", valid + " {}",
+                "{\"actorId\":1," + valid.substring(1), "{\"spec\":{}," + valid.substring(1),
+                "{\"revision\":2," + valid.substring(1), valid.replace(":1", ":1.0"), valid.replace(":1", ":\"1\""),
+                valid.replace(":1", ":null"), valid.replace(":1", ":0"), valid.replace(":1", ":4294967297"),
+                valid.replace(g.draft().specDigest(), "x"), valid.replace(g.draft().draftId(), "")}) {
+            assertThat(invalid).isNotEqualTo(valid);
+            action(path, invalid).andExpect(status().isBadRequest());
+        }
+        for (String stale : new String[]{valid.replace(g.draft().draftId(), UUID.randomUUID().toString()),
+                valid.replace(":1", ":2"), valid.replace(g.draft().specDigest(), "0".repeat(64))}) {
+            assertThat(stale).isNotEqualTo(valid);
+            action(path, stale).andExpect(status().isConflict());
+        }
+    }
+
+    @Test
+    void reviewRejectsMalformedOrStaleConfirmationWithoutWriting() throws Exception {
+        var g = generated();
+        var before = decision(g);
+        rejectsInvalidPins(g, g.path() + "/confirm");
+        assertThat(decision(g)).isEqualTo(before);
+    }
+
+    @Test
+    void reviewCompilesOnlyAfterConfirmationAndNeverCreatesAnOperation() throws Exception {
+        var g = generated();
+        String path = g.path() + "/compile";
+        action(path, pin(g)).andExpect(status().isConflict());
+        assertThat(decision(g)).containsEntry("state", "DRAFT");
+        ok(action(g.path() + "/confirm", pin(g)));
+        var before = decision(g);
+        rejectsInvalidPins(g, path);
+        var result = ok(action(path, pin(g)));
+        assertThat(result.propertyNames()).containsExactlyInAnyOrder("payloadJson", "digest", "stepCount");
+        assertThat(result.path("stepCount").asInt()).isOne();
+        String payload = result.path("payloadJson").asString();
+        assertThat(result.path("digest").asString()).isEqualTo(java.util.HexFormat.of().formatHex(
+            java.security.MessageDigest.getInstance("SHA-256").digest(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        var compiled = json.readTree(payload).path("cases").get(0);
+        assertThat(compiled.path("startUrl").asString()).isEqualTo(g.draft().spec().startUrl());
+        assertThat(compiled.path("steps").get(0).path("target").asString()).isEqualTo("#checkout");
+        assertThat(ok(action(path, pin(g)))).isEqualTo(result);
+        assertThat(decision(g)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from assistant_operation_ledger where draft_id=?",
+            Integer.class, g.draft().draftId())).isZero();
+        assertThat(STUB.accepts()).isZero();
+    }
+
+    @Test
+    void reviewRejectsAChangedSpecAfterConfirmation() throws Exception {
+        var g = generated();
+        ok(action(g.path() + "/confirm", pin(g)));
+        assertThat(jdbc.update("update assistant_draft set draft_json=replace(draft_json,'#checkout','#changed') where draft_id=?",
+            g.draft().draftId())).isOne();
+        action(g.path() + "/compile", pin(g)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void reviewRejectsConfirmationByAnotherProjectMember() throws Exception {
+        var g = generated();
+        var otherId = jdbc.queryForObject("select id from platform_users where username=?", Long.class, other);
+        assertThat(jdbc.update("update assistant_draft set state='CONFIRMED',confirmed_by=?,confirmed_at=? where draft_id=?",
+            otherId, Instant.now(), g.draft().draftId())).isOne();
+        action(g.path() + "/compile", pin(g)).andExpect(status().isConflict());
+        action(g.path() + "/confirm", pin(g)).andExpect(status().isConflict());
+        assertThat(decision(g)).containsEntry("confirmed_by", otherId);
+    }
+
+    private void denied(Generated g, String path, String username, int expected) throws Exception {
+        for (var request : java.util.List.of(get(path + "/draft"),
+                post(path + "/confirm").contentType(MediaType.APPLICATION_JSON).content(pin(g)),
+                post(path + "/compile").contentType(MediaType.APPLICATION_JSON).content(pin(g)))) {
+            if (username != null) request.with(user(username));
+            var response = mvc.perform(request).andExpect(status().is(expected)).andReturn().getResponse();
+            assertThat(response.getContentAsString()).doesNotContain(g.draft().draftId(), "#checkout", "Sensitive checkout");
+        }
+    }
+
+    @Test
+    void reviewRejectsAnonymousPeerWrongConversationAndRevokedMembership() throws Exception {
+        var g = generated();
+        String wrong = uri(createConversation(project)) + "/" + g.id();
+        denied(g, g.path(), null, 401);
+        denied(g, g.path(), other, 404);
+        denied(g, wrong, owner, 404);
+        assertThat(decision(g)).containsEntry("state", "DRAFT");
+        ok(action(g.path() + "/confirm", pin(g)));
+        denied(g, g.path(), other, 404);
+        denied(g, wrong, owner, 404);
+        assertThat(jdbc.update("delete from tenant_members where tenant_id=? and username=?", tenant, owner)).isOne();
+        denied(g, g.path(), owner, 403);
+    }
+
+    @Test
+    void reviewCannotSubstituteAnotherGenerationWithIdenticalSpec() throws Exception {
+        var first = generated();
+        conversation = createConversation(project);
+        var second = generated();
+        assertThat(second.draft().specDigest()).isEqualTo(first.draft().specDigest());
+        assertThat(second.draft().draftId()).isNotEqualTo(first.draft().draftId());
+        ok(action(first.path() + "/confirm", pin(first)));
+        action(second.path() + "/confirm", pin(first)).andExpect(status().isConflict());
+        assertThat(decision(second)).containsEntry("state", "DRAFT");
+        ok(action(second.path() + "/confirm", pin(second)));
+        action(second.path() + "/compile", pin(first)).andExpect(status().isConflict());
+        assertThat(jdbc.update("delete from assistant_generation_drafts where generation_id=?", second.id())).isOne();
+        denied(second, second.path(), owner, 409);
+    }
+
+    @Test
+    void reviewRechecksMembershipAfterWaitingForDraftLock() throws Exception {
+        var g = generated();
+        try (var blocker = jdbc.getDataSource().getConnection(); var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            blocker.setAutoCommit(false);
+            try (var lock = blocker.prepareStatement("select draft_id from assistant_draft where draft_id=? for update")) {
+                lock.setString(1, g.draft().draftId());
+                assertThat(lock.executeQuery().next()).isTrue();
+            }
+            var response = worker.submit(() -> action(g.path() + "/confirm", pin(g)).andReturn().getResponse().getStatus());
+            try {
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (jdbc.queryForObject("select count(*) from information_schema.sessions where blocker_id is not null",
+                        Integer.class) == 0) {
+                    assertThat(System.nanoTime()).isLessThan(deadline);
+                    Thread.sleep(10);
+                }
+                assertThat(jdbc.update("delete from project_members where project_id=? and username=?", project, owner)).isOne();
+            } finally { blocker.commit(); }
+            assertThat(response.get()).isEqualTo(403);
+            assertThat(decision(g)).containsEntry("state", "DRAFT").containsEntry("confirmed_by", null);
+        }
+    }
+
+    @Test
+    void reviewRejectsInjectedSummaryWarnings() throws Exception {
+        var g = generated();
+        var summary = new java.util.LinkedHashMap<>(g.draft().requirementSummary());
+        summary.put("warnings", java.util.List.of("untrusted extra data"));
+        assertThat(jdbc.update("update assistant_draft set requirement_summary_json=? where draft_id=?",
+            json.writeValueAsString(summary), g.draft().draftId())).isOne();
+        denied(g, g.path(), owner, 409);
+        assertThat(decision(g)).containsEntry("state", "DRAFT");
+    }
+
+    @Test
+    void reviewPreservesTheGeneratedTableAndImageSummary() throws Exception {
+        var body = payload();
+        body.put("requirementText", "Checkout\n| A | B |\n| --- | --- |\n| x | y |\n![diagram](/api/media/1)");
+        var g = generated(body);
+        var view = ok(mvc.perform(get(g.path() + "/draft").with(user(owner))));
+        assertThat(view).isEqualTo(json.readTree(json.writeValueAsString(g.draft())));
+        assertThat(view.path("requirementSummary").path("tableCount").asInt()).isOne();
+        assertThat(view.path("requirementSummary").path("imageCount").asInt()).isOne();
+    }
+
+    @Test
+    void reviewRollsBackFailedConfirmationAndReturnsOpaqueError() throws Exception {
+        var g = generated();
+        var before = decision(g);
+        jdbc.execute("alter table assistant_draft add constraint review_failure check (draft_id <> '"
+            + g.draft().draftId() + "' or state <> 'CONFIRMED')");
+        try {
+            var response = action(g.path() + "/confirm", pin(g)).andExpect(status().isServiceUnavailable())
+                .andReturn().getResponse();
+            assertThat(response.getErrorMessage()).isEqualTo("Generation review unavailable");
+            assertThat(decision(g)).isEqualTo(before);
+        } finally {
+            jdbc.execute("alter table assistant_draft drop constraint review_failure");
+        }
     }
 
     @Test
