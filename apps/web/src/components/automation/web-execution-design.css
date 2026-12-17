@@ -13,7 +13,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
 }
 
 .web-ed-head__identity {
@@ -27,13 +27,13 @@
   color: #222936;
   font-size: 24px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.6px;
   line-height: 1.35;
 }
 
 .web-ed-head__sub {
   margin: 0;
-  color: #7b8882;
+  color: #6c7480;
   font-size: 12px;
   line-height: 1.6;
 }
@@ -50,7 +50,7 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0;
   background: transparent;
   border: 0;
@@ -64,51 +64,84 @@
   gap: 7px;
   min-height: 34px;
   padding: 8px 14px;
-  color: #535a64;
-  background: #fff;
-  border: 1px solid #e8ebee;
+  color: #3f5a50;
+  background: #f4f7f6;
+  border: 1px solid #e5ece8;
   border-radius: 20px;
+  box-shadow: none;
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .web-ed-btn:hover:not(:disabled) {
-  color: #163f34;
-  background: #f7fbf9;
-  border-color: #cfe5da;
+  color: #3f5a50;
+  background: #f4f7f6;
+  border-color: #e5ece8;
+  filter: brightness(0.96);
 }
 
 .web-ed-btn:focus-visible {
   outline: 2px solid #0f766e;
   outline-offset: 2px;
+  filter: brightness(0.9);
 }
 
 .web-ed-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
+  filter: none;
   cursor: not-allowed;
 }
 
 .web-ed-btn--primary {
-  color: #163f34;
-  background: #4cd8b4;
+  color: #153d32;
+  background: #54d9b5;
   border-color: #42c5a3;
-  font-weight: 600;
+  box-shadow: none;
 }
 
 .web-ed-btn--primary:hover:not(:disabled) {
-  color: #0f2b23;
-  background: #42c5a3;
-  border-color: #2fb491;
+  color: #153d32;
+  background: #54d9b5;
+  border-color: #42c5a3;
+  filter: brightness(0.96);
+}
+
+/* 执行模块统一：页头不再套一层渐变卡片，工作区与 API / 环境配置共享浅色画布 */
+.workspace.is-web-automation:has(.web-automation-workspace) {
+  background: var(--surface-page, #f2f7f5);
+}
+
+.web-automation-workspace[data-testid="web-automation-workspace"] {
+  padding: 20px 24px 24px;
+  gap: 14px;
+  background: transparent;
+}
+
+.web-automation-workspace .web-task-header.web-ed-head {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.web-automation-workspace .web-automation-case-table {
+  border: 1px solid #e2eeea;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
 }
 
 @media (max-width: 900px) {
   .web-ed-head {
     align-items: stretch;
     flex-direction: column;
+    gap: 12px;
   }
 
   .web-ed-actions {
@@ -117,14 +150,28 @@
 }
 
 @media (max-width: 640px) {
+  .web-automation-workspace[data-testid="web-automation-workspace"] {
+    padding: 14px 14px 18px;
+    gap: 12px;
+  }
+
+  .web-ed-head__title {
+    font-size: 22px;
+  }
+
   .web-ed-head__sub {
-    display: none;
+    font-size: 12px;
+    line-height: 1.5;
   }
 
   .web-ed-btn {
     min-height: 36px;
     padding: 7px 10px;
     font-size: 10px;
+  }
+
+  .web-ed-actions .web-ed-btn--primary {
+    flex: 1 1 100%;
   }
 }
 
@@ -236,6 +283,25 @@
 .web-automation-workspace > .web-automation-workspace__grid.is-compact {
   /* 运行参数移入抽屉后工作台只剩三行，主区显式跨到末行，避免父级四行模板把表格压扁。 */
   grid-row: 3 / -1;
+}
+
+@media (max-width: 899px) {
+  /* 窄屏内容高于视口时，固定高度网格会把 auto 行压到 min-content，
+     页头动作溢出后被后面的会话条覆盖。工作台改用不收缩的自然纵向流，
+     仍由工作区自身 overflow-y:auto 承担滚动；监控模式保持原有布局。 */
+  .web-automation-workspace.is-compact:has(> .web-task-header) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .web-automation-workspace.is-compact:has(> .web-task-header) > * {
+    flex: none;
+  }
+
+  .web-automation-workspace.is-compact:has(> .web-task-header) > .web-automation-workspace__grid {
+    grid-row: auto;
+  }
 }
 
 .web-ed-drawer.el-drawer {

@@ -44,6 +44,33 @@ describe('AssistantChatView', () => {
     expect(fetchImpl.mock.calls.some(call => String(call[0]).includes('/c-new/messages'))).toBe(false)
   })
 
+  it('replaces the ordinary composer form when the generation entry opens', async () => {
+    const fetchImpl = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/api/projects')) return response(projects)
+      if (url.includes('/api/assistant/conversations?')) return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+
+    expect(wrapper.findAll('form')).toHaveLength(1)
+    await wrapper.get('[data-testid="generation-toggle"]').trigger('click'); await flushPromises()
+    // Opening the generation entry replaces the ordinary input instead of stacking two forms.
+    expect(wrapper.findAll('form')).toHaveLength(1)
+    expect(wrapper.find('#assistant-input').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="generation-request-form"]').exists()).toBe(true)
+    expect(wrapper.find('.generation-scroll').exists()).toBe(true)
+    const toggle = wrapper.get('[data-testid="generation-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.element.closest('form')).toBeNull()
+
+    await toggle.trigger('click'); await flushPromises()
+    expect(wrapper.findAll('form')).toHaveLength(1)
+    expect(wrapper.find('#assistant-input').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="generation-request-form"]').exists()).toBe(false)
+  })
+
   it('keeps query task selection available after a completed conversation has messages', async () => {
     const fetchImpl = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes('/api/projects')) return response(projects)
@@ -443,6 +470,19 @@ describe('AssistantChatView', () => {
       expect(clicked[0]!.download).toBe('runner-case-one.json')
       expect(clicked[0]!.href).toContain('blob:runner')
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:runner')
+
+      // A replay returns the original WAITING_WORKER, not the current READY receipt.
+      const accepted = button(wrapper, '已受理')
+      expect.soft(accepted.attributes('disabled')).toBeDefined()
+      await accepted.trigger('click'); await flushPromises()
+      await form.get('form').trigger('submit'); await flushPromises()
+      expect.soft(generationCalls().filter(call => call.method === 'POST' && call.path.endsWith('/generation-requests'))).toHaveLength(1)
+      expect.soft(wrapper.get('[data-testid="generation-receipt"] span').text()).toBe('READY')
+      expect(wrapper.get('[data-testid="generation-draft"]').text()).toContain('CONFIRMED')
+      expect(wrapper.get('[data-testid="runner-json-preview"]').text()).toContain('sequential')
+      await button(wrapper, '下载 Runner JSON').trigger('click'); await flushPromises()
+      expect(blobParts).toEqual([[compiled.payloadJson], [compiled.payloadJson]])
+      expect(clicked).toEqual([clicked[0], clicked[0]])
     } finally {
       click.mockRestore()
       if (originalCreate === undefined) delete (URL as unknown as Record<string, unknown>).createObjectURL

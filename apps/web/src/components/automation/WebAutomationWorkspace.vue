@@ -519,10 +519,16 @@ defineExpose({
 </template>
 
 <style scoped>
-.web-automation-workspace__session-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 4px 0 6px; }
+.web-automation-workspace__session-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; }
 .web-automation-workspace__suite-select { width: 170px; }
-.web-automation-workspace__session-entry.is-retry { color: #b45309; border-color: rgba(180, 83, 9, 0.35); }
-.web-automation-workspace__session-entry.is-retry:hover { background: rgba(180, 83, 9, 0.06); }
-.web-automation-workspace__session-entry { min-height: 26px; padding: 0 10px; color: var(--brand-primary, #0f766e); background: transparent; border: 1px solid rgba(183, 210, 202, 0.82); border-radius: 10px; cursor: pointer; font-size: 12px; }
-.web-automation-workspace__session-entry:hover { background: rgba(15, 118, 110, 0.06); }
+.web-automation-workspace__session-entry { min-height: 32px; padding: 6px 12px; color: #3f5a50; background: #f4f7f6; border: 1px solid #e5ece8; border-radius: 16px; box-shadow: none; cursor: pointer; font-size: 11px; font-weight: 500; line-height: 1.4; }
+.web-automation-workspace__session-entry:hover,
+.web-automation-workspace__session-entry:focus-visible { background: #f4f7f6; border-color: #e5ece8; color: #3f5a50; outline: none; box-shadow: none; filter: brightness(0.96); }
+.web-automation-workspace__session-entry.is-retry { color: #a8610d; background: #fff4df; border-color: #efd09a; }
+.web-automation-workspace__session-entry.is-retry:hover,
+.web-automation-workspace__session-entry.is-retry:focus-visible { color: #a8610d; background: #fff4df; border-color: #efd09a; filter: brightness(0.96); }
+@media (max-width: 640px) {
+  .web-automation-workspace__session-bar { justify-content: flex-start; }
+  .web-automation-workspace__session-entry { min-height: 36px; padding: 7px 10px; font-size: 10px; }
+}
 </style>

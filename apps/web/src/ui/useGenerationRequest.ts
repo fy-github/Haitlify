@@ -79,7 +79,8 @@ export function useGenerationRequest(context: GenerationRequestContext) {
       return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
     } catch { return false }
   })
-  const canSubmit = computed(() => !busy.value && !unknown.value && !contextError.value && complete.value)
+  // 重复 POST 只返回初始受理状态；已有回执时只能通过 GET 刷新进度。
+  const canSubmit = computed(() => !receipt.value && !working.value && !unknown.value && !contextError.value && complete.value)
   const canConfirm = computed(() => receipt.value?.state === 'READY'
     && draft.value?.state === 'DRAFT' && confirmationChecked.value && !working.value && !unknown.value)
   const canCompile = computed(() => receipt.value?.state === 'READY'
@@ -159,7 +160,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   }
 
   const submit = async () => {
-    if (disposed || busy.value || unknown.value || contextError.value || !complete.value) return
+    if (disposed || !canSubmit.value) return
     const currentVersion = version
     const current = () => !disposed && currentVersion === version
     submittedFields = { ...fields }

@@ -171,6 +171,11 @@ public final class HermesAssistantRuntime {
      * Timeout/disconnection/interruption never promotes SUBMITTED to success.
      */
     public String awaitFinalText(Submission submission, java.time.Duration timeout) {
+        return awaitFinalText(submission, timeout, ignored -> {});
+    }
+
+    public String awaitFinalText(Submission submission, java.time.Duration timeout,
+                                 java.util.function.Consumer<String> preview) {
         if (submission == null || submission.sessionId() == null || submission.sessionId().isBlank()
                 || timeout == null || timeout.isZero() || timeout.isNegative()
                 || timeout.compareTo(java.time.Duration.ofMinutes(5)) > 0) {
@@ -188,6 +193,12 @@ public final class HermesAssistantRuntime {
                 String type = text(params, "type");
                 if ("error".equals(type)) {
                     throw new IllegalStateException("Hermes 返回错误事件，不能认定模型成功");
+                }
+                // Only the bound session's public text. Keep whitespace; never forward reasoning/tool frames.
+                if ("message.delta".equals(type) && completed == null) {
+                    JsonNode delta = params.path("payload").path("text");
+                    if (delta.isTextual()) preview.accept(delta.asString());
+                    continue;
                 }
                 if (!"message.complete".equals(type)) continue;
                 JsonNode payload = params.path("payload");

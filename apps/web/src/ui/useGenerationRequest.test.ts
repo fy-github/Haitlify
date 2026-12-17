@@ -142,6 +142,25 @@ describe('conversation-linked generation request form', () => {
     } finally { stop() }
   })
 
+  it('blocks direct replay of an accepted request until the input changes', async () => {
+    const { form, calls, stop } = createFlow()
+    try {
+      await form.submit()
+      expect(form.receipt.value?.state).toBe('WAITING_WORKER')
+      await form.submit()
+      expect(calls).toHaveLength(1)
+      expect(form.canSubmit.value).toBe(false)
+      const firstId = form.receipt.value?.requestId
+      form.fields.requirementText += '（修订）'
+      expect(form.receipt.value).toBeNull()
+      expect(form.canSubmit.value).toBe(true)
+      await form.submit()
+      expect(calls).toHaveLength(2)
+      expect(form.receipt.value?.state).toBe('WAITING_WORKER')
+      expect(form.receipt.value?.requestId).not.toBe(firstId)
+    } finally { stop() }
+  })
+
   it('releases the request key only after a successful admission is displayed', async () => {
     const sent: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {

@@ -1,7 +1,14 @@
 import { ref, computed, watch, onScopeDispose } from 'vue'
 import type { AuthUser } from '../domain/authRepository'
 import type { FetchLike } from '../domain/http'
-import { AssistantConversationRequestError, createConversation, submitConversationMessage, listConversationMessages, type AssistantConversationMessage, type AssistantConversationSubmitReceipt } from '../domain/assistantConversationRepository'
+import { AssistantConversationRequestError, createConversation, submitConversationMessage, listConversationMessages, streamConversationReply, type AssistantConversationMessage, type AssistantConversationSubmitReceipt } from '../domain/assistantConversationRepository'
+
+const followConfig = {
+  initialMs: Number(import.meta.env.VITE_ASSISTANT_FOLLOW_INITIAL_MS) || 100,
+  retryMs: Number(import.meta.env.VITE_ASSISTANT_FOLLOW_RETRY_MS) || 1500,
+  readTimeoutMs: Number(import.meta.env.VITE_ASSISTANT_READ_TIMEOUT_MS) || 15000,
+  maxFollowMs: Number(import.meta.env.VITE_ASSISTANT_MAX_FOLLOW_MS) || 330000
+}
 
 export interface AssistantConversationContext {
   user?: AuthUser | null
@@ -21,6 +28,8 @@ const safeQueryRefusals = new Set([
 export const useAssistantConversation = (context: AssistantConversationContext) => {
   const input = ref('')
   const pendingText = ref('')
+  const following = ref(false)
+  const streamingText = ref('')
   const conversationId = ref('')
   const messages = ref<AssistantConversationMessage[]>([])
   const receipt = ref<AssistantConversationSubmitReceipt | null>(null)
@@ -135,13 +144,13 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       if (active()) busy.value = false
     }
   }
-  const readHistory = async (older = false) => {
+  const readHistory = async (older = false, background = false, signal = controller.signal) => {
     if (busy.value || disposed || !conversationId.value) return
     const generation = epoch
-    const active = () => !disposed && generation === epoch
-    const options = { fetchImpl: context.fetchImpl, signal: controller.signal }
+    const active = () => !disposed && generation === epoch && !signal.aborted && (!background || !busy.value)
+    const options = { fetchImpl: context.fetchImpl, signal }
     const id = conversationId.value
-    busy.value = true
+    if (!background) busy.value = true
     try {
       const offset = older ? Math.max(0, historyOffset.value - 50) : 0
       const limit = older ? historyOffset.value - offset : 50
@@ -151,18 +160,91 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       if (!older && result.total > 50) result = await listConversationMessages(options, id, 50, result.total - 50)
       if (!active()) return
       if (!older && result.offset + result.messages.length !== result.total) throw new Error('History window changed')
-      historyOffset.value = result.offset
-      messages.value = older ? [...result.messages, ...messages.value] : result.messages
       const message = result.messages.find(item => item.role === 'USER'
         && item.messageId === receipt.value?.messageId && item.turnId === receipt.value?.turnId)
-      if (message) { pendingText.value = ''; state.value = message.state; unresolved.value = !['COMPLETED', 'FAILED'].includes(message.state) }
+      if (background && (!message || message.state === 'SUBMITTED')) return
+      if (!older && result.offset >= historyOffset.value && messages.value.length) {
+        const keep = result.offset - historyOffset.value
+        const prefix = messages.value.slice(0, keep)
+        if (prefix.length === keep && result.messages.every(row => !prefix.some(p => p.messageId === row.messageId))) {
+          messages.value = [...prefix, ...result.messages]
+        } else {
+          historyOffset.value = result.offset
+          messages.value = result.messages
+        }
+      } else {
+        historyOffset.value = result.offset
+        messages.value = older ? [...result.messages, ...messages.value] : result.messages
+      }
+      if (message) {
+        pendingText.value = ''
+        state.value = message.state
+        unresolved.value = !['COMPLETED', 'FAILED'].includes(message.state)
+        if (!background && message.state === 'SUBMITTED' && !following.value && receipt.value) {
+          receipt.value = { ...receipt.value, state: message.state, reconcileRequired: false }
+        }
+      }
       error.value = ''
     } catch {
-      if (active()) error.value = '读取消息失败，当前结果未更新。请重试刷新；不会重新提交消息。'
+      if (!background && active()) error.value = '读取消息失败，当前结果未更新。请重试刷新；不会重新提交消息。'
     } finally {
-      if (active()) busy.value = false
+      if (!background && active()) busy.value = false
     }
   }
+  // Shared by the page and drawer. The watcher owns exactly one read-only follower per accepted turn.
+  watch([receipt, state], ([turn, phase], _, onCleanup) => {
+    if (!turn || phase !== 'SUBMITTED' || disposed) return
+    const generation = epoch
+    const active = () => following.value && !disposed && epoch === generation && receipt.value === turn && state.value === 'SUBMITTED'
+    let timer: ReturnType<typeof setTimeout>
+    let request: AbortController | undefined
+    let useStream = true
+    following.value = true
+    const stop = setTimeout(() => {
+      if (!active()) return
+      clearTimeout(timer)
+      following.value = false
+      request?.abort()
+      streamingText.value = ''
+      error.value = '自动接收超时，请点“刷新消息”核对本轮结果，不要重复发送。'
+    }, followConfig.maxFollowMs)
+    onCleanup(() => {
+      clearTimeout(stop)
+      clearTimeout(timer)
+      request?.abort()
+      following.value = false
+      streamingText.value = ''
+    })
+    const cycle = async () => {
+      if (!active()) return
+      const current = new AbortController()
+      request = current
+      const deadline = setTimeout(() => current.abort(), followConfig.readTimeoutMs)
+      try {
+        if (useStream && !busy.value) {
+          useStream = await streamConversationReply({ fetchImpl: context.fetchImpl, signal: current.signal }, turn, prefix => {
+            if (active() && !current.signal.aborted && prefix.length >= streamingText.value.length) streamingText.value = prefix
+          })
+        }
+      } catch {
+        // A broken preview is not a rejected message. Continue with history GETs only.
+        useStream = false
+      } finally {
+        clearTimeout(deadline)
+      }
+      if (!active()) return
+      const read = new AbortController()
+      request = read
+      const timeout = setTimeout(() => read.abort(), followConfig.readTimeoutMs)
+      try {
+        await readHistory(false, true, read.signal)
+      } finally {
+        clearTimeout(timeout)
+      }
+      if (active()) timer = setTimeout(cycle, followConfig.retryMs)
+    }
+    timer = setTimeout(cycle, followConfig.initialMs)
+  }, { flush: 'sync' })
   const loadConversation = async (id: string) => {
     if (busy.value || unresolved.value || !id || disposed) return false
     epoch += 1
@@ -206,7 +288,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       if (active()) busy.value = false
     }
   }
-  return { input, pendingText, conversationId, messages, receipt, busy, state, error, unresolved, taskMode, contextError,
+  return { input, pendingText, following, streamingText, conversationId, messages, receipt, busy, state, error, unresolved, taskMode, contextError,
     hasOlder: computed(() => historyOffset.value > 0), loadOlder: async () => { if (historyOffset.value > 0) await readHistory(true) },
     reset, canSend, canRetry: computed(() => !busy.value && state.value === 'UNKNOWN' && pending != null), send, refresh: () => readHistory(),
     retry: async () => { if (!contextError.value && !busy.value && state.value === 'UNKNOWN') await submit() },

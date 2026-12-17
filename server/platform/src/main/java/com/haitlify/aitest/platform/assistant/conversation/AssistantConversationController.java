@@ -1,6 +1,12 @@
 package com.haitlify.aitest.platform.assistant.conversation;
 
+import java.time.Duration;
 import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import tools.jackson.databind.ObjectMapper;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -37,8 +43,14 @@ class AssistantConversationController {
 
     private final AssistantConversationService service;
 
-    AssistantConversationController(AssistantConversationService service) {
+    private final ObjectMapper json;
+    private final Duration streamWindow;
+
+    AssistantConversationController(AssistantConversationService service, ObjectMapper json,
+            @Value("${app.assistant.conversation.stream-window}") Duration streamWindow) {
         this.service = service;
+        this.json = json;
+        this.streamWindow = streamWindow;
     }
 
     @PostMapping
@@ -62,6 +74,34 @@ class AssistantConversationController {
             ? HttpStatus.ACCEPTED
             : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status).body(receipt);
+    }
+
+    record ReplyChunk(String conversationId, String messageId, String turnId, String text) {}
+
+    // A reconnect reauthorizes and replays the current prefix. EOF only signals a history read, never success.
+    @GetMapping(value = "/{id}/messages/{messageId}/stream", produces = MediaType.APPLICATION_NDJSON_VALUE)
+    ResponseEntity<StreamingResponseBody> stream(@PathVariable String id, @PathVariable String messageId,
+                                                  @RequestParam String turnId) {
+        var preview = service.preview(id, messageId, turnId);
+        if (preview == null) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().header("X-Accel-Buffering", "no").header("Cache-Control", "no-store")
+            .contentType(MediaType.APPLICATION_NDJSON).body(output -> {
+                int offset = 0;
+                long until = System.nanoTime() + streamWindow.toNanos();
+                try {
+                    long remaining;
+                    while ((remaining = until - System.nanoTime()) > 0) {
+                        String delta = preview.next(offset, remaining);
+                        if (delta == null) break;
+                        output.write(json.writeValueAsBytes(new ReplyChunk(id, messageId, turnId, delta)));
+                        output.write('\n');
+                        output.flush();
+                        offset += delta.length();
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
     }
 
     @GetMapping("/{id}/messages")

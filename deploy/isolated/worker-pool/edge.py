@@ -151,6 +151,7 @@ def read_http_body(request, deadline=None):
 
 class BoundedDispatch:
     """Fixed workers; queue entries own only a socket and its accept timestamp."""
+    peer_pools: tuple = ()
     worker_count = 8
     queue_size = 8
 
@@ -238,6 +239,13 @@ class DataServer(BoundedDispatch, HTTPServer):
     request_queue_size = 16
 
 
+class PrivateDataServer(BoundedDispatch, socketserver.UnixStreamServer):
+    """No TCP listener for the supervised, pipe-only integration host."""
+    server_port = None
+    worker_count = DataServer.worker_count
+    queue_size = DataServer.queue_size
+
+
 def serve(args):
     target = urlsplit(args.target)
     path = '/mcp' if args.role == 'mcp' else '/v1/chat/completions'
@@ -296,7 +304,7 @@ def serve(args):
                                 raise Rejected('tool denied')
                         secret = config['capability']
                     connection_type = http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection
-                    conn = connection_type(target.hostname, target.port, timeout=10)
+                    conn = connection_type(target.hostname, target.port, timeout=getattr(args, 'upstream_timeout', 10))
                     headers = {'Authorization': 'Bearer ' + secret, 'Content-Type':'application/json',
                                'Accept':'application/json, text/event-stream'}
                     for name in ('Mcp-Session-Id', 'MCP-Protocol-Version'):
@@ -363,13 +371,26 @@ def serve(args):
     try: control = ControlServer(args.control, Control)
     finally: os.umask(old_umask)
     thread = threading.Thread(target=control.serve_forever, daemon=True); thread.start()
-    data = DataServer((args.listen, args.port), Data)
+    private = getattr(args, 'private_data', None)
+    if private:
+        if not args.local_test or args.internal_test or not 0 < args.upstream_timeout <= 60:
+            raise Rejected('private development edge only')
+        data = PrivateDataServer(private, Data)
+        # The owning process holds the sole writer. No orphaned grant on parent death.
+        import sys
+        def watch_parent():
+            sys.stdin.buffer.read(1)
+            data.shutdown()
+        threading.Thread(target=watch_parent, daemon=True).start()
+    else:
+        data = DataServer((args.listen, args.port), Data)
     data.peer_pools = (control,)
     print(json.dumps({'port':data.server_port, 'mode':'LOCAL-TEST-NOT-ISOLATED' if args.local_test else 'REQUIRES-HOST-FIREWALL'}), flush=True)
     try: data.serve_forever()
     finally:
         data.server_close(); control.shutdown(); control.server_close(); thread.join()
         pathlib.Path(args.control).unlink(missing_ok=True)
+        if private: pathlib.Path(private).unlink(missing_ok=True)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -379,6 +400,8 @@ if __name__ == '__main__':
     parser.add_argument('--control', required=True)
     parser.add_argument('--target', required=True)
     parser.add_argument('--key-file', default='')
+    parser.add_argument('--private-data')
+    parser.add_argument('--upstream-timeout', type=int, default=10, choices=range(1, 61))
     parser.add_argument('--model', required=True)
     parser.add_argument('--local-test', action='store_true')
     parser.add_argument('--internal-test', action='store_true',

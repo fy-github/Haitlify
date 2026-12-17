@@ -108,8 +108,9 @@ function parseReceipt(value: unknown, conversationId: string, generationId?: str
 }
 
 function parseDraftStep(value: unknown): AssistantDraftStep {
-  if (!object(value) || !exactKeys(value, 'action|id|target|value')) invalidDraft()
-  const row = value as Record<string, unknown>
+  if (!object(value)) invalidDraft()
+  const row: Record<string, unknown> = { value: null, ...value }
+  if (!exactKeys(row, 'action|id|target|value')) invalidDraft()
   const id = row.id; const action = row.action; const target = row.target; const stepValue = row.value
   if (!text(id) || !text(action) || !text(target)
     || (stepValue !== null && typeof stepValue !== 'string')) invalidDraft()
@@ -128,9 +129,11 @@ function parseDraftSpec(value: unknown): AssistantDraftSpec {
 }
 
 function parseDraftView(value: unknown): AssistantDraftView {
-  if (!object(value) || !exactKeys(value,
+  if (!object(value)) invalidDraft()
+  // Spring NON_NULL omits unset decision fields and step values. Never infer a decision.
+  const row: Record<string, unknown> = { confirmedBy: null, rejectedBy: null, supersededBy: null, ...value }
+  if (!exactKeys(row,
       'actionCode|confirmedBy|draftId|inputs|inputsDigest|rejectedBy|requirementDigest|requirementSummary|revision|spec|specDigest|state|supersededBy|targetRef|targetRevision')) invalidDraft()
-  const row = value as Record<string, unknown>
   const draftId = row.draftId; const state = row.state
   const requirementDigest = row.requirementDigest; const specDigest = row.specDigest
   const inputsDigest = row.inputsDigest; const actionCode = row.actionCode
@@ -138,7 +141,7 @@ function parseDraftView(value: unknown): AssistantDraftView {
   const confirmedBy = row.confirmedBy; const rejectedBy = row.rejectedBy
   const revision = row.revision; const supersededBy = row.supersededBy
   const inputs = row.inputs; const requirementSummary = row.requirementSummary
-  if (!text(draftId) || !['DRAFT', 'CONFIRMED', 'REJECTED', 'SUPERSEDED'].includes(String(state))
+  if (!text(draftId) || !text(state) || !['DRAFT', 'CONFIRMED', 'REJECTED', 'SUPERSEDED'].includes(state)
     || !text(requirementDigest) || !text(specDigest) || !text(inputsDigest)
     || !text(actionCode) || !text(targetRef) || !text(targetRevision)
     || !optionalPositiveId(confirmedBy) || !optionalPositiveId(rejectedBy)
@@ -146,6 +149,8 @@ function parseDraftView(value: unknown): AssistantDraftView {
     || !object(inputs) || !Object.values(inputs).every(entry => typeof entry === 'string')
     || !object(requirementSummary)) invalidDraft()
   if (state === 'CONFIRMED' && typeof confirmedBy !== 'number') invalidDraft()
+  if (state === 'REJECTED' && typeof rejectedBy !== 'number') invalidDraft()
+  if (state === 'SUPERSEDED' && !text(supersededBy)) invalidDraft()
   const spec = parseDraftSpec(row.spec)
   return {
     draftId, state: state as AssistantDraftState,

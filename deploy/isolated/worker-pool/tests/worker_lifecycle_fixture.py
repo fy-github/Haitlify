@@ -27,6 +27,7 @@ def home_config_factory():
     if config != {'tools': {'tool_search': {'enabled': 'off'}},
                  'platform_toolsets': {'cli': ['mcp-haitlify']},
                  'compression': {'enabled': False},
+                 'model': {'streaming': False},
                  'agent': {'environment_probe': False}}:
         raise RuntimeError('invalid generated home')
     return Agent()

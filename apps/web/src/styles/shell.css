@@ -80,6 +80,11 @@
   overflow: hidden;
 }
 
+.el-drawer.studio-responsive-drawer.studio-assistant-drawer .el-drawer__body {
+  padding: 0;
+  background: transparent;
+}
+
 /* The assistant panel owns its own header/close affordance; avoid a duplicate
    title bar inside the overlay drawer. */
 .studio-assistant-drawer .studio-responsive-drawer__header {
@@ -89,6 +94,16 @@
 .studio-assistant-drawer .assistant-panel {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* Narrow screens: the assistant overlay takes the full viewport width. */
+@media (max-width: 899px) {
+  .el-drawer.studio-responsive-drawer.studio-assistant-drawer {
+    width: 100vw !important;
+    max-width: 100vw;
+    border: 0;
+    border-radius: 0;
+  }
 }
 
 /* ---------- 顶栏 ---------- */

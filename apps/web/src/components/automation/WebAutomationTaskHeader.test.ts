@@ -84,7 +84,7 @@ describe('WebAutomationTaskHeader', () => {
     expect(wrapper.text()).not.toContain('Session')
   })
 
-  it('uses the measured action typography, pill radius and neutral/primary colors', () => {
+  it('uses the unified platform action typography, pill radius and neutral/primary colors', () => {
     const wrapper = mountHeader()
 
     const light = wrapper.get('[data-testid="open-web-environment"]')
@@ -92,16 +92,17 @@ describe('WebAutomationTaskHeader', () => {
     expect(light.classes()).toContain('web-ed-btn')
     expect(primary.classes()).toContain('web-ed-btn--primary')
 
-    // 定稿实测：顶部动作 11px / 34–35px 高 / 20px 圆角，浅底描边 + 薄荷主按钮。
+    // 执行模块统一：顶部动作 11px / 34px 高 / 20px 圆角，平台灰底胶囊 + 薄荷主按钮。
     expect(designRule('.web-ed-btn')).toMatch(/font-size:\s*11px/)
     expect(designRule('.web-ed-btn')).toMatch(/min-height:\s*34px/)
     expect(designRule('.web-ed-btn')).toMatch(/border-radius:\s*20px/)
-    expect(designRule('.web-ed-btn')).toMatch(/background:\s*#fff/)
-    expect(designRule('.web-ed-btn')).toMatch(/border:\s*1px solid #e8ebee/)
-    expect(designRule('.web-ed-btn')).toMatch(/color:\s*#535a64/)
-    expect(designRule('.web-ed-btn--primary')).toMatch(/background:\s*#4cd8b4/)
-    expect(designRule('.web-ed-btn--primary')).toMatch(/color:\s*#163f34/)
-    expect(designRule('.web-ed-actions')).toMatch(/gap:\s*10px/)
+    expect(designRule('.web-ed-btn')).toMatch(/background:\s*#f4f7f6/)
+    expect(designRule('.web-ed-btn')).toMatch(/border:\s*1px solid #e5ece8/)
+    expect(designRule('.web-ed-btn')).toMatch(/color:\s*#3f5a50/)
+    expect(designRule('.web-ed-btn--primary')).toMatch(/background:\s*#54d9b5/)
+    expect(designRule('.web-ed-btn--primary')).toMatch(/color:\s*#153d32/)
+    expect(designRule('.web-ed-btn--primary')).toMatch(/border-color:\s*#42c5a3/)
+    expect(designRule('.web-ed-actions')).toMatch(/gap:\s*8px/)
   })
 
   it('emits environment, runtime-config, history, export and execute intents without mutating props', async () => {

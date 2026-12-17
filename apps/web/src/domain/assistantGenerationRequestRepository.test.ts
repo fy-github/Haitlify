@@ -112,6 +112,12 @@ const compiled = { payloadJson: JSON.stringify({ mode: 'sequential', cases: [] }
 const draftPath = '/api/assistant/conversations/conversation-one/generation-requests/generation-one/draft'
 
 describe('conversation-linked generation draft review contract', () => {
+  it.each([draft, confirmedDraft])('reads Spring NON_NULL responses for $state', async expected => {
+    const wire = JSON.parse(JSON.stringify(expected, (_, value) => value === null ? undefined : value))
+    const fetchImpl = vi.fn(async () => respond(wire))
+    expect(await getAssistantGenerationDraft({ fetchImpl }, receipt.conversationId, receipt.generationId)).toEqual(expected)
+  })
+
   it('reads the READY draft from the exact generation-scoped path', async () => {
     const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => respond(draft))
     expect(await getAssistantGenerationDraft({ fetchImpl }, receipt.conversationId, receipt.generationId)).toEqual(draft)
@@ -123,12 +129,14 @@ describe('conversation-linked generation draft review contract', () => {
 
   it.each([
     ['extra field', { ...draft, extra: true }],
-    ['missing field', (() => { const { confirmedBy: _confirmedBy, ...rest } = draft; return rest })()],
+    ['missing spec digest', (() => { const { specDigest: _digest, ...rest } = draft; return rest })()],
+    ['confirmed missing confirmer', (() => { const { confirmedBy: _id, ...rest } = confirmedDraft; return rest })()],
     ['unknown state', { ...draft, state: 'APPROVED' }],
     ['confirmed without confirmer', { ...draft, state: 'CONFIRMED' }],
     ['bad revision', { ...draft, revision: 0 }],
     ['bad step field', { ...draft, spec: { ...draft.spec, steps: [{ ...draft.spec.steps[0], script: 'x' }, draft.spec.steps[1]] } }],
-    ['missing step value', { ...draft, spec: { ...draft.spec, steps: [{ id: 'step-1', action: 'goto', target: 'https://example.com/login' }] } }],
+    ['missing step target', { ...draft, spec: { ...draft.spec, steps: [{ id: 'step-1', action: 'goto' }] } }],
+    ['non-string step value', { ...draft, spec: { ...draft.spec, steps: [{ ...draft.spec.steps[0], value: false }] } }],
     ['empty steps', { ...draft, spec: { ...draft.spec, steps: [] } }],
     ['non-string input', { ...draft, inputs: { username: 12 } }],
     ['array summary', { ...draft, requirementSummary: [] }],
