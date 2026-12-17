@@ -331,4 +331,156 @@ describe('AssistantChatView', () => {
     await wrapper.get('textarea').setValue('补充第二条')
     expect(button(wrapper, '发送').attributes('disabled')).toBeUndefined()
   })
+
+  it('refreshes READY status, reviews draft steps, explicitly confirms, compiles preview and downloads runner JSON without running it', async () => {
+    const draft = {
+      draftId: 'draft-one',
+      state: 'DRAFT',
+      requirementDigest: 'a'.repeat(64),
+      specDigest: 'b'.repeat(64),
+      spec: {
+        id: 'case-one',
+        name: '验证登录',
+        startUrl: 'https://example.com/login',
+        steps: [
+          { id: 'step-1', action: 'goto', target: 'https://example.com/login', value: null },
+          { id: 'step-2', action: 'assertVisible', target: '#welcome', value: null }
+        ]
+      },
+      confirmedBy: null,
+      actionCode: 'web.run',
+      targetRef: 'project:8',
+      targetRevision: 'r1',
+      inputs: {},
+      inputsDigest: 'c'.repeat(64),
+      rejectedBy: null,
+      revision: 1,
+      supersededBy: null,
+      requirementSummary: { lineCount: 1, charCount: 4, tableCount: 0, imageCount: 0, imageRefs: [], warnings: [] }
+    }
+    const confirmed = { ...draft, state: 'CONFIRMED', confirmedBy: user.id }
+    const compiled = { payloadJson: JSON.stringify({ mode: 'sequential', cases: [{ id: 'case-one' }] }), digest: 'd'.repeat(64), stepCount: 2 }
+    const calls: Array<{ path: string; method: string; body?: unknown }> = []
+    let requestId = ''
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url, 'http://localhost').pathname
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      calls.push({ path, method, body })
+      if (path.includes('/api/projects')) return response(projects)
+      if (path === '/api/assistant/conversations' && method === 'GET') return response({ projectId: 8, limit: 50, offset: 0, total: 0, conversations: [] })
+      if (path === '/api/assistant/conversations' && method === 'POST') {
+        return response({ conversationId: 'c-new', projectId: 8, requestId: body.requestId, createdAt: now, created: true }, 201)
+      }
+      if (path === '/api/assistant/conversations/c-new/generation-requests' && method === 'POST') {
+        requestId = body.requestId
+        return response({ generationId: 'g-1', conversationId: 'c-new', requestId, state: 'WAITING_WORKER',
+          createdAt: now, reconcileRequired: false, targetRevision: 'r1' }, 202)
+      }
+      if (path === '/api/assistant/conversations/c-new/generation-requests/g-1' && method === 'GET') {
+        return response({ generationId: 'g-1', conversationId: 'c-new', requestId, state: 'READY',
+          createdAt: now, reconcileRequired: false, targetRevision: 'r1' })
+      }
+      if (path === '/api/assistant/conversations/c-new/generation-requests/g-1/draft' && method === 'GET') return response(draft)
+      if (path === '/api/assistant/conversations/c-new/generation-requests/g-1/confirm' && method === 'POST') return response(confirmed)
+      if (path === '/api/assistant/conversations/c-new/generation-requests/g-1/compile' && method === 'POST') return response(compiled)
+      throw new Error(`unexpected request: ${method} ${path}`)
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
+    await wrapper.get('[data-testid="generation-toggle"]').trigger('click'); await flushPromises()
+    const form = wrapper.get('[data-testid="generation-request-form"]')
+    for (const [name, value] of Object.entries({ requirementRef: 'QA-1', requirementText: '验证下单',
+      targetUrl: 'https://example.com/order', targetRevision: 'r1' })) {
+      await form.get(`[name="${name}"]`).setValue(value)
+    }
+    await form.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('[data-testid="generation-receipt"]').text()).toContain('WAITING_WORKER')
+    const generationCalls = () => calls.filter(call => call.path.includes('/generation-requests'))
+    expect(generationCalls().map(call => `${call.method} ${call.path}`)).toEqual([
+      'POST /api/assistant/conversations/c-new/generation-requests'
+    ])
+    expect(wrapper.findAll('button').some(item => item.text() === '查看草稿')).toBe(false)
+
+    await button(wrapper, '刷新进度').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="generation-receipt"]').text()).toContain('READY')
+    expect(generationCalls().map(call => `${call.method} ${call.path}`)).toEqual([
+      'POST /api/assistant/conversations/c-new/generation-requests',
+      'GET /api/assistant/conversations/c-new/generation-requests/g-1'
+    ])
+    expect(generationCalls().some(call => call.path.endsWith('/draft'))).toBe(false)
+
+    await button(wrapper, '查看草稿').trigger('click'); await flushPromises()
+    const draftSection = wrapper.get('[data-testid="generation-draft"]')
+    expect(draftSection.text()).toContain('draft-one')
+    expect(draftSection.text()).toContain('验证登录')
+    expect(draftSection.text()).toContain('assertVisible')
+    expect(draftSection.text()).toContain('#welcome')
+    expect(generationCalls().some(call => call.path.endsWith('/confirm'))).toBe(false)
+    expect(generationCalls().some(call => call.path.endsWith('/compile'))).toBe(false)
+    expect(button(wrapper, '确认草稿').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-testid="draft-confirm-checkbox"]').setValue(true)
+    expect(button(wrapper, '确认草稿').attributes('disabled')).toBeUndefined()
+    await button(wrapper, '确认草稿').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="generation-draft"]').text()).toContain('CONFIRMED')
+    const confirmCall = generationCalls().find(call => call.path.endsWith('/confirm'))
+    expect(confirmCall?.method).toBe('POST')
+    expect(confirmCall?.body).toEqual({ draftId: 'draft-one', revision: 1, specDigest: 'b'.repeat(64) })
+    expect(generationCalls().some(call => call.path.endsWith('/compile'))).toBe(false)
+    expect(wrapper.find('[data-testid="runner-json-preview"]').exists()).toBe(false)
+
+    await button(wrapper, '生成 Runner JSON').trigger('click'); await flushPromises()
+    const compileCall = generationCalls().find(call => call.path.endsWith('/compile'))
+    expect(compileCall?.method).toBe('POST')
+    expect(compileCall?.body).toEqual({ draftId: 'draft-one', revision: 1, specDigest: 'b'.repeat(64) })
+    expect(wrapper.get('[data-testid="runner-json-preview"]').text()).toContain('"mode"')
+    expect(wrapper.get('[data-testid="runner-json-preview"]').text()).toContain('sequential')
+
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const blobParts: unknown[] = []
+    class CapturingBlob {
+      constructor(parts: unknown[]) { blobParts.push(parts) }
+    }
+    const createObjectURL = vi.fn(() => 'blob:runner')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL })
+    vi.stubGlobal('Blob', CapturingBlob)
+    const clicked: Array<{ href: string; download: string }> = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, download: this.download })
+    })
+    try {
+      await button(wrapper, '下载 Runner JSON').trigger('click'); await flushPromises()
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(blobParts).toEqual([[compiled.payloadJson]])
+      expect(clicked).toHaveLength(1)
+      expect(clicked[0]!.download).toBe('runner-case-one.json')
+      expect(clicked[0]!.href).toContain('blob:runner')
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:runner')
+
+      // A replay returns the original WAITING_WORKER, not the current READY receipt.
+      const accepted = button(wrapper, '已受理')
+      expect.soft(accepted.attributes('disabled')).toBeDefined()
+      await accepted.trigger('click'); await flushPromises()
+      await form.get('form').trigger('submit'); await flushPromises()
+      expect.soft(generationCalls().filter(call => call.method === 'POST' && call.path.endsWith('/generation-requests'))).toHaveLength(1)
+      expect.soft(wrapper.get('[data-testid="generation-receipt"] span').text()).toBe('READY')
+      expect(wrapper.get('[data-testid="generation-draft"]').text()).toContain('CONFIRMED')
+      expect(wrapper.get('[data-testid="runner-json-preview"]').text()).toContain('sequential')
+      await button(wrapper, '下载 Runner JSON').trigger('click'); await flushPromises()
+      expect(blobParts).toEqual([[compiled.payloadJson], [compiled.payloadJson]])
+      expect(clicked).toEqual([clicked[0], clicked[0]])
+    } finally {
+      click.mockRestore()
+      if (originalCreate === undefined) delete (URL as unknown as Record<string, unknown>).createObjectURL
+      else Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: originalCreate })
+      if (originalRevoke === undefined) delete (URL as unknown as Record<string, unknown>).revokeObjectURL
+      else Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: originalRevoke })
+    }
+    expect(calls.some(call => /\/(run|execute|tasks)(\/|$)/.test(call.path))).toBe(false)
+  })
 })

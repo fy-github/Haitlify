@@ -115,7 +115,7 @@ export function createAssistantWorkspace(options: AssistantWorkspaceOptions) {
     fetchImpl: options.fetchImpl
   })
   const showGeneration = ref(false)
-  const generationLocked = computed(() => generation.busy.value || generation.unknown.value)
+  const generationLocked = computed(() => generation.working.value || generation.unknown.value)
   const newConversation = () => {
     if (chat.busy.value || chat.unresolved.value || generationLocked.value || conversationLoading.value) return
     selectedConversationId.value = ''

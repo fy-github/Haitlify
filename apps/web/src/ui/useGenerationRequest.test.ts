@@ -400,3 +400,459 @@ describe('conversation-linked generation request form', () => {
     } finally { scope.stop() }
   })
 })
+
+const draftBody = {
+  draftId: 'draft-one',
+  state: 'DRAFT',
+  requirementDigest: 'a'.repeat(64),
+  specDigest: 'b'.repeat(64),
+  spec: {
+    id: 'case-one',
+    name: '验证登录',
+    startUrl: 'https://example.com/login',
+    steps: [
+      { id: 'step-1', action: 'goto', target: 'https://example.com/login', value: null },
+      { id: 'step-2', action: 'assertVisible', target: '#welcome', value: null }
+    ]
+  },
+  confirmedBy: null,
+  actionCode: 'web.run',
+  targetRef: 'project:8',
+  targetRevision: 'r42',
+  inputs: {},
+  inputsDigest: 'c'.repeat(64),
+  rejectedBy: null,
+  revision: 1,
+  supersededBy: null,
+  requirementSummary: { lineCount: 1, charCount: 4, tableCount: 0, imageCount: 0, imageRefs: [], warnings: [] }
+}
+const confirmedDraftBody = { ...draftBody, state: 'CONFIRMED', confirmedBy: 73 }
+const compiledBody = { payloadJson: JSON.stringify({ mode: 'sequential', cases: [] }), digest: 'd'.repeat(64), stepCount: 2 }
+const draftIdentity = { draftId: draftBody.draftId, revision: draftBody.revision, specDigest: draftBody.specDigest }
+
+type FlowCall = { url: URL; method: string; body?: unknown; signal?: AbortSignal | null }
+const createFlow = (overrides: {
+  status?: (base: ReturnType<typeof admitted>) => Response | Promise<Response>
+  draft?: () => Response | Promise<Response>
+  confirm?: () => Response | Promise<Response>
+  compile?: () => Response | Promise<Response>
+} = {}) => {
+  const calls: FlowCall[] = []
+  let requestId = ''
+  const prefix = '/api/assistant/conversations/conv-1/generation-requests'
+  const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+    const target = new URL(String(url), 'http://localhost')
+    const method = init?.method ?? 'GET'
+    const parsed = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ url: target, method, body: parsed, signal: init?.signal })
+    if (target.pathname === prefix && method === 'POST') {
+      requestId = parsed.requestId
+      return ok(admitted(requestId), 202)
+    }
+    const base = admitted(requestId)
+    if (target.pathname === `${prefix}/gen-1` && method === 'GET') {
+      return overrides.status ? overrides.status(base) : ok({ ...base, state: 'READY' })
+    }
+    if (target.pathname === `${prefix}/gen-1/draft` && method === 'GET') {
+      return overrides.draft ? overrides.draft() : ok(draftBody)
+    }
+    if (target.pathname === `${prefix}/gen-1/confirm` && method === 'POST') {
+      return overrides.confirm ? overrides.confirm() : ok(confirmedDraftBody)
+    }
+    if (target.pathname === `${prefix}/gen-1/compile` && method === 'POST') {
+      return overrides.compile ? overrides.compile() : ok(compiledBody)
+    }
+    throw new Error(`unexpected request: ${method} ${target.pathname}`)
+  })
+  const scope = effectScope()
+  const form = scope.run(() => useGenerationRequest({
+    user, project, conversationId: 'conv-1', ensureConversation: vi.fn(async () => 'conv-1'), fetchImpl
+  }))!
+  Object.assign(form.fields, body)
+  return { form, calls, fetchImpl, stop: () => scope.stop() }
+}
+const paths = (calls: FlowCall[]) => calls.map(call => `${call.method} ${call.url.pathname}`)
+
+describe('generation status refresh and human draft review flow', () => {
+  afterEach(() => { setUnauthorizedHandler(null); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('refreshes status only on explicit action and never fetches draft, confirmation, compile or run automatically', async () => {
+    const { form, calls, stop } = createFlow()
+    try {
+      await form.submit()
+      expect(form.receipt.value?.state).toBe('WAITING_WORKER')
+      expect(paths(calls)).toEqual(['POST /api/assistant/conversations/conv-1/generation-requests'])
+      expect(form.draft.value).toBeNull()
+      expect(form.compiled.value).toBeNull()
+
+      await form.refresh()
+      expect(form.receipt.value?.state).toBe('READY')
+      expect(paths(calls)).toEqual([
+        'POST /api/assistant/conversations/conv-1/generation-requests',
+        'GET /api/assistant/conversations/conv-1/generation-requests/gen-1'
+      ])
+      expect(calls.some(call => call.url.pathname.endsWith('/draft'))).toBe(false)
+
+      await form.loadDraft()
+      expect(form.draft.value?.draftId).toBe('draft-one')
+      expect(form.compiled.value).toBeNull()
+      expect(paths(calls)).toEqual([
+        'POST /api/assistant/conversations/conv-1/generation-requests',
+        'GET /api/assistant/conversations/conv-1/generation-requests/gen-1',
+        'GET /api/assistant/conversations/conv-1/generation-requests/gen-1/draft'
+      ])
+      expect(calls.some(call => /\/(confirm|compile|run|execute|tasks)$/.test(call.url.pathname))).toBe(false)
+    } finally { stop() }
+  })
+
+  it.each(['WAITING_WORKER', 'CONFIGURING', 'RUNNING', 'UNKNOWN', 'FAILED'] as const)(
+    'treats %s as non-READY and refuses draft or confirmation actions', async state => {
+      const { form, calls, stop } = createFlow({
+        status: base => ok({ ...base, state, reconcileRequired: state === 'UNKNOWN' })
+      })
+      try {
+        await form.submit()
+        await form.refresh()
+        expect(form.receipt.value?.state).toBe(state)
+        expect(form.receipt.value?.reconcileRequired).toBe(state === 'UNKNOWN')
+        await form.loadDraft()
+        form.confirmationChecked.value = true
+        await form.confirmDraft()
+        await form.compileDraft()
+        expect(form.draft.value).toBeNull()
+        expect(form.compiled.value).toBeNull()
+        expect(paths(calls)).toEqual([
+          'POST /api/assistant/conversations/conv-1/generation-requests',
+          'GET /api/assistant/conversations/conv-1/generation-requests/gen-1'
+        ])
+      } finally { stop() }
+    })
+
+  it.each([
+    ['another generation', (base: ReturnType<typeof admitted>) => ({ ...base, generationId: 'gen-2' })],
+    ['changed request identity', (base: ReturnType<typeof admitted>) => ({ ...base, requestId: 'other-request' })],
+    ['changed target revision', (base: ReturnType<typeof admitted>) => ({ ...base, targetRevision: 'r99' })]
+  ])('rejects a status reply that does not match the admitted identity (%s)', async (_name, mutate) => {
+    const { form, stop } = createFlow({ status: base => ok(mutate(base)) })
+    try {
+      await form.submit()
+      const admittedReceipt = form.receipt.value
+      await form.refresh()
+      expect(form.receipt.value).toBe(admittedReceipt)
+      expect(form.receipt.value?.state).toBe('WAITING_WORKER')
+      expect(form.error.value).toContain('刷新失败')
+      expect(form.draft.value).toBeNull()
+    } finally { stop() }
+  })
+
+  it('drops a stale status reply after the conversation context changes', async () => {
+    const conversationId = ref('conv-1')
+    let release!: (value: Response) => void
+    let requestId = ''
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      const target = new URL(String(url), 'http://localhost')
+      if (init?.method === 'POST') {
+        requestId = JSON.parse(String(init.body)).requestId
+        return ok(admitted(requestId, 'conv-1'), 202)
+      }
+      if (target.pathname.endsWith('/generation-requests/gen-1')) {
+        return new Promise<Response>(resolve => { release = resolve })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    const scope = effectScope()
+    const form = scope.run(() => useGenerationRequest({
+      user, project, get conversationId() { return conversationId.value }, ensureConversation: async () => 'conv-1', fetchImpl
+    }))!
+    Object.assign(form.fields, body)
+    try {
+      await form.submit()
+      const pending = form.refresh()
+      await Promise.resolve()
+      conversationId.value = 'conv-2'
+      release(ok({ ...admitted(requestId, 'conv-1'), state: 'READY' }))
+      await pending
+      expect(form.receipt.value).toBeNull()
+      expect(form.draft.value).toBeNull()
+      expect(form.actionError.value).toBe('')
+    } finally { scope.stop() }
+  })
+
+  it('drops a stale draft reply after the conversation context changes', async () => {
+    const conversationId = ref('conv-1')
+    let release!: (value: Response) => void
+    let requestId = ''
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      const target = new URL(String(url), 'http://localhost')
+      if (init?.method === 'POST') {
+        requestId = JSON.parse(String(init.body)).requestId
+        return ok(admitted(requestId, 'conv-1'), 202)
+      }
+      if (target.pathname.endsWith('/generation-requests/gen-1')) {
+        return ok({ ...admitted(requestId, 'conv-1'), state: 'READY' })
+      }
+      if (target.pathname.endsWith('/generation-requests/gen-1/draft')) {
+        return new Promise<Response>(resolve => { release = resolve })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    const scope = effectScope()
+    const form = scope.run(() => useGenerationRequest({
+      user, project, get conversationId() { return conversationId.value }, ensureConversation: async () => 'conv-1', fetchImpl
+    }))!
+    Object.assign(form.fields, body)
+    try {
+      await form.submit()
+      await form.refresh()
+      const pending = form.loadDraft()
+      await Promise.resolve()
+      conversationId.value = 'conv-2'
+      release(ok(draftBody))
+      await pending
+      expect(form.receipt.value).toBeNull()
+      expect(form.draft.value).toBeNull()
+      expect(form.actionError.value).toBe('')
+    } finally { scope.stop() }
+  })
+
+  it('rejects a malformed draft reply without rendering steps', async () => {
+    const { form, stop } = createFlow({ draft: () => ok({ ...draftBody, state: 'APPROVED' }) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      expect(form.draft.value).toBeNull()
+      expect(form.actionError.value).not.toBe('')
+    } finally { stop() }
+  })
+
+  it('rejects a draft reply whose target revision does not match the READY receipt', async () => {
+    const { form, stop } = createFlow({ draft: () => ok({ ...draftBody, targetRevision: 'r-other' }) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      expect(form.draft.value).toBeNull()
+      expect(form.actionError.value).toContain('目标版本')
+    } finally { stop() }
+  })
+
+  it('requires explicit human confirmation of a DRAFT and sends exactly the fixed identity tuple', async () => {
+    const { form, calls, stop } = createFlow()
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      expect(form.draft.value?.state).toBe('DRAFT')
+      expect(form.canConfirm.value).toBe(false)
+
+      await form.confirmDraft()
+      expect(calls.some(call => call.url.pathname.endsWith('/confirm'))).toBe(false)
+      expect(form.actionError.value).toContain('确认')
+      expect(form.draft.value?.state).toBe('DRAFT')
+
+      form.confirmationChecked.value = true
+      expect(form.canConfirm.value).toBe(true)
+      await form.confirmDraft()
+      const confirmCalls = calls.filter(call => call.url.pathname.endsWith('/confirm'))
+      expect(confirmCalls).toHaveLength(1)
+      expect(confirmCalls[0]!.method).toBe('POST')
+      expect(confirmCalls[0]!.body).toEqual(draftIdentity)
+      expect(Object.keys(confirmCalls[0]!.body as object).sort()).toEqual(['draftId', 'revision', 'specDigest'])
+      expect(form.draft.value?.state).toBe('CONFIRMED')
+      expect(form.confirmationChecked.value).toBe(false)
+      expect(form.compiled.value).toBeNull()
+    } finally { stop() }
+  })
+
+  it.each([
+    ['another draft', { ...confirmedDraftBody, draftId: 'draft-two' }],
+    ['another revision', { ...confirmedDraftBody, revision: 2 }],
+    ['another spec digest', { ...confirmedDraftBody, specDigest: 'e'.repeat(64) }],
+    ['still draft', { ...draftBody }],
+    ['another confirmer', { ...confirmedDraftBody, confirmedBy: 999 }]
+  ])('rejects a confirmation reply that is not the same confirmed identity (%s)', async (_name, reply) => {
+    const { form, stop } = createFlow({ confirm: () => ok(reply) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      expect(form.draft.value?.state).toBe('DRAFT')
+      expect(form.draft.value?.draftId).toBe(draftBody.draftId)
+      expect(form.draft.value?.revision).toBe(draftBody.revision)
+      expect(form.actionError.value).not.toBe('')
+      expect(form.compiled.value).toBeNull()
+      expect(form.canCompile.value).toBe(false)
+    } finally { stop() }
+  })
+
+  it('refuses to confirm or compile a draft that is not in an actionable state', async () => {
+    const { form, calls, stop } = createFlow({
+      draft: () => ok({ ...draftBody, state: 'REJECTED', rejectedBy: 5 })
+    })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      expect(form.canConfirm.value).toBe(false)
+      expect(form.canCompile.value).toBe(false)
+      await form.confirmDraft()
+      await form.compileDraft()
+      expect(calls.some(call => call.url.pathname.endsWith('/confirm'))).toBe(false)
+      expect(calls.some(call => call.url.pathname.endsWith('/compile'))).toBe(false)
+      expect(form.actionError.value).not.toBe('')
+    } finally { stop() }
+  })
+
+  it('ignores a stale confirmation reply after the display is cleared', async () => {
+    let release!: (value: Response) => void
+    const { form, stop } = createFlow({ confirm: () => new Promise<Response>(resolve => { release = resolve }) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      const pending = form.confirmDraft()
+      await Promise.resolve()
+      form.clearDisplay()
+      release(ok(confirmedDraftBody))
+      await pending
+      expect(form.receipt.value).toBeNull()
+      expect(form.draft.value).toBeNull()
+      expect(form.compiled.value).toBeNull()
+      expect(form.actionError.value).toBe('')
+      expect(form.confirmationChecked.value).toBe(false)
+    } finally { stop() }
+  })
+
+  it('compiles only a CONFIRMED draft after explicit action and keeps the runner preview unexecuted', async () => {
+    const { form, calls, stop } = createFlow()
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      expect(form.canCompile.value).toBe(false)
+      await form.compileDraft()
+      expect(calls.some(call => call.url.pathname.endsWith('/compile'))).toBe(false)
+      expect(form.compiled.value).toBeNull()
+      expect(form.actionError.value).toContain('确认')
+
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      expect(form.draft.value?.state).toBe('CONFIRMED')
+      expect(form.canCompile.value).toBe(true)
+      expect(calls.some(call => call.url.pathname.endsWith('/compile'))).toBe(false)
+      await form.compileDraft()
+      const compileCalls = calls.filter(call => call.url.pathname.endsWith('/compile'))
+      expect(compileCalls).toHaveLength(1)
+      expect(compileCalls[0]!.method).toBe('POST')
+      expect(compileCalls[0]!.body).toEqual(draftIdentity)
+      expect(form.compiled.value).toEqual(compiledBody)
+      expect(calls.some(call => /\/(run|execute|tasks)$/.test(call.url.pathname))).toBe(false)
+    } finally { stop() }
+  })
+
+  it('rejects an invalid compiled runner reply without showing a preview', async () => {
+    const { form, stop } = createFlow({ compile: () => ok({ ...compiledBody, extra: true }) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      await form.compileDraft()
+      expect(form.compiled.value).toBeNull()
+      expect(form.actionError.value).not.toBe('')
+    } finally { stop() }
+  })
+
+  it('ignores a stale compile reply after the display is cleared', async () => {
+    let release!: (value: Response) => void
+    const { form, stop } = createFlow({ compile: () => new Promise<Response>(resolve => { release = resolve }) })
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      const pending = form.compileDraft()
+      await Promise.resolve()
+      form.clearDisplay()
+      release(ok(compiledBody))
+      await pending
+      expect(form.receipt.value).toBeNull()
+      expect(form.draft.value).toBeNull()
+      expect(form.compiled.value).toBeNull()
+      expect(form.actionError.value).toBe('')
+    } finally { stop() }
+  })
+
+  it('downloads only the compiled runner JSON with a stable filename', async () => {
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const blobParts: unknown[] = []
+    const blobOptions: unknown[] = []
+    class CapturingBlob {
+      constructor(parts: unknown[], options?: unknown) { blobParts.push(parts); blobOptions.push(options) }
+    }
+    const createObjectURL = vi.fn(() => 'blob:runner')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL })
+    vi.stubGlobal('Blob', CapturingBlob)
+    const clicked: Array<{ href: string; download: string }> = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, download: this.download })
+    })
+    const { form, stop } = createFlow()
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.downloadCompiled()
+      expect(createObjectURL).not.toHaveBeenCalled()
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      form.downloadCompiled()
+      expect(createObjectURL).not.toHaveBeenCalled()
+      await form.compileDraft()
+      form.downloadCompiled()
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(blobParts).toEqual([[compiledBody.payloadJson]])
+      expect(blobOptions).toEqual([{ type: 'application/json' }])
+      expect(clicked).toHaveLength(1)
+      expect(clicked[0]!.download).toBe('runner-case-one.json')
+      expect(clicked[0]!.href).toContain('blob:runner')
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:runner')
+    } finally {
+      click.mockRestore()
+      if (originalCreate === undefined) delete (URL as unknown as Record<string, unknown>).createObjectURL
+      else Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: originalCreate })
+      if (originalRevoke === undefined) delete (URL as unknown as Record<string, unknown>).revokeObjectURL
+      else Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: originalRevoke })
+      stop()
+    }
+  })
+
+  it('clears draft, confirmed identity and runner preview together with the receipt', async () => {
+    const { form, stop } = createFlow()
+    try {
+      await form.submit()
+      await form.refresh()
+      await form.loadDraft()
+      form.confirmationChecked.value = true
+      await form.confirmDraft()
+      await form.compileDraft()
+      expect(form.compiled.value).not.toBeNull()
+      form.clearDisplay()
+      expect(form.receipt.value).toBeNull()
+      expect(form.draft.value).toBeNull()
+      expect(form.compiled.value).toBeNull()
+      expect(form.confirmationChecked.value).toBe(false)
+      expect(form.actionError.value).toBe('')
+    } finally { stop() }
+  })
+})

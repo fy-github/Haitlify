@@ -65,6 +65,7 @@ class AssistantConversationDisabledTest {
         mockMvc.perform(get("/api/assistant/conversations/{id}/messages", "any").with(user("off-user").roles("ADMIN")))
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
         assertThat(context.containsBean("assistantConversationService")).isFalse();
+        assertThat(context.getBeansOfType(com.haitlify.aitest.platform.assistant.execution.GenerationDispatchService.class)).isEmpty();
         assertThat(STUB.accepts()).isZero();
     }
 }

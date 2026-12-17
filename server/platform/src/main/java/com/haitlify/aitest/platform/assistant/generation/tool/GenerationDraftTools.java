@@ -36,7 +36,15 @@ public final class GenerationDraftTools {
     public record Context(String requirementRef, String requirementText, String targetUrl, String targetRevision) {}
 
     public Context context(String raw) {
-        return authorized(raw, "generation_context", scope -> snapshot(scope).context());
+        return authorized(raw, "generation_context", scope -> {
+            Snapshot source = snapshot(scope);
+            jdbc.update("""
+                update assistant_generation_executions set context_digest=?
+                 where generation_id=? and binding_id=? and lease_generation=? and status='AUTHORIZED'
+                   and context_digest is null
+                """, source.digest(), scope.generationId(), scope.bindingId(), scope.leaseGeneration());
+            return source.context();
+        });
     }
 
     public AssistantDraftService.DraftView create(String raw, String specJson) {
@@ -60,7 +68,14 @@ public final class GenerationDraftTools {
             jdbc.update("insert into assistant_generation_drafts(generation_id,draft_id,binding_id,lease_generation,snapshot_digest,spec_digest,provenance_digest,created_at) values (?,?,?,?,?,?,?,?)",
                 scope.generationId(), draft.draftId(), scope.bindingId(), scope.leaseGeneration(), source.digest(), specDigest,
                 provenanceDigest(scope.generationId(), draft.draftId(), scope.bindingId(), scope.leaseGeneration(), source.digest(), specDigest), java.time.Instant.now());
-            return stored(scope, source, provenance(scope));
+            var created = stored(scope, source, provenance(scope));
+            // Only a fresh insert following context counts; replay cannot repair a missing step.
+            jdbc.update("""
+                update assistant_generation_executions set created_draft_id=?
+                 where generation_id=? and binding_id=? and lease_generation=? and status='AUTHORIZED'
+                   and context_digest=? and created_draft_id is null
+                """, created.draftId(), scope.generationId(), scope.bindingId(), scope.leaseGeneration(), source.digest());
+            return created;
         });
     }
 
@@ -69,8 +84,38 @@ public final class GenerationDraftTools {
             Snapshot source = snapshot(scope);
             Provenance prior = provenance(scope);
             if (prior == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation draft not found");
-            return stored(scope, source, prior);
+            var readback = stored(scope, source, prior);
+            if (readback.revision() == 1 && "DRAFT".equals(readback.state())
+                    && prior.bindingId().equals(scope.bindingId()) && prior.lease() == scope.leaseGeneration()) {
+                jdbc.update("""
+                    update assistant_generation_executions set readback_digest=?, readback_revision=?
+                     where generation_id=? and binding_id=? and lease_generation=? and status='AUTHORIZED'
+                       and context_digest=? and created_draft_id=? and readback_digest is null
+                    """, prior.digest(), readback.revision(), scope.generationId(), scope.bindingId(),
+                    scope.leaseGeneration(), source.digest(), prior.draftId());
+            }
+            return readback;
         });
+    }
+
+    /** DB-only completion check, under the dispatcher's generation and execution locks. */
+    public void requireReadback(ExecutionBindingService.Scope scope, String targetRevision) {
+        Snapshot source = snapshot(scope);
+        if (!source.context().targetRevision().equals(targetRevision)) throw conflict();
+        var ids = jdbc.queryForList("""
+            select d.draft_id from assistant_generation_executions e
+              join assistant_generation_drafts p on p.generation_id=e.generation_id
+               and p.binding_id=e.binding_id and p.lease_generation=e.lease_generation
+               and p.snapshot_digest=e.context_digest and p.draft_id=e.created_draft_id
+               and p.provenance_digest=e.readback_digest
+              join assistant_draft d on d.draft_id=p.draft_id and d.revision=e.readback_revision
+             where e.generation_id=? and e.binding_id=? and e.lease_generation=? and e.context_digest=?
+               and d.revision=1 and d.root_draft_id=d.draft_id and d.superseded_by is null
+               and d.state='DRAFT' and d.confirmed_by is null and d.rejected_by is null for update
+            """, String.class, scope.generationId(), scope.bindingId(), scope.leaseGeneration(), source.digest());
+        if (ids.size() != 1) throw conflict();
+        // Verify the locked content, not just the existence of matching identifiers.
+        stored(scope, source, provenance(scope));
     }
 
     private <T> T authorized(String raw, String action, java.util.function.Function<ExecutionBindingService.Scope,T> callback) {

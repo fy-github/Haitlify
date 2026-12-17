@@ -83,6 +83,13 @@ class AssistantConversationGenerationService {
                     digest(plain), encrypted, Instant.now());
                 jdbc.update("insert into assistant_conversation_generation_requests(conversation_id,request_id,generation_id,task_type,request_digest,target_revision,admission_state) values (?,?,?,?,?,?,'WAITING_WORKER')",
                     conversationId, requestId, id, payload.get("taskType"), requestDigest, payload.get("targetRevision"));
+                // This is a transactional intent only. A future dispatcher must
+                // claim it with owner/lease fencing before any external I/O.
+                // Admission never creates an execution, binding, grant or worker.
+                Instant now = Instant.now();
+                jdbc.update("insert into assistant_generation_dispatch_intents(generation_id,actor_id,project_id,tenant_id,task_type,target_revision,status,created_at,updated_at) values (?,?,?,?,?,?, 'PENDING',?,?)",
+                    id, conversation.actorId(), conversation.projectId(), conversation.tenantId(),
+                    payload.get("taskType"), payload.get("targetRevision"), now, now);
                 return receipt(conversation, id, true);
             });
         } catch (DataAccessException | TransactionException failure) {
@@ -109,7 +116,7 @@ class AssistantConversationGenerationService {
         } catch (DataAccessException | TransactionException failure) { throw unavailable(); }
     }
 
-    private AssistantConversationRepository.Conversation authorized(String id, boolean lock) {
+    AssistantConversationRepository.Conversation authorized(String id, boolean lock) {
         var actor = access.requireActor();
         // Database lock, not a JVM monitor: serializes admissions for a conversation
         // across platform instances. A duplicate sees the committed winner after this lock.
@@ -146,7 +153,7 @@ class AssistantConversationGenerationService {
             .stream().findFirst().orElseThrow(AssistantConversationGenerationService::notFound);
     }
 
-    private static void validate(Map<String, Object> payload) {
+    static void validate(Map<String, Object> payload) {
         if (!payload.keySet().equals(KEYS) || !"web_case_generation".equals(payload.get("taskType"))) throw invalid();
         text(payload, "requestId", 64);
         if (!((String) payload.get("requestId")).matches("[A-Za-z0-9._-]{1,64}")) throw invalid();
@@ -162,7 +169,7 @@ class AssistantConversationGenerationService {
     private static ResponseStatusException invalid() { return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid generation request"); }
     private static ResponseStatusException notFound() { return new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation request not found"); }
     private static ResponseStatusException unavailable() { return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Generation admission unavailable"); }
-    private static String digest(String text) {
+    static String digest(String text) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))); }
         catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException("SHA-256 unavailable", impossible); }
     }

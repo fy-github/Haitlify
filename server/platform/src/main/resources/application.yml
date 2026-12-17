@@ -93,6 +93,13 @@ app:
         # （约 1.3G），每建一个单元重装一次运行时——单元就绪从秒级变成分钟级，并发建单元还会在安装锁上互抢。
         # 默认 false：只记一条 WARN，照常启动；置 true 才拒绝启动（推导不出根时仍只 WARN，绝不猜路径）。
         require-root-under-hermes-root: ${APP_ASSISTANT_CONVERSATION_EXECUTION_UNITS_REQUIRE_ROOT_UNDER_HERMES_ROOT:false}
+    # Durable generation dispatch intent/claim seam. Default off: enabling this
+    # creates no worker and performs no external I/O; it only permits an
+    # owner-fenced ledger claim for the later runtime dispatcher.
+    execution:
+      dispatch:
+        enabled: ${APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED:false}
+        lease-seconds: ${APP_ASSISTANT_EXECUTION_DISPATCH_LEASE_SECONDS:60}
     # 私有 MCP 端点。默认关闭；lease 是第二条路径，只接受不可猜的 lease id（真实 grant token 只在内存）。
     mcp:
       enabled: ${APP_ASSISTANT_MCP_ENABLED:false}

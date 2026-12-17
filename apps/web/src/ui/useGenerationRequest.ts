@@ -4,11 +4,17 @@ import type { FetchLike } from '../domain/http'
 import type { BackendProject } from '../domain/platformBackendRepository'
 import {
   AssistantGenerationRequestError,
+  compileAssistantGenerationDraft,
+  confirmAssistantGenerationDraft,
+  getAssistantGenerationDraft,
   getAssistantGenerationRequest,
   getAssistantGenerationRequestByRequestId,
   submitAssistantGenerationRequest,
+  type AssistantDraftIdentity,
+  type AssistantDraftView,
   type AssistantGenerationReceipt,
-  type AssistantGenerationRequest
+  type AssistantGenerationRequest,
+  type AssistantRunnerScript
 } from '../domain/assistantGenerationRequestRepository'
 
 export interface GenerationRequestContext {
@@ -33,6 +39,16 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   const busy = ref(false)
   const error = ref('')
   const unknown = ref(false)
+  const draftBusy = ref(false)
+  const confirmBusy = ref(false)
+  const compileBusy = ref(false)
+  const actionError = ref('')
+  const draft = ref<AssistantDraftView | null>(null)
+  const compiled = ref<AssistantRunnerScript | null>(null)
+  const confirmationChecked = ref(false)
+  let draftEpoch = 0
+  let compiledFor: AssistantDraftIdentity | null = null
+  const working = computed(() => busy.value || draftBusy.value || confirmBusy.value || compileBusy.value)
   let pendingRequestId: string | null = null
   /** 建会话用的稳定 requestId（重试时复用，服务端幂等返回同一会话）。 */
   let pendingCreateKey: string | null = null
@@ -63,10 +79,27 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     } catch { return false }
   })
   // POST 重放的是受理快照，不是实时进度。按钮和原生表单提交共用此判定。
-  const canSubmit = computed(() => !receipt.value && !busy.value && !unknown.value && !conflict.value
+  const canSubmit = computed(() => !receipt.value && !working.value && !unknown.value && !conflict.value
     && !context.blocked && !contextError.value && complete.value)
 
+  const canConfirm = computed(() => receipt.value?.state === 'READY'
+    && draft.value?.state === 'DRAFT' && confirmationChecked.value && !working.value && !unknown.value)
+  const canCompile = computed(() => receipt.value?.state === 'READY'
+    && draft.value?.state === 'CONFIRMED' && !working.value && !unknown.value)
+
+  const resetDraftFlow = () => {
+    draftEpoch += 1
+    draft.value = null
+    compiled.value = null
+    compiledFor = null
+    confirmationChecked.value = false
+  }
   const resetDisplay = () => {
+    resetDraftFlow()
+    draftBusy.value = false
+    confirmBusy.value = false
+    compileBusy.value = false
+    actionError.value = ''
     version += 1
     controller?.abort()
     controller = null
@@ -216,7 +249,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   /** 已知任务只读实时状态；受理结果不明时才按原请求键核对。 */
   const refresh = async () => {
     const known = receipt.value
-    if (disposed || busy.value || (!known && !unknown.value) || !pendingRequestId) return
+    if (disposed || working.value || (!known && !unknown.value) || !pendingRequestId) return
     const currentVersion = version
     const current = () => !disposed && currentVersion === version
     const conversationId = boundConversationId ?? currentConversation() ?? ''
@@ -225,6 +258,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     submittedFields = { ...fields }
     busy.value = true
     try {
+      actionError.value = ''
       if (known) {
         const result = await getAssistantGenerationRequest(options(), conversationId, known.generationId)
         if (!current()) return
@@ -233,6 +267,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
           return
         }
         receipt.value = result
+        if (result.state !== 'READY') resetDraftFlow()
         error.value = ''
         return
       }
@@ -252,8 +287,145 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     }
   }
 
+  const identityOf = (view: AssistantDraftView): AssistantDraftIdentity =>
+    ({ draftId: view.draftId, revision: view.revision, specDigest: view.specDigest })
+  const sameIdentity = (left: AssistantDraftIdentity | null, right: AssistantDraftIdentity | null): boolean =>
+    !!left && !!right && left.draftId === right.draftId
+    && left.revision === right.revision && left.specDigest === right.specDigest
+  const failureMessage = (failure: unknown, fallback: string): string =>
+    failure instanceof AssistantGenerationRequestError ? failure.message : fallback
+
+  /** 仅在状态为 READY 时显式读取草稿步骤；非 READY 不发请求。 */
+  const loadDraft = async () => {
+    if (disposed || working.value || !receipt.value || receipt.value.state !== 'READY') return
+    const expected = receipt.value
+    const currentVersion = version
+    const current = () => !disposed && currentVersion === version
+      && receipt.value?.generationId === expected.generationId
+      && receipt.value?.conversationId === expected.conversationId
+      && receipt.value?.state === 'READY'
+    actionError.value = ''
+    draftBusy.value = true
+    controller = new AbortController()
+    try {
+      const view = await getAssistantGenerationDraft(options(), expected.conversationId, expected.generationId)
+      if (!current()) return
+      if (view.targetRevision !== expected.targetRevision) {
+        actionError.value = '草稿目标版本与受理回执不一致，已拒绝。'
+        return
+      }
+      draftEpoch += 1
+      draft.value = view
+      compiled.value = null
+      compiledFor = null
+      confirmationChecked.value = false
+    } catch (failure) {
+      if (!current()) return
+      actionError.value = failureMessage(failure, '草稿读取失败，结果未确认。')
+    } finally {
+      if (!disposed && currentVersion === version) { controller = null; draftBusy.value = false }
+    }
+  }
+
+  /** 显式人工确认：必须勾选确认且草稿处于 DRAFT，只提交固定 {draftId, revision, specDigest}。 */
+  const confirmDraft = async () => {
+    if (disposed || working.value) return
+    if (!receipt.value || receipt.value.state !== 'READY' || !draft.value) return
+    if (!confirmationChecked.value) {
+      actionError.value = '请先人工核对并勾选确认草稿步骤。'
+      return
+    }
+    if (draft.value.state !== 'DRAFT') {
+      actionError.value = '只有待确认（DRAFT）状态的草稿可以确认。'
+      return
+    }
+    const expectedReceipt = receipt.value
+    const identity = identityOf(draft.value)
+    const currentVersion = version
+    const epoch = draftEpoch
+    const current = () => !disposed && currentVersion === version
+      && receipt.value?.generationId === expectedReceipt.generationId
+      && receipt.value?.conversationId === expectedReceipt.conversationId
+      && receipt.value?.state === 'READY'
+      && draftEpoch === epoch && draft.value !== null && sameIdentity(identityOf(draft.value), identity)
+    actionError.value = ''
+    confirmBusy.value = true
+    controller = new AbortController()
+    try {
+      const view = await confirmAssistantGenerationDraft(options(), expectedReceipt.conversationId, expectedReceipt.generationId, identity)
+      if (!current()) return
+      if (context.user?.id !== view.confirmedBy) {
+        actionError.value = '确认回执身份不一致，已拒绝。'
+        return
+      }
+      draft.value = view
+      confirmationChecked.value = false
+      compiled.value = null
+      compiledFor = null
+      draftEpoch += 1
+    } catch (failure) {
+      if (!current()) return
+      actionError.value = failureMessage(failure, '草稿确认失败，结果未确认。')
+    } finally {
+      if (!disposed && currentVersion === version) { controller = null; confirmBusy.value = false }
+    }
+  }
+
+  /** 仅对已人工确认（CONFIRMED）的固定修订编译 Runner JSON；不触发执行/运行。 */
+  const compileDraft = async () => {
+    if (disposed || working.value) return
+    if (!receipt.value || receipt.value.state !== 'READY' || !draft.value) return
+    if (draft.value.state !== 'CONFIRMED') {
+      actionError.value = '只有已确认（CONFIRMED）的草稿可以生成 Runner JSON。'
+      return
+    }
+    const expectedReceipt = receipt.value
+    const identity = identityOf(draft.value)
+    const currentVersion = version
+    const epoch = draftEpoch
+    const current = () => !disposed && currentVersion === version
+      && receipt.value?.generationId === expectedReceipt.generationId
+      && receipt.value?.conversationId === expectedReceipt.conversationId
+      && receipt.value?.state === 'READY'
+      && draftEpoch === epoch && draft.value !== null && sameIdentity(identityOf(draft.value), identity)
+      && draft.value.state === 'CONFIRMED'
+    actionError.value = ''
+    compileBusy.value = true
+    controller = new AbortController()
+    try {
+      const script = await compileAssistantGenerationDraft(options(), expectedReceipt.conversationId, expectedReceipt.generationId, identity)
+      if (!current()) return
+      compiled.value = script
+      compiledFor = identity
+    } catch (failure) {
+      if (!current()) return
+      actionError.value = failureMessage(failure, 'Runner JSON 生成失败，结果未确认。')
+    } finally {
+      if (!disposed && currentVersion === version) { controller = null; compileBusy.value = false }
+    }
+  }
+
+  /** 下载当前已确认修订的 Runner JSON 预览；不执行、不调用任何运行端点。 */
+  const downloadCompiled = () => {
+    if (disposed || working.value || !compiled.value || !draft.value || !receipt.value || receipt.value.state !== 'READY') return
+    if (draft.value.state !== 'CONFIRMED' || !compiledFor || !sameIdentity(identityOf(draft.value), compiledFor)) return
+    const safeId = draft.value.spec.id.replace(/[^A-Za-z0-9._-]/g, '_')
+    const blob = new Blob([compiled.value.payloadJson], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `runner-${safeId}.json`
+      link.click()
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+
   return {
-    fields, receipt, busy, error, unknown, conflict, complete, contextError, canSubmit, submit, refresh, clearDisplay, resetContext
+    fields, receipt, busy, error, unknown, conflict, complete, contextError, canSubmit, submit, refresh, clearDisplay, resetContext,
+    draftBusy, confirmBusy, compileBusy, working, actionError, draft, compiled,
+    confirmationChecked, canConfirm, canCompile, loadDraft, confirmDraft, compileDraft, downloadCompiled
   }
 }
 
