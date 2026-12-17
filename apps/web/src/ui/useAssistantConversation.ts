@@ -10,6 +10,14 @@ export interface AssistantConversationContext {
   fetchImpl?: FetchLike
 }
 
+// A valid receipt shape does not make arbitrary upstream detail safe to display.
+const safeQueryRefusals = new Set([
+  '查询工具未配置，未派发',
+  '查询工具授权不可用，未派发',
+  '查询工具配置/回读失败，未派发',
+  '查询工具没有返回结构化结果，不能把模型文本当作查询事实'
+])
+
 export const useAssistantConversation = (context: AssistantConversationContext) => {
   const input = ref('')
   const pendingText = ref('')
@@ -33,9 +41,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
   let epoch = 0
   let disposed = false
   let controller = new AbortController()
-  watch(input, value => {
-    if (taskMode.value === 'QUERY_CASES' && value !== '查询登录相关测试用例') taskMode.value = null
-  }, { flush: 'sync' })
+
   const reset = () => {
     epoch += 1
     controller.abort()
@@ -50,7 +56,8 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
     receipt.value = result
     state.value = result.state
     unresolved.value = !['COMPLETED', 'FAILED'].includes(result.state)
-    input.value = ''
+    if (result.state === 'FAILED') taskMode.value = pending?.task ?? null
+    else input.value = ''
   }
   const submit = async () => {
     if (!pending || disposed) return
@@ -83,7 +90,10 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       if (value instanceof AssistantConversationRequestError && value.receipt) publishReceipt(value.receipt)
       else { state.value = 'UNKNOWN'; unresolved.value = true }
       if (state.value !== 'COMPLETED') error.value = state.value === 'FAILED'
-        ? '助手本轮处理失败，不代表业务执行结果。请核对消息后再继续。'
+        ? (payload.task === 'QUERY_CASES' && value instanceof AssistantConversationRequestError
+          && safeQueryRefusals.has(value.receipt?.detail ?? '')
+          ? value.receipt!.detail!
+          : '助手本轮处理失败，不代表业务执行结果。请核对消息后再继续。')
         : '请求结果未确认或服务不可用。请刷新消息核对，或重试原请求；不会自动重复提交。'
     } finally {
       if (active()) busy.value = false
@@ -132,7 +142,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
     controller = new AbortController()
     const generation = epoch
     const active = () => !disposed && generation === epoch
-    pending = null; pendingText.value = ''; receipt.value = null; taskMode.value = null
+    pending = null; pendingText.value = ''; input.value = ''; receipt.value = null; taskMode.value = null
     conversationId.value = ''; messages.value = []; historyOffset.value = 0
     unresolved.value = false; state.value = 'idle'; error.value = ''; historyReady.value = false; busy.value = true
     try {
@@ -151,7 +161,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
         if (['SUBMITTED', 'UNKNOWN'].includes(latestUser.state)) {
           unresolved.value = true
           pendingText.value = latestUser.text
-          if (latestUser.requestId) pending = { createId: '', requestId: latestUser.requestId, text: latestUser.text }
+          if (latestUser.requestId) pending = { createId: '', requestId: latestUser.requestId, text: latestUser.text, task: latestUser.taskMode }
           receipt.value = { conversationId: id, messageId: latestUser.messageId, turnId: latestUser.turnId!,
             state: latestUser.state, reconcileRequired: latestUser.state === 'UNKNOWN' }
         }
@@ -174,5 +184,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
     retry: async () => { if (!contextError.value && !busy.value && state.value === 'UNKNOWN') await submit() },
     loadConversation, historyReady,
     newConversation: () => { if (!busy.value && !unresolved.value) reset() },
-    queryCases: () => { if (!busy.value && !unresolved.value) { taskMode.value = 'QUERY_CASES'; input.value = '查询登录相关测试用例' } } }
+    selectPrompt: (text: string) => { if (!busy.value && !unresolved.value) { taskMode.value = null; input.value = text } },
+    clearTask: () => { if (!busy.value && !unresolved.value) { taskMode.value = null; if (input.value === '查询接口用例') input.value = '' } },
+    queryCases: () => { if (!busy.value && !unresolved.value) { taskMode.value = 'QUERY_CASES'; input.value = '查询接口用例' } } }
 }
