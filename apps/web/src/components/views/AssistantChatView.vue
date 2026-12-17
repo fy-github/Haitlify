@@ -3,6 +3,8 @@ import { computed, nextTick, ref } from 'vue'
 import type { AuthUser } from '../../domain/authRepository'
 import { createAssistantWorkspace, type AssistantWorkspace } from '../../ui/useAssistantWorkspace'
 
+import GenerationRequestForm from '../assistant/GenerationRequestForm.vue'
+
 const props = withDefaults(defineProps<{
   user?: AuthUser | null
   workspace?: AssistantWorkspace
@@ -14,6 +16,8 @@ const props = withDefaults(defineProps<{
 const workspace = props.workspace ?? createAssistantWorkspace({ getUser: () => props.user })
 const { projects, selectedProjectId, projectError, projectLoading, conversations, selectedConversationId, conversationError, conversationLoading, chat } = workspace
 const { input, pendingText, messages, state, busy, error, contextError, canSend, canRetry, unresolved, conversationId, hasOlder, taskMode } = chat
+const { generation, generationLocked, showGeneration } = workspace
+const toggleGeneration = () => { showGeneration.value = !showGeneration.value }
 type ParsedToolResult = { total: number; items: Array<{ caseId: string; libraryId: string; title: string; module: string; caseType: string }>; truncated: boolean; keyword: string; limit: number }
 const parseToolResult = (value: string): ParsedToolResult | null => {
   try {
@@ -80,13 +84,13 @@ const cancelQueryTask = async () => {
   <section class="assistant-chat" :class="`assistant-chat--${variant}`" aria-label="项目助手">
     <header class="chat-header">
       <div v-if="variant === 'page'"><span class="eyebrow">HAITLIFY · ASSISTANT</span><h1>项目助手</h1><p>围绕当前项目，把问题说清楚，一起推进下一步。</p></div>
-      <button :disabled="busy || unresolved" @click="chat.newConversation">新建对话</button>
+      <button :disabled="busy || unresolved || generationLocked || conversationLoading" @click="workspace.newConversation">新建对话</button>
     </header>
     <div class="context-bar">
       <label for="assistant-project">当前项目</label>
-      <select id="assistant-project" v-model="selectedProjectId" :disabled="busy || unresolved || projectLoading"><option value="">请选择项目</option><option v-for="item in projects" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select>
+      <select id="assistant-project" v-model="selectedProjectId" :disabled="busy || unresolved || projectLoading || generationLocked"><option value="">请选择项目</option><option v-for="item in projects" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select>
       <label for="assistant-conversation">历史对话</label>
-      <select id="assistant-conversation" data-testid="conversation-picker" v-model="selectedConversationId" :disabled="busy || unresolved || conversationLoading" @change="workspace.selectConversation(selectedConversationId)">
+      <select id="assistant-conversation" data-testid="conversation-picker" v-model="selectedConversationId" :disabled="busy || unresolved || conversationLoading || generationLocked" @change="workspace.selectConversation(selectedConversationId)">
         <option value="">{{ conversationLoading ? '正在读取历史…' : '选择历史对话' }}</option>
         <option v-for="item in conversations" :key="item.conversationId" :value="item.conversationId">{{ item.title || '未命名对话' }}</option>
       </select>
@@ -100,7 +104,7 @@ const cancelQueryTask = async () => {
       <div v-if="!messages.length && !pendingText" class="welcome">
         <span class="assistant-mark" aria-hidden="true">H</span><h2>从一个问题开始</h2>
         <p>描述你的目标、需求或遇到的问题。业务工具尚未全部接通，快捷任务只填入问题，不会直接执行操作。</p>
-        <div class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="chat.selectPrompt(item.text)">{{ item.label }}</button></div>
+        <div v-if="!showGeneration" class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="chat.selectPrompt(item.text)">{{ item.label }}</button></div>
       </div>
       <button v-if="hasOlder" :disabled="busy" @click="chat.loadOlder">加载更早消息</button>
       <article v-for="message in messages" :key="message.messageId" class="message" :class="{ 'message--user': message.role === 'USER' }">
@@ -117,14 +121,22 @@ const cancelQueryTask = async () => {
       </article>
       <article v-if="pendingText" class="message message--user"><strong>你</strong><p>{{ pendingText }}</p><small>本地请求 · 等待消息回读核对</small></article>
     </div>
-    <footer class="composer">
-      <p id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p>
+    <footer class="composer" :class="{ 'generation-mode': showGeneration }">
+      <button v-if="showGeneration" type="button" @click="toggleGeneration">返回对话</button>
+      <p v-else id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button v-if="canRetry" :disabled="busy" @click="chat.retry">重试原请求</button>
       <p v-if="contextError" class="context-hint" role="status">{{ contextError }}</p>
-      <form @submit.prevent="chat.send">
+      <GenerationRequestForm v-if="showGeneration" :form="generation" />
+      <form v-else @submit.prevent="chat.send">
         <label class="input-label" for="assistant-input">发送给项目助手</label>
-        <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite"><template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template><button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button></div>
+        <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite">
+          <template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template>
+          <button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button>
+          <button type="button" data-testid="generation-toggle" :disabled="!generationLocked && !generation.receipt.value && (busy || unresolved || !chat.historyReady.value || !!contextError)" @click="toggleGeneration">
+            {{ generationLocked || generation.receipt.value ? '查看生成请求' : '生成 Web 用例' }}
+          </button>
+        </div>
         <textarea id="assistant-input" ref="inputElement" v-model="input" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" placeholder="描述你的问题或希望达成的目标（最多 8000 字符）…" />
         <div class="composer-actions"><span>仅发送对话请求，操作结果需业务记录验证</span><button class="send" type="submit" :disabled="!canSend">发送</button></div>
       </form>
@@ -162,6 +174,10 @@ select { padding: 9px; min-width: 160px; max-width: 100%; }
 .tool-result li { margin: 5px 0; }
 .tool-result li small { margin-top: 2px; color: var(--text-secondary); }
 .composer { border-top: 1px solid var(--border-default); padding-top: 12px; }
+.generation-mode { display: flex; flex-direction: column; align-items: stretch; }
+.generation-mode > button { align-self: flex-start; flex-shrink: 0; }
+.assistant-chat--panel .generation-mode { min-height: 0; max-height: 60%; flex-shrink: 1; }
+.assistant-chat--panel .generation-mode .generation { min-height: 0; overflow-y: auto; }
 .composer > p { font-size: 12px; line-height: 1.6; }
 .error { color: var(--color-danger, #bd3947); overflow-wrap: anywhere; }
 .context-hint, .composer-actions span { color: var(--text-secondary); font-size: 12px; }

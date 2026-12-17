@@ -3,6 +3,7 @@ import type { AuthUser } from '../domain/authRepository'
 import { authedFetch, type FetchLike } from '../domain/http'
 import { listBackendProjects, type BackendProject } from '../domain/platformBackendRepository'
 import { useAssistantConversation } from './useAssistantConversation'
+import { useGenerationRequest } from './useGenerationRequest'
 import { listConversations, type AssistantConversationSummary } from '../domain/assistantConversationRepository'
 
 export interface AssistantWorkspaceOptions {
@@ -104,14 +105,38 @@ export function createAssistantWorkspace(options: AssistantWorkspaceOptions) {
     fetchImpl: options.fetchImpl
   })
 
+  // 侧栏和独立页面可能被重新挂载，受理键和回执必须与工作区同寿命。
+  const generation = useGenerationRequest({
+    get user() { return options.getUser() },
+    get project() { return project.value },
+    get conversationId() { return chat.conversationId.value },
+    get blocked() { return chat.busy.value || chat.unresolved.value || !chat.historyReady.value },
+    ensureConversation: chat.ensureConversation,
+    fetchImpl: options.fetchImpl
+  })
+  const showGeneration = ref(false)
+  const generationLocked = computed(() => generation.busy.value || generation.unknown.value)
+  const newConversation = () => {
+    if (chat.busy.value || chat.unresolved.value || generationLocked.value || conversationLoading.value) return
+    selectedConversationId.value = ''
+    generation.resetContext()
+    showGeneration.value = false
+    chat.newConversation()
+  }
   watch(() => [project.value?.id, project.value?.tenantId], loadConversations, { flush: 'sync' })
   const selectConversation = async (id: string) => {
-    if (chat.busy.value || chat.unresolved.value) return false
+    if (chat.busy.value || chat.unresolved.value || generationLocked.value) return false
+    if (!id) { newConversation(); return true }
+    if (id === chat.conversationId.value) return true
+    generation.resetContext()
+    showGeneration.value = false
     selectedConversationId.value = id
     return chat.loadConversation(id)
   }
 
   const reset = () => {
+    generation.resetContext()
+    showGeneration.value = false
     clearProjects()
     conversationController.abort()
     conversations.value = []
@@ -133,6 +158,8 @@ export function createAssistantWorkspace(options: AssistantWorkspaceOptions) {
     conversationError,
     conversationLoading,
     selectConversation,
+    newConversation,
+    generation, generationLocked, showGeneration,
     chat,
     reset
   }

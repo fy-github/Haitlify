@@ -107,6 +107,31 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
     pendingText.value = pending.text
     await submit()
   }
+  /**
+   * 复用现有建会话端点取得本人会话 id；同一 requestId 重放由服务端幂等返回既有会话。
+   * 只建会话，不发送任何消息轮：生成需求走会话级受理端点，不能借普通聊天入口。
+   */
+  const ensureConversation = async (requestId: string): Promise<string | null> => {
+    if (disposed || busy.value || unresolved.value || !historyReady.value || contextError.value
+      || !/^[A-Za-z0-9._-]{1,64}$/.test(requestId)) return null
+    if (conversationId.value) return conversationId.value
+    const generation = epoch
+    const active = () => !disposed && generation === epoch
+    busy.value = true
+    error.value = ''
+    try {
+      const result = await createConversation({ fetchImpl: context.fetchImpl, signal: controller.signal },
+        { projectId: context.projectId!, requestId })
+      if (!active()) return null
+      conversationId.value = result.conversationId
+      return conversationId.value
+    } catch {
+      if (active()) error.value = '对话建立失败，本轮未提交任何生成请求。'
+      return null
+    } finally {
+      if (active()) busy.value = false
+    }
+  }
   const readHistory = async (older = false) => {
     if (busy.value || disposed || !conversationId.value) return
     const generation = epoch
@@ -182,7 +207,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
     hasOlder: computed(() => historyOffset.value > 0), loadOlder: async () => { if (historyOffset.value > 0) await readHistory(true) },
     reset, canSend, canRetry: computed(() => !busy.value && state.value === 'UNKNOWN' && pending != null), send, refresh: () => readHistory(),
     retry: async () => { if (!contextError.value && !busy.value && state.value === 'UNKNOWN') await submit() },
-    loadConversation, historyReady,
+    loadConversation, historyReady, ensureConversation,
     newConversation: () => { if (!busy.value && !unresolved.value) reset() },
     selectPrompt: (text: string) => { if (!busy.value && !unresolved.value) { taskMode.value = null; input.value = text } },
     clearTask: () => { if (!busy.value && !unresolved.value) { taskMode.value = null; if (input.value === '查询接口用例') input.value = '' } },

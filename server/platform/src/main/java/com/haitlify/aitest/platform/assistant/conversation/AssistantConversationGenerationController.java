@@ -27,4 +27,10 @@ class AssistantConversationGenerationController {
                                                        @PathVariable String generationId) {
         return service.get(conversationId, generationId);
     }
+
+    @GetMapping
+    AssistantConversationGenerationService.Receipt getByRequestId(@PathVariable String conversationId,
+                                                                  @RequestParam String requestId) {
+        return service.getByRequestId(conversationId, requestId);
+    }
 }

@@ -117,6 +117,37 @@ class AssistantConversationGenerationHttpTest {
     }
 
     @Test
+    void requestKeyReadbackReturnsLiveReceiptWithoutCreatingAnything() throws Exception {
+        JsonNode original = accepted(conversation);
+        String requestId = original.path("requestId").asText();
+        String generationId = original.path("generationId").asText();
+        jdbc.update("update assistant_generations set state='UNKNOWN' where id=?", generationId);
+
+        JsonNode live = json.readTree(mvc.perform(get(uri(conversation)).param("requestId", requestId).with(user(owner)))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(live.path("generationId").asText()).isEqualTo(generationId);
+        assertThat(live.path("conversationId").asText()).isEqualTo(conversation);
+        assertThat(live.path("requestId").asText()).isEqualTo(requestId);
+        assertThat(live.path("state").asText()).isEqualTo("UNKNOWN");
+        assertThat(live.path("reconcileRequired").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_conversation_messages where conversation_id=?", Integer.class, conversation)).isZero();
+        assertThat(STUB.creates()).isZero();
+        assertThat(STUB.submits()).isZero();
+    }
+
+    @Test
+    void requestKeyReadbackDoesNotCrossConversationOrReturnUnknownKeys() throws Exception {
+        JsonNode original = accepted(conversation);
+        String second = createConversation(project);
+        mvc.perform(get(uri(second)).param("requestId", original.path("requestId").asText()).with(user(owner)))
+            .andExpect(status().isNotFound());
+        mvc.perform(get(uri(conversation)).param("requestId", "missing-request").with(user(owner)))
+            .andExpect(status().isNotFound());
+        mvc.perform(get(uri(conversation)).with(user(owner))).andExpect(status().isBadRequest());
+        mvc.perform(get(uri(conversation)).param("requestId", "").with(user(owner))).andExpect(status().isNotFound());
+    }
+
+    @Test
     void changedPayloadConflictsAndSameKeyInAnotherConversationIsIndependent() throws Exception {
         JsonNode original = accepted(conversation);
         for (String field : new String[]{"requirementRef", "requirementText", "targetUrl", "targetRevision"}) {
@@ -195,16 +226,21 @@ class AssistantConversationGenerationHttpTest {
 
     @Test
     void unknownAndOtherActorConversationsAreNotFoundEvenForSameProjectMember() throws Exception {
-        String id = accepted(conversation).path("generationId").asText();
+        JsonNode original = accepted(conversation);
+        String id = original.path("generationId").asText();
+        String requestId = original.path("requestId").asText();
         for (String name : new String[]{other, "admin"}) {
             mvc.perform(post(uri(conversation)).with(user(name).roles("ADMIN")).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(payload()))).andExpect(status().isNotFound());
             mvc.perform(get(uri(conversation) + "/" + id).with(user(name).roles("ADMIN"))).andExpect(status().isNotFound());
+            mvc.perform(get(uri(conversation)).param("requestId", requestId).with(user(name).roles("ADMIN"))).andExpect(status().isNotFound());
         }
         submit(UUID.randomUUID().toString(), payload()).andExpect(status().isNotFound());
         mvc.perform(get(uri(conversation) + "/" + UUID.randomUUID()).with(user(owner))).andExpect(status().isNotFound());
+        mvc.perform(get(uri(conversation)).param("requestId", "bad key").with(user(owner))).andExpect(status().isNotFound());
         mvc.perform(post(uri(conversation)).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(payload()))).andExpect(status().isUnauthorized());
         mvc.perform(get(uri(conversation) + "/" + id)).andExpect(status().isUnauthorized());
+        mvc.perform(get(uri(conversation)).param("requestId", requestId)).andExpect(status().isUnauthorized());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -232,6 +268,8 @@ class AssistantConversationGenerationHttpTest {
         submit(conversation, payload()).andExpect(status().is(code));
         var fresh = payload(); fresh.put("requestId", "new-request"); submit(conversation, fresh).andExpect(status().is(code));
         mvc.perform(get(uri(conversation) + "/" + id).with(user(owner).roles("ADMIN"))).andExpect(status().is(code));
+        mvc.perform(get(uri(conversation)).param("requestId", (String) payload().get("requestId"))
+            .with(user(owner).roles("ADMIN"))).andExpect(status().is(code));
         assertThat(jdbc.queryForObject("select count(*) from assistant_generations where actor_id=?", Integer.class, actor)).isEqualTo(1);
     }
 

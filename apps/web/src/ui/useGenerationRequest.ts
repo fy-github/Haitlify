@@ -1,0 +1,260 @@
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import type { AuthUser } from '../domain/authRepository'
+import type { FetchLike } from '../domain/http'
+import type { BackendProject } from '../domain/platformBackendRepository'
+import {
+  AssistantGenerationRequestError,
+  getAssistantGenerationRequest,
+  getAssistantGenerationRequestByRequestId,
+  submitAssistantGenerationRequest,
+  type AssistantGenerationReceipt,
+  type AssistantGenerationRequest
+} from '../domain/assistantGenerationRequestRepository'
+
+export interface GenerationRequestContext {
+  user?: AuthUser | null
+  project?: BackendProject | null
+  conversationId?: string
+  blocked?: boolean
+  /** 复用既有建会话端点；返回 null 表示会话没建起来，此时不得提交受理。 */
+  ensureConversation(requestId: string): Promise<string | null>
+  fetchImpl?: FetchLike
+}
+
+/**
+ * 会话级生成受理（仅受理，不派发、不产生聊天轮次、不生成草稿）。
+ *
+ * 失败纪律：只有「只读回读证实未被受理」才允许用同一请求标识显式重试；
+ * 回读失败或返回 UNKNOWN 一律锁住并保留标识，绝不自动重投。
+ */
+export function useGenerationRequest(context: GenerationRequestContext) {
+  const fields = reactive({ requirementRef: '', requirementText: '', targetUrl: '', targetRevision: '' })
+  const receipt = ref<AssistantGenerationReceipt | null>(null)
+  const busy = ref(false)
+  const error = ref('')
+  const unknown = ref(false)
+  let pendingRequestId: string | null = null
+  /** 建会话用的稳定 requestId（重试时复用，服务端幂等返回同一会话）。 */
+  let pendingCreateKey: string | null = null
+  /** 本次受理实际使用的会话 id（可能是刚建好的，也可能来自工作区当前会话）。 */
+  let boundConversationId: string | null = null
+  let version = 0
+  let disposed = false
+  let controller: AbortController | null = null
+  let creatingVersion: number | null = null
+  const conflict = ref(false)
+  let restoringFields = false
+  let submittedFields: typeof fields | null = null
+  const ensure = context.ensureConversation
+  const currentConversation = () => context.conversationId
+
+  const positiveId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+  const contextError = computed(() => {
+    if (!context.user?.username?.trim() || !positiveId(context.user.id)) return '认证上下文缺失，禁止提交需求。'
+    if (!positiveId(context.project?.id) || !positiveId(context.project?.tenantId)) return '请选择具有有效租户信息的项目；上下文缺失时禁止提交需求。'
+    return ''
+  })
+  const complete = computed(() => {
+    const limits = { requirementRef: 512, requirementText: 65536, targetUrl: 2048, targetRevision: 128 }
+    if (!Object.entries(fields).every(([key, value]) => value.trim().length > 0 && value.length <= limits[key as keyof typeof limits])) return false
+    try {
+      const url = new URL(fields.targetUrl)
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+    } catch { return false }
+  })
+  // POST 重放的是受理快照，不是实时进度。按钮和原生表单提交共用此判定。
+  const canSubmit = computed(() => !receipt.value && !busy.value && !unknown.value && !conflict.value
+    && !context.blocked && !contextError.value && complete.value)
+
+  const resetDisplay = () => {
+    version += 1
+    controller?.abort()
+    controller = null
+    receipt.value = null
+    error.value = ''
+    busy.value = false
+    unknown.value = false
+    submittedFields = null
+    creatingVersion = null
+  }
+  const clearDisplay = () => {
+    if (busy.value || unknown.value || conflict.value) return
+    if (receipt.value) pendingRequestId = null
+    resetDisplay()
+  }
+  // 改输入或切上下文都作废本次受理显示与请求标识：迟到的响应不能再落到新上下文里。
+  const invalidate = () => {
+    resetDisplay()
+    conflict.value = false
+    pendingRequestId = null
+    pendingCreateKey = null
+    boundConversationId = null
+  }
+  watch(fields, () => {
+    if (restoringFields) return
+    if ((busy.value || unknown.value) && submittedFields) {
+      restoringFields = true
+      Object.assign(fields, submittedFields)
+      restoringFields = false
+      return
+    }
+    invalidate()
+  }, { flush: 'sync' })
+  const resetContext = () => {
+    invalidate()
+    Object.assign(fields, { requirementRef: '', requirementText: '', targetUrl: '', targetRevision: '' })
+  }
+  watch([() => context.user?.id, () => context.user?.username, () => context.project?.id,
+    () => context.project?.tenantId], resetContext, { flush: 'sync' })
+  watch(currentConversation, (next, previous) => {
+    if (!previous && next && creatingVersion === version) return
+    resetContext()
+  }, { flush: 'sync' })
+  onScopeDispose(() => { disposed = true; invalidate() })
+
+  const options = () => ({ fetchImpl: context.fetchImpl, signal: controller?.signal })
+
+  /** 只读回读：证实「已受理」→ 采用；证实「不存在」→ 可重试；其余一律未知。 */
+  const reconcile = async (conversationId: string, requestId: string):
+    Promise<{ proven: boolean; receipt: AssistantGenerationReceipt | null }> => {
+    try {
+      const result = await getAssistantGenerationRequestByRequestId(options(), conversationId, requestId)
+      return result.targetRevision === fields.targetRevision
+        ? { proven: true, receipt: result } : { proven: false, receipt: null }
+    } catch (failure) {
+      if (failure instanceof AssistantGenerationRequestError && failure.status === 404) return { proven: true, receipt: null }
+      return { proven: false, receipt: null }
+    }
+  }
+
+  const submit = async () => {
+    if (disposed || !canSubmit.value) return
+    const currentVersion = version
+    const current = () => !disposed && currentVersion === version
+    submittedFields = { ...fields }
+    busy.value = true
+    error.value = ''
+    controller = new AbortController()
+    try {
+      let conversationId = boundConversationId ?? currentConversation() ?? ''
+      if (!conversationId) {
+        const conversationKey = pendingCreateKey ??= `gen-conv-${crypto.randomUUID()}`
+        creatingVersion = currentVersion
+        try {
+          conversationId = await ensure(conversationKey) ?? ''
+        } catch {
+          conversationId = ''
+        } finally {
+          if (current()) creatingVersion = null
+        }
+        if (!conversationId) {
+          if (current()) error.value = '对话建立失败，未提交生成请求。'
+          return
+        }
+        if (!current()) return
+        if (context.blocked || (currentConversation() && currentConversation() !== conversationId)) {
+          resetContext()
+          return
+        }
+        boundConversationId = conversationId
+      }
+      const requestKey = pendingRequestId ??= crypto.randomUUID()
+      const request: AssistantGenerationRequest = {
+        requestId: requestKey, taskType: 'web_case_generation',
+        requirementRef: fields.requirementRef, requirementText: fields.requirementText,
+        targetUrl: fields.targetUrl, targetRevision: fields.targetRevision
+      }
+      try {
+        const result = await submitAssistantGenerationRequest(options(), conversationId, request)
+        if (current()) { receipt.value = result; unknown.value = false }
+        return
+      } catch (failure) {
+        if (!current()) return
+        const status = failure instanceof AssistantGenerationRequestError ? failure.status : undefined
+        if (status === 401 || status === 403) {
+          // 鉴权拒绝不是「可能已受理」：不建会话也不会有受理记录，直接给出确定性提示。
+          error.value = status === 401
+            ? '登录状态失效，请重新登录；本次未受理。'
+            : '无权提交该项目的生成请求；本次未受理。'
+          return
+        }
+        // 冲突键指向不同内容，不能将该键的回执认作本次提交。
+        if (status === 409) {
+          conflict.value = true
+          error.value = '该请求标识已被不同内容占用，请修改输入后重新提交。'
+          return
+        }
+        // 传输失败/5xx 都可能已经受理：先只读回读，再决定能不能重试。
+        const check = await reconcile(conversationId, requestKey)
+        if (!current()) return
+        if (check.receipt) { receipt.value = check.receipt; unknown.value = false; return }
+        if (check.proven) {
+          error.value = status === 400
+            ? '请检查需求字段及目标 URL；目标地址还需满足服务端安全策略。本次未受理。'
+            : '暂未查到受理记录；可核对后用同一请求标识重试。'
+          return
+        }
+        unknown.value = true
+        error.value = status
+          ? `受理结果未确认（HTTP ${status}）。保留本次请求标识，请先回读核对，不会自动重投。`
+          : '需求受理未确认，可能已在服务端受理。保留本次请求标识并先回读核对，不会自动重复提交。'
+      }
+    } catch {
+      if (current()) {
+        unknown.value = !!pendingRequestId
+        error.value = unknown.value ? '受理流程中断，结果未确认，请先回读核对。' : '无法创建请求标识，未提交。请检查浏览器安全环境。'
+      }
+    } finally {
+      if (current()) {
+        busy.value = false
+        controller = null
+        if (!unknown.value) submittedFields = null
+      }
+    }
+  }
+
+  /** 已知任务只读实时状态；受理结果不明时才按原请求键核对。 */
+  const refresh = async () => {
+    const known = receipt.value
+    if (disposed || busy.value || (!known && !unknown.value) || !pendingRequestId) return
+    const currentVersion = version
+    const current = () => !disposed && currentVersion === version
+    const conversationId = boundConversationId ?? currentConversation() ?? ''
+    if (!conversationId) return
+    controller = new AbortController()
+    submittedFields = { ...fields }
+    busy.value = true
+    try {
+      if (known) {
+        const result = await getAssistantGenerationRequest(options(), conversationId, known.generationId)
+        if (!current()) return
+        if (result.requestId !== known.requestId || result.targetRevision !== known.targetRevision) {
+          error.value = '进度刷新失败：回执与原请求不一致，保留上次状态。'
+          return
+        }
+        receipt.value = result
+        error.value = ''
+        return
+      }
+      const check = await reconcile(conversationId, pendingRequestId)
+      if (!current()) return
+      if (check.receipt) { receipt.value = check.receipt; unknown.value = false; error.value = '' }
+      else if (check.proven) { unknown.value = false; error.value = '暂未查到受理记录；可核对后用同一请求标识重试。' }
+      else error.value = '回读失败，结果仍未确认；不改动请求标识。'
+    } catch {
+      if (current()) error.value = '进度刷新失败，保留上次状态。'
+    } finally {
+      if (current()) {
+        controller = null
+        busy.value = false
+        if (!unknown.value) submittedFields = null
+      }
+    }
+  }
+
+  return {
+    fields, receipt, busy, error, unknown, conflict, complete, contextError, canSubmit, submit, refresh, clearDisplay, resetContext
+  }
+}
+
+export type GenerationRequestForm = ReturnType<typeof useGenerationRequest>
