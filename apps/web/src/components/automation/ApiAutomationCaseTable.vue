@@ -138,7 +138,7 @@ const resultStatus = (testCase: SavedAutomationCase): AutomationRunStatus | 'pen
   --el-table-row-hover-bg-color: #effaf6;
 }
 .case-table :deep(th.el-table__cell) { background: #f5f8f9; color: #526171; font-size: 12px; font-weight: 500; }
-.case-table :deep(td.el-table__cell) { height: 48px; font-size: 13px; color: #455363; }
+.case-table :deep(td.el-table__cell) { height: 44px; padding-block: 5px; font-size: 13px; color: #455363; }
 .case-table :deep(td.execution-name .cell) { font-size: 14px; font-weight: 500; color: #162f32; overflow-wrap: anywhere; }
 .case-table .table-actions { padding: 0; gap: 5px; justify-content: space-between; flex-wrap: wrap; }
 .case-table .table-actions :deep(.el-button) { margin: 0; padding-inline: 4px; font-size: 12px; }

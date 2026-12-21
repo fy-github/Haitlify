@@ -9,6 +9,21 @@ describe('WebSessionPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('expands in the runtime drawer without opening a second dialog', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ sessions: [] })))
+    vi.stubGlobal('fetch', fetch)
+    const wrapper = mount(WebSessionPanel, { props: { inline: true, visible: false }, global: { plugins: [ElementPlus] } })
+    expect(fetch).not.toHaveBeenCalled()
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'ElDialog' }).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="web-session-count"]').text()).toContain('活跃会话 0 个')
+    expect(wrapper.find('[data-testid="web-session-empty"]').exists()).toBe(false)
+    await wrapper.setProps({ visible: false })
+    expect(wrapper.find('[data-testid="web-session-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('does not claim zero active sessions before the first response', async () => {
     let resolve!: (response: Response) => void
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((done) => { resolve = done })))

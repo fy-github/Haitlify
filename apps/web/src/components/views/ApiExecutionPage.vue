@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import '../automation/execution-controls.css'
 import { ref, toRefs } from 'vue'
 import type { ApiExecutionPageModel } from '../../ui/apiExecutionPageModel'
-import { Bug, FileText, Download, Play, Settings, Trash2 } from '@lucide/vue'
+import { Bug, FileText, Download, Play, Settings, SlidersHorizontal, Trash2 } from '@lucide/vue'
 import ApiRunMonitorView from '../../components/automation/ApiRunMonitorView.vue'
 import ResponsiveDrawer from '../../components/shell/ResponsiveDrawer.vue'
 import ApiAutomationCaseTable from '../../components/automation/ApiAutomationCaseTable.vue'
@@ -36,7 +37,7 @@ defineExpose({
           </div>
           <div class="toolbar">
             <el-button :disabled="!canEdit" @click="openEnvironmentManagement('api')">
-              <Settings :size="14" />
+              <SlidersHorizontal :size="14" />
               环境配置
             </el-button>
             <el-button @click="automationConfigVisible = true">
@@ -86,21 +87,18 @@ defineExpose({
 
             <div class="case-panel automation-panel">
               <div class="panel-head stacked automation-panel-head">
-                <div class="automation-panel-title-row">
-                  <strong>接口自动化用例</strong>
-                </div>
                 <div class="automation-control-row">
                   <div class="case-filters compact-toolbar automation-filter-row" data-kind="api">
                     <div class="filter-fields">
-                      <el-select v-model="automationFilter.project" placeholder="项目" @change="switchAutomationProject">
+                      <el-select popper-class="execution-options" v-model="automationFilter.project" placeholder="项目" @change="switchAutomationProject">
                         <el-option label="全部项目" value="ALL" />
                         <el-option v-for="project in automationProjects" :key="project.value" :label="project.value" :value="project.value" />
                       </el-select>
-                      <el-select v-model="automationFilter.module" placeholder="模块">
+                      <el-select popper-class="execution-options" v-model="automationFilter.module" placeholder="模块">
                         <el-option label="全部模块" value="ALL" />
                         <el-option v-for="module in automationModules" :key="module.value" :label="module.value" :value="module.value" />
                       </el-select>
-                      <el-select v-model="automationFilter.method" placeholder="方法">
+                      <el-select popper-class="execution-options" v-model="automationFilter.method" placeholder="方法">
                         <el-option label="全部方法" value="ALL" />
                         <el-option v-for="method in automationMethods" :key="method" :label="method" :value="method" />
                       </el-select>
@@ -187,8 +185,8 @@ defineExpose({
           v-model="automationConfigVisible"
           class="studio-responsive-drawer automation-config-drawer"
           title="API 运行配置"
-          description="配置修改后立即生效，关闭抽屉即可返回列表。"
-          size="min(92vw, 920px)"
+          description="修改后立即生效"
+          size="min(92vw, 740px)"
         >
           <div class="automation-config-drawer__content">
             <div class="automation-config-drawer__grid">
@@ -198,6 +196,7 @@ defineExpose({
                   <el-select
                     :model-value="executionEnvironmentLibrary.activeEnvironmentId"
                     class="environment-select"
+                    popper-class="execution-options"
                     @change="(value: string) => selectExecutionEnvironment(value, 'api')"
                   >
                     <el-option
@@ -284,7 +283,7 @@ defineExpose({
 <style scoped>
 /* 执行模块统一页头：与 Web / 环境配置共享同一标题、副标题、留白与控件语言（仅本页作用域） */
 :global(.workbench__pane--api:has(> .automation-topbar)) {
-  background: var(--surface-page, #f2f7f5);
+  background: #f7f8fa;
 }
 
 .automation-topbar {
@@ -292,7 +291,7 @@ defineExpose({
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 20px 24px 14px;
+  padding: 16px 24px 12px;
   border-bottom: 0;
   background: transparent;
 }
@@ -347,8 +346,8 @@ defineExpose({
 
 /* 工作区：去掉旧浅绿渐变叠层，统一浅色画布 + 24px 留白 */
 .automation-workspace {
-  padding: 0 24px 24px;
-  gap: 14px;
+  padding: 0 24px 16px;
+  gap: 12px;
   background: transparent;
 }
 
@@ -365,8 +364,8 @@ defineExpose({
 
 .automation-metrics .metric-card {
   min-height: 0;
-  gap: 3px;
-  padding: 14px 20px;
+  gap: 2px;
+  padding: 10px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -385,7 +384,7 @@ defineExpose({
 
 .automation-metrics .metric-card strong {
   color: #1c3434;
-  font-size: 24px;
+  font-size: 22px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.2;
@@ -399,19 +398,11 @@ defineExpose({
 }
 
 .automation-panel .automation-panel-head {
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 10px 14px;
   background: #fff;
   border-bottom: 1px solid #eef3f1;
 }
-
-.automation-panel-title-row strong {
-  color: #222936;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
 
 .automation-panel .automation-control-row {
   gap: 10px 14px;
@@ -432,12 +423,12 @@ defineExpose({
 
 .automation-panel .automation-filter-row .filter-fields :deep(.el-select__wrapper.is-focused),
 .automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--brand-primary) inset, 0 0 0 3px var(--brand-primary-focus);
+  box-shadow: 0 0 0 1px #559b88 inset;
 }
 
 .automation-panel .automation-filter-row .filter-fields :deep(.el-select__selected-item),
 .automation-panel .automation-filter-row .filter-fields :deep(.el-input__inner) {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.2;
 }
 
@@ -529,7 +520,7 @@ defineExpose({
   }
 
   .automation-panel .automation-panel-head {
-    padding: 12px 14px;
+    padding: 10px 12px;
   }
 }
 
@@ -562,6 +553,12 @@ defineExpose({
     justify-content: flex-start;
   }
 
+  .automation-topbar .toolbar .el-button:not(.is-link):not(.is-text) {
+    min-height: 38px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+
   .automation-topbar .toolbar .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
     order: 3;
     flex: 1 1 100%;
@@ -571,6 +568,24 @@ defineExpose({
   .automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper) {
     min-height: 38px;
   }
-}
 
+  .automation-panel .automation-control-row { flex-direction: column; gap: 6px; align-items: stretch; }
+  .automation-panel .automation-control-row .automation-filter-row { flex: none; width: 100%; min-width: 0; }
+  .automation-panel .automation-control-row .automation-panel-actions { flex: none; }
+  .automation-panel .automation-control-row .automation-panel-actions .action-cluster-danger { margin-left: auto; }
+}
+@media (min-width: 375px) and (max-width: 640px) {
+  .automation-topbar .toolbar .el-button:not(.el-button--primary) {
+    flex: 1 0 calc(25% - 6px);
+    min-width: 0;
+  }
+  .automation-topbar .toolbar .api-preparation-monitor-entry { order: 2; flex-basis: 100%; }
+  .automation-panel .automation-control-row .automation-filter-row .filter-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .automation-panel .filter-fields :deep(.el-input) { grid-column: 1 / -1; }
+  .automation-panel .filter-fields :deep(.el-select__wrapper) { padding-inline: 7px; min-height: 38px; }
+  .automation-panel .filter-fields :deep(.el-select__selected-item) { font-size: 12px; }
+}
 </style>

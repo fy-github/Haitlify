@@ -27,7 +27,7 @@ describe('Automation execution layout', () => {
       apiPageSource.includes('class="automation-config-drawer__grid"') &&
       apiPageSource.includes('class="execution-control-group execution-control-group-env"') &&
       apiPageSource.includes('class="automation-run-summary execution-summary-block"') &&
-      apiPageSource.includes('description="配置修改后立即生效，关闭抽屉即可返回列表。"')
+      apiPageSource.includes('description="修改后立即生效"')
 
     expect(hasExecutionLayout).toBe(true)
   })

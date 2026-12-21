@@ -436,7 +436,8 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
 
     const drawer = wrapper.get('[data-testid="web-runtime-drawer"]')
     expect(drawer.text()).toContain('Web 运行配置')
-    expect(drawer.text()).toContain('环境、浏览器与登录 / Session 统一管理。')
+    expect(drawer.findAll('[aria-label="只读"]')).toHaveLength(2)
+    expect(drawer.text()).toContain('应用后仅对后续执行生效')
     expect(drawer.find('[aria-label="Web 执行环境"]').exists()).toBe(true)
     expect(drawer.find('[aria-label="浏览器选择"]').exists()).toBe(true)
     expect(drawer.find('[data-testid="loop-input"]').exists()).toBe(true)

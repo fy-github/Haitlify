@@ -106,14 +106,14 @@ describe('execution module pages share one visual language', () => {
   })
 
   it('shares a calm canvas, 12px panels and flat cards across the three pages', () => {
-    expect(api).toContain('background: var(--surface-page, #f2f7f5)')
-    expect(webDesign).toContain('background: var(--surface-page, #f2f7f5)')
+    expect(api).toContain('background: #f7f8fa')
+    expect(webDesign).toContain('background: #f7f8fa')
     expect(env).toContain('background: var(--surface-page, #f2f7f5)')
 
     expect(rule(api, '.automation-panel')).toContain('border-radius: 12px')
     expect(rule(api, '.automation-metrics')).toContain('border-radius: 12px')
-    expect(rule(api, '.automation-topbar')).toMatch(/padding:\s*20px 24px 14px/)
-    expect(webDesign).toMatch(/\.web-automation-workspace\[data-testid="web-automation-workspace"\]\s*\{[^}]*padding:\s*20px 24px 24px/s)
+    expect(rule(api, '.automation-topbar')).toMatch(/padding:\s*16px 24px 12px/)
+    expect(webDesign).toMatch(/\.web-automation-workspace\[data-testid="web-automation-workspace"\]\s*\{[^}]*padding:\s*16px 24px/s)
     expect(rule(webDesign, '.web-automation-workspace .web-automation-case-table')).toContain('border-radius: 12px')
     expect(rule(env, '.environment-page')).toMatch(/padding:\s*20px 24px 24px/)
     expect(rule(env, '.environment-page__directory')).toContain('border-radius: 12px')

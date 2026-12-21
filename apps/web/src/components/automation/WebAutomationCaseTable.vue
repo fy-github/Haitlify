@@ -60,7 +60,7 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
   <section class="web-automation-case-table" data-testid="web-automation-case-table">
     <header class="web-automation-case-table__toolbar" data-testid="web-case-table-toolbar">
       <div class="web-automation-case-table__filters" data-testid="web-case-table-filters">
-        <el-select :model-value="project" aria-label="Web 自动化项目" popper-class="web-automation-popper" @update:model-value="emit('updateProject', $event)">
+        <el-select :model-value="project" aria-label="Web 自动化项目" popper-class="execution-options" @update:model-value="emit('updateProject', $event)">
           <el-option
             v-for="option in projects"
             :key="option.value"
@@ -68,7 +68,7 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
             :label="option.label"
           />
         </el-select>
-        <el-select :model-value="module" aria-label="Web 自动化模块" popper-class="web-automation-popper" @update:model-value="emit('updateModule', $event)">
+        <el-select :model-value="module" aria-label="Web 自动化模块" popper-class="execution-options" @update:model-value="emit('updateModule', $event)">
           <el-option
             v-for="option in modules"
             :key="option.value"
@@ -76,7 +76,7 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
             :label="option.label"
           />
         </el-select>
-        <el-select ref="statusSelect" :model-value="status" aria-label="Web 用例状态" popper-class="web-automation-popper" @update:model-value="emit('updateStatus', $event)">
+        <el-select ref="statusSelect" :model-value="status" aria-label="Web 用例状态" popper-class="execution-options" @update:model-value="emit('updateStatus', $event)">
           <el-option label="全部状态" value="ALL" /><el-option label="未执行" value="pending" /><el-option label="通过" value="passed" /><el-option label="失败" value="failed" /><el-option label="错误" value="error" />
         </el-select>
         <el-input
@@ -146,10 +146,10 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
   border-radius: 12px;
   box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
 }
-.web-automation-case-table__toolbar { display: flex; min-height: 58px; flex-wrap: wrap; align-items: center; gap: 8px 10px; overflow: visible; padding: 12px 14px; background: #fff; border-bottom: 1px solid #eef3f1; font-size: 12px; }
+.web-automation-case-table__toolbar { display: flex; min-height: 54px; flex-wrap: wrap; align-items: center; gap: 8px 10px; overflow: visible; padding: 10px 14px; background: #fff; border-bottom: 1px solid #eef3f1; font-size: 12px; }
 .web-automation-case-table__filters { display: grid; flex: 1 1 520px; min-width: min(100%, 360px); max-width: 760px; grid-template-columns: 120px 120px 120px minmax(170px, 1fr); gap: 7px; }
 .web-automation-case-table__filters :deep(.el-select__wrapper), .web-automation-case-table__filters :deep(.el-input__wrapper) { min-height: 34px; padding-inline: 10px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px #e2eeea inset; }
-.web-automation-case-table__filters :deep(.el-select__selected-item), .web-automation-case-table__filters :deep(.el-input__inner) { font-size: 12px; line-height: 1.2; }
+.web-automation-case-table__filters :deep(.el-select__selected-item), .web-automation-case-table__filters :deep(.el-input__inner) { font-size: 13px; line-height: 1.2; }
 .web-automation-case-table__keyword :deep(.el-input__wrapper.is-focus),
 .web-automation-case-table__keyword :deep(.el-input__wrapper:hover) {
   box-shadow:
@@ -163,18 +163,18 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
 .web-automation-case-table__commands button { flex: 0 0 auto; }
 .web-automation-case-table__commands button:not(:disabled):hover, .web-automation-case-table__commands button:not(:disabled):focus-visible, .web-automation-case-table__empty button:not(.is-primary):hover { color: #3f5a50; background: #f4f7f6; border-color: #e5ece8; box-shadow: none; filter: brightness(0.96); }
 .web-automation-case-table__commands button:disabled { color: var(--text-placeholder); cursor: not-allowed; }
-.web-automation-case-table__empty { display: grid; place-items: center; min-height: 180px; margin: 12px; background: linear-gradient(180deg, rgba(249, 253, 251, 0.84), rgba(255, 255, 255, 0.98)); border: 1px dashed rgba(163, 213, 206, 0.82); border-radius: var(--radius-lg); }
-.web-automation-case-table__empty-card { display: grid; justify-items: center; gap: 8px; max-width: 340px; padding: 20px 22px; text-align: center; background: rgba(255, 255, 255, 0.82); border: 1px solid rgba(214, 228, 224, 0.76); border-radius: var(--radius-lg); box-shadow: var(--shadow-soft); }
+.web-automation-case-table__empty { display: grid; place-items: center; min-height: 180px; margin: 0; background: #fff; border: 0; border-radius: var(--radius-lg); }
+.web-automation-case-table__empty-card { display: grid; justify-items: center; gap: 8px; max-width: 340px; padding: 20px 22px; text-align: center; background: transparent; border: 0; border-radius: var(--radius-lg); box-shadow: none; }
 .web-automation-case-table__empty-card strong { color: var(--text-primary); font-size: var(--font-size-sm); font-weight: 600; line-height: 1.45; }
 .web-automation-case-table__empty-card span { color: var(--text-secondary); font-size: var(--font-size-xs); line-height: 1.55; }
-.web-automation-case-table__empty button.is-primary { color: var(--text-inverse); background: linear-gradient(180deg, var(--brand-primary), var(--brand-primary-active)); border-color: var(--brand-primary); box-shadow: 0 10px 22px rgba(15, 118, 110, 0.18); }
-.web-automation-case-table__scroll { min-width: 0; min-height: 0; margin: 0 12px 12px; overflow: auto; background: var(--surface-raised); border: 1px solid rgba(210, 226, 221, 0.86); border-radius: var(--radius-lg); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset; }
+.web-automation-case-table__empty button.is-primary { color: var(--text-inverse); background: var(--brand-primary); border-color: var(--brand-primary); box-shadow: none; }
+.web-automation-case-table__scroll { min-width: 0; min-height: 0; margin: 0; overflow: auto; background: var(--surface-raised); border: 0; border-radius: 0; box-shadow: none; }
 table { width: 100%; min-width: 872px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-sm); }
-th, td { padding: 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid rgba(223, 234, 231, 0.9); }
-th { color: var(--text-secondary); font-size: 12px; font-weight: 500; position: sticky; top: 0; z-index: 1; background: #f5f8f9; }
+th, td { padding: 7px 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid rgba(223, 234, 231, 0.9); }
+th { height: 38px; color: var(--text-secondary); font-size: 12px; font-weight: 500; position: sticky; top: 0; z-index: 1; background: #f5f8f9; }
 th:first-child { width: 58px; } th:nth-child(2) { width: auto; } th:nth-child(3) { width: 212px; } th:nth-child(4) { width: 138px; } th:nth-child(5) { width: 110px; } th:last-child { width: 116px; }
 tbody tr:hover { background: #f4faf8; }
-tbody tr.selected { background: #eaf8f2; }
+tbody tr.selected { background: #f6faf9; }
 td .case-name {
   font-size: 14px;
   color: #162f32;
@@ -213,8 +213,8 @@ input[type='checkbox']::after {
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 input[type='checkbox']:hover { border-color: var(--brand-primary); box-shadow: 0 0 0 3px var(--brand-primary-subtle); }
-input[type='checkbox']:checked { background: var(--brand-primary); border-color: var(--brand-primary); }
-input[type='checkbox']:checked::after { transform: rotate(45deg) scale(1); }
+input[type='checkbox']:checked { background: #f2faf7; border-color: #7eb4a6; }
+input[type='checkbox']:checked::after { border-color: #19755f; transform: rotate(45deg) scale(1); }
 button:focus-visible, input[type='checkbox']:focus-visible { outline: 3px solid var(--brand-primary-focus); outline-offset: 2px; }
 @container (max-width: 840px) { .web-automation-case-table__toolbar { align-items: stretch; } .web-automation-case-table__filters { flex-basis: 100%; grid-template-columns: 120px 120px minmax(120px, 1fr); } .web-automation-case-table__filters :deep(.web-automation-case-table__keyword) { grid-column: 1 / -1; } }
 @container (max-width: 620px) { .web-automation-case-table__filters { grid-template-columns: 1fr; } .web-automation-case-table__filters :deep(.el-input) { grid-column: 1 / -1; } }
@@ -230,5 +230,16 @@ button:focus-visible, input[type='checkbox']:focus-visible { outline: 3px solid 
     width: 100%;
     min-width: 0;
   }
+}
+@media (min-width: 375px) and (max-width: 640px) {
+  .web-automation-case-table__filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .web-automation-case-table__filters :deep(.el-select) { grid-column: auto; }
+  .web-automation-case-table__filters :deep(.el-select__wrapper) { padding-inline: 7px; min-height: 38px; }
+  .web-automation-case-table__filters :deep(.el-select__selected-item) { font-size: 12px; }
+  .web-automation-case-table__commands button { min-height: 36px; font-size: 12px; }
+  .web-automation-case-table__actions button { width: 32px; height: 36px; }
 }
 </style>

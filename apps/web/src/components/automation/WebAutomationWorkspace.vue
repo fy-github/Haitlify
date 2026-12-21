@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { LockKeyhole, X } from '@lucide/vue'
 import './web-execution-design.css'
 import type { WebAutomationRunStatus } from '../../domain/webAutomation'
 import type { SavedWebAutomationRunCase } from '../../domain/webAutomationRepository'
@@ -187,6 +188,7 @@ const onLoopValidity = (valid: boolean) => {
 // 关闭（含 Esc / 点遮罩）即丢弃未应用草稿，并回到已应用的配置。
 watch(runtimeConfigVisible, (visible) => {
   if (visible) return
+  sessionPanelVisible.value = false
   Object.assign(runtimeDraft, runtimeApplied)
   runtimeError.value = ''
   runtimeLoopInvalid.value = false
@@ -316,6 +318,7 @@ defineExpose({
           v-model="suiteSelection"
           size="small"
           class="web-automation-workspace__suite-select"
+          popper-class="execution-options"
           placeholder="回归套件"
           data-testid="web-run-suite-select"
           @change="(name: string) => name && emit('applySuite', name)"
@@ -393,24 +396,17 @@ defineExpose({
       >
         <div class="web-ed-drawer__inner" data-testid="web-runtime-drawer">
           <header class="web-ed-drawer__head">
-            <div>
-              <h2 class="web-ed-drawer__title">Web 运行配置</h2>
-              <p class="web-ed-drawer__sub">环境、浏览器与登录 / Session 统一管理。</p>
-            </div>
+            <h2 class="web-ed-drawer__title">Web 运行配置</h2>
             <button
               type="button"
               class="web-ed-drawer__close"
               data-testid="close-web-runtime-drawer"
               aria-label="关闭运行配置"
               @click="runtimeConfigVisible = false"
-            >×</button>
+            ><X :size="18" aria-hidden="true" /></button>
           </header>
 
           <div class="web-ed-drawer__body">
-            <p class="web-ed-drawer__note">
-              修改只有点击「应用配置」后才用于下一次执行。关闭或 Esc 放弃未应用的修改，不改变已启动任务的快照。
-            </p>
-
             <WebRunPreparationBar
               v-if="runtimeConfigVisible"
               :environment-id="runtimeDraft.environmentId"
@@ -425,18 +421,17 @@ defineExpose({
             />
 
             <section class="web-ed-drawer__section">
-              <h3>环境地址 · 只读</h3>
+              <h3>环境地址 <LockKeyhole :size="14" aria-label="只读" /></h3>
               <p class="web-ed-drawer__readonly" data-testid="web-runtime-environment-address">{{ draftEnvironmentBaseUrl || '未配置环境地址' }}</p>
             </section>
 
             <section class="web-ed-drawer__section">
-              <h3>执行方式</h3>
-              <p class="web-ed-drawer__readonly">顺序执行 · 平台当前固定，不提供并发或按模块执行的开关。</p>
+              <h3>执行方式 <LockKeyhole :size="14" aria-label="只读" /></h3>
+              <p class="web-ed-drawer__readonly">顺序执行</p>
             </section>
 
             <section class="web-ed-drawer__section">
               <h3>登录与 Session</h3>
-              <p>不展示或采集账号、密码等敏感信息。</p>
               <div class="web-ed-drawer__row">
                 <span>{{ preparation.loginReadyLabel }}</span>
                 <button type="button" class="web-ed-btn" data-testid="open-web-runtime-login" @click="emit('editEnvironment')">
@@ -444,13 +439,20 @@ defineExpose({
                 </button>
               </div>
               <div class="web-ed-drawer__row">
-                <div>
-                  <strong>Session 状态</strong>
-                  <p>由 Runner 会话接口只读展示，复用与销毁策略未开放。</p>
-                </div>
-                <button type="button" class="web-ed-btn" data-testid="open-session-panel" @click="sessionPanelVisible = true">
-                  查看 Session ↗
+                <strong>Session 状态</strong>
+                <button
+                  type="button"
+                  class="web-ed-btn"
+                  data-testid="open-session-panel"
+                  :aria-expanded="sessionPanelVisible"
+                  aria-controls="web-runtime-sessions"
+                  @click="sessionPanelVisible = !sessionPanelVisible"
+                >
+                  {{ sessionPanelVisible ? '收起 Session' : '查看 Session' }}
                 </button>
+              </div>
+              <div id="web-runtime-sessions" v-show="sessionPanelVisible">
+                <WebSessionPanel inline :visible="sessionPanelVisible" />
               </div>
             </section>
 
@@ -458,7 +460,7 @@ defineExpose({
           </div>
 
           <footer class="web-ed-drawer__foot">
-            <p>{{ runtimeDirty ? '有未应用的修改' : '配置与已应用值一致' }}</p>
+            <p>{{ runtimeDirty ? '关闭将放弃未应用的修改' : '应用后仅对后续执行生效' }}</p>
             <button type="button" class="web-ed-btn web-ed-btn--primary" data-testid="apply-web-runtime-config" @click="applyRuntimeConfig">
               应用配置
             </button>
@@ -499,7 +501,7 @@ defineExpose({
           </ul>
 
           <p v-if="runtimeDirty" class="web-ed-confirm__warn">
-            运行配置抽屉里还有未应用的修改，本次确认使用已应用的配置。
+            运行配置抽屉里还关闭将放弃未应用的修改，本次确认使用已应用的配置。
           </p>
           <p v-if="blockingReason" class="web-ed-confirm__warn">{{ blockingReason }}</p>
 
@@ -516,7 +518,6 @@ defineExpose({
         </div>
       </el-dialog>
     </template>
-    <WebSessionPanel v-model:visible="sessionPanelVisible" />
   </section>
 </template>
 

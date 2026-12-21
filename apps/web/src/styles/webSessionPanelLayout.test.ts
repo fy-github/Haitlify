@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs'
 
 const source = readFileSync(new URL('../components/automation/WebSessionPanel.vue', import.meta.url), 'utf8') as string
 
+const frame = readFileSync(new URL('../components/automation/WebSessionFrame.vue', import.meta.url), 'utf8') as string
+
 describe('Web Session dialog containment', () => {
   it('caps its owning dialog at the viewport without changing the desktop width', () => {
-    expect(source).toContain('<el-dialog')
-    expect(source).toContain('width="min(720px, calc(100vw - 24px))"')
+    expect(frame).toContain('<el-dialog')
+    expect(frame).toContain('width="min(720px, calc(100vw - 24px))"')
   })
 
   it('gives wide metadata columns their own labelled horizontal scroll region', () => {

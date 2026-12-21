@@ -72,6 +72,13 @@ const stepLoop = (delta: number) => {
   emit('loopCountValidity', true)
   emitLoop(next)
 }
+// Runner messages may repeat the browser name already shown in the option.
+function optionHint(option: WebRunBrowserOption) {
+  const hint = option.recommendation?.trim() || ''
+  if (hint.startsWith(option.label)) return hint.slice(option.label.length).trim()
+  if (hint.endsWith(' ' + option.label)) return hint.slice(0, -option.label.length).trim()
+  return hint
+}
 </script>
 
 <template>
@@ -81,7 +88,7 @@ const stepLoop = (delta: number) => {
       <el-select
         :model-value="environmentId"
         aria-label="Web 执行环境"
-        popper-class="web-automation-popper"
+        popper-class="execution-options"
         @update:model-value="(value: string) => emit('updateEnvironmentId', value)"
       >
         <el-option v-for="environment in environments" :key="environment.value" :value="environment.value" :label="environment.label" />
@@ -93,7 +100,7 @@ const stepLoop = (delta: number) => {
       <el-select
         :model-value="browser"
         aria-label="浏览器选择"
-        popper-class="web-automation-popper"
+        popper-class="execution-options"
         @update:model-value="(value: string) => emit('updateBrowser', value)"
       >
         <el-option
@@ -106,8 +113,8 @@ const stepLoop = (delta: number) => {
           :aria-disabled="option.disabled"
           :title="option.recommendation || option.label"
         >
-          <span>{{ option.label }}</span>
-          <small v-if="option.recommendation">{{ option.recommendation }}</small>
+          <span class="execution-option-label">{{ option.label }}</span>
+          <small v-if="optionHint(option)">{{ optionHint(option) }}</small>
         </el-option>
       </el-select>
     </label>
