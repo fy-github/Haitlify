@@ -1,10 +1,4 @@
-/*
- * 统一外壳层 —— 按已确认设计稿的实际测量值对齐(1440×900):
- *   应用外壳 #F2F4F7;顶栏实测 68px,内容与轨道前留 4px(来源:归档 settings-v2 的 .body-grid);
- *   左侧轨道宽 97px,内部为宽 54px 的白色竖向胶囊;白色主内容左上圆角 26px,与外壳右缘齐平。
- * 只覆盖外壳自身类,不改任何视图内部结构与数据流。
- */
-
+/* 全局导航外边距与菜单项间隔分别共用同一尺寸。 */
 :root {
   --shell-canvas: #e8edf2;
   --shell-surface: #f2f4f7;
@@ -20,6 +14,10 @@
 /* ---------- 画布 + 应用外壳 ---------- */
 
 .studio-app-shell {
+  --nav-inset: 10px;
+  --nav-gap: 6px;
+  --rail-width: 48px;
+  --rail-track: calc(var(--rail-width) + 2 * var(--nav-inset));
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -109,10 +107,10 @@
 /* ---------- 顶栏 ---------- */
 
 .studio-app-shell .studio-global-topbar {
-  height: 68px;
-  min-height: 68px;
-  gap: 20px;
-  padding: 10px 26px 8px;
+  height: auto;
+  min-height: 60px;
+  gap: 14px;
+  padding: var(--nav-inset) 20px;
   background: transparent;
   border: 0;
   line-height: 1.5;
@@ -129,25 +127,25 @@
   flex: 0 0 auto;
 }
 
-/* 品牌:30px 圆角标 + 21px 字标 */
+/* 品牌 */
 .studio-app-shell .studio-topbar__brand {
   display: flex;
   order: 0;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex: none;
 }
 
 .studio-app-shell .studio-topbar__brand-mark {
   display: grid;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
   place-items: center;
   color: #173f36;
   background: #55d5b6;
-  border-radius: 10px;
-  font-size: 21px;
+  border-radius: 9px;
+  font-size: 19px;
   font-style: italic;
   font-weight: 700;
   line-height: 1;
@@ -155,20 +153,20 @@
 
 .studio-app-shell .studio-topbar__brand-name {
   color: #1f252b;
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 650;
-  letter-spacing: -0.8px;
+  letter-spacing: -.6px;
 }
 
-/* 中间主导航:白色胶囊 46px 高,选中为深灰实心胶囊 */
+/* 顶部选中态沿用深色实心胶囊。 */
 .studio-app-shell .studio-primary-capsule {
   display: flex;
   order: 1;
   align-items: center;
-  gap: 2px;
+  gap: var(--nav-gap);
   flex: none;
   min-width: 0;
-  padding: 5px;
+  padding: 3px;
   margin: 0 auto;
   background: var(--shell-white);
   border: 1px solid var(--shell-border);
@@ -176,9 +174,9 @@
 }
 
 .studio-app-shell .studio-primary-capsule button {
-  min-height: 34px;
-  padding: 8px 14px;
-  color: #71737d;
+  min-height: 32px;
+  padding: 5px 11px;
+  color: #525d69;
   background: transparent;
   border: 0;
   border-radius: 25px;
@@ -224,7 +222,7 @@
   order: 3;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--nav-gap);
 }
 
 .studio-app-shell .studio-global-topbar__search {
@@ -302,9 +300,9 @@
   margin-left: 0;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 38px;
-  padding: 8px 14px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
   color: var(--shell-accent-ink);
   background: var(--shell-accent);
   border: 1px solid #42c5a3;
@@ -394,14 +392,13 @@
   cursor: pointer;
 }
 
-/* ---------- 左侧工具栏:轨道 97px,胶囊 54px ---------- */
+/* ---------- 左侧工具栏 ---------- */
 
 .studio-app-shell .studio-app-shell__sidebar,
 .studio-app-shell.is-sidebar-collapsed .studio-app-shell__sidebar {
-  width: 97px;
-  flex: 0 0 97px;
-  /* 设计稿 .body-grid padding-top:4px:轨道与白色主内容同时下移,顶栏与内容之间留 4px */
-  padding: 4px 0 23px 21px;
+  width: var(--rail-track);
+  flex: 0 0 var(--rail-track);
+  padding: 0 var(--nav-inset) var(--nav-inset);
   overflow: visible;
 }
 
@@ -409,7 +406,7 @@
 .studio-app-shell .studio-sidebar--collapsed {
   display: flex;
   flex-direction: column;
-  width: 54px;
+  width: var(--rail-width);
   height: 100%;
   padding: 0;
   margin: 0;
@@ -431,8 +428,8 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  width: 54px;
-  padding: 8px;
+  width: var(--rail-width);
+  padding: 5px;
   background: var(--shell-white);
   border: 1px solid var(--shell-border);
   border-radius: 27px;
@@ -441,11 +438,12 @@
 
 /* 下方胶囊:全局设置入口,贴底 */
 .studio-app-shell .studio-sidebar__tools {
+  gap: var(--nav-gap);
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 54px;
-  padding: 8px;
+  width: var(--rail-width);
+  padding: 5px;
   margin-top: auto;
   background: var(--shell-white);
   border: 1px solid var(--shell-border);
@@ -476,12 +474,12 @@
   flex-direction: column;
   width: 100%;
   align-items: center;
-  gap: 14px;
+  gap: var(--nav-gap);
 }
 
 .studio-app-shell .studio-sidebar__entry {
   position: relative;
-  width: 38px;
+  width: 36px;
 }
 
 .studio-app-shell .studio-sidebar__item {
@@ -490,19 +488,18 @@
   align-items: center;
   justify-content: center;
   grid-template-columns: none;
-  width: 38px;
-  min-height: 38px;
+  width: 36px;
+  min-height: 36px;
   gap: 0;
   padding: 0;
-  color: #8b949e;
+  color: #657381;
   background: transparent;
-  border-radius: 12px;
+  border-radius: 50%;
 }
 
 .studio-app-shell .studio-sidebar__item--active {
-  color: #30353d;
-  /* 设计稿:选中图标落在 38px 浅灰圆形底上 */
-  background: #eef1f4;
+  color: #097761;
+  background: #e5f5ef;
   border: 0;
   border-radius: 50%;
   box-shadow: none;
@@ -511,6 +508,8 @@
 /* 设计稿:工具栏图标统一中性灰,不做彩色描边 */
 .studio-app-shell .studio-sidebar__icon,
 .studio-app-shell .studio-sidebar__item--active .studio-sidebar__icon {
+  width: 17px;
+  height: 17px;
   color: currentColor;
 }
 
@@ -529,14 +528,14 @@
   content: attr(data-tip);
   position: absolute;
   top: 50%;
-  left: 46px;
+  left: 44px;
   z-index: 30;
   display: none;
   padding: 6px 10px;
   color: #fff;
   background: #2b3037;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   transform: translateY(-50%);
   box-shadow: 0 4px 12px rgba(29, 36, 36, 0.16);
@@ -572,7 +571,7 @@
 }
 
 .studio-app-shell .studio-app-shell__workspace {
-  padding: 4px 0 0;
+  padding: 0;
 }
 
 .studio-app-shell .workspace {
@@ -581,7 +580,7 @@
   border: 1px solid #e9edf2;
   border-right: 0;
   border-bottom: 0;
-  border-radius: 26px 0 0 0;
+  border-radius: 21px 0 0 0;
   box-shadow: none;
 }
 
@@ -589,102 +588,92 @@
   background: var(--shell-white);
 }
 
-/* ---------- 窄屏 ---------- */
-
-@media (max-width: 1100px) {
-  .studio-app-shell {
-    border-radius: 0;
+/* 工具区比品牌宽。空间充足时让主导航相对整个窗口居中。 */
+@media (min-width: 1101px) {
+  .studio-app-shell .studio-global-topbar:not(:has(.studio-global-task-status)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   }
+  .studio-app-shell .studio-topbar__tools { justify-self: end; }
+}
 
-  .studio-app-shell .studio-global-topbar {
-    height: auto;
-    min-height: 0;
-    padding: 12px 14px;
-    gap: 12px;
-    flex-wrap: wrap;
-    row-gap: 10px;
+.studio-app-shell :is(.studio-primary-capsule button, .studio-sidebar__item, .studio-assistant-entry) {
+  transition: background-color 140ms ease, color 140ms ease, scale 110ms ease;
+}
+.studio-app-shell :is(.studio-primary-capsule button, .studio-sidebar__item, .studio-assistant-entry):active {
+  scale: .975;
+}
+.studio-app-shell :is(.studio-primary-capsule button, .studio-sidebar__item, .studio-assistant-entry):focus-visible {
+  outline: 2px solid #317965;
+  outline-offset: 2px;
+}
+
+/* 每轮只在开头轻点两次，图标以外的文字和点击区域保持静止。 */
+@keyframes assistant-nod {
+  0%, 16%, 100% { transform: none; }
+  4% { transform: translateY(-2px) rotate(-9deg); }
+  8% { transform: rotate(6deg); }
+  12% { transform: translateY(-1px) rotate(-3deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-app-shell .studio-assistant-entry:not(:hover, :focus, [aria-expanded="true"]) svg {
+    animation: assistant-nod 5.6s ease-in-out infinite;
+    transform-origin: 50% 75%;
   }
-
-  .studio-app-shell .studio-primary-capsule {
-    order: 8;
-    flex-basis: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    row-gap: 2px;
-    margin: 0;
-  }
-
-  /* 旧样式在窄屏隐藏搜索;设计稿保留放大镜入口 */
-  .studio-app-shell .studio-global-topbar__search {
-    display: flex;
-  }
-
-  .studio-app-shell .studio-app-shell__sidebar,
-  .studio-app-shell.is-sidebar-collapsed .studio-app-shell__sidebar {
-    width: 76px;
-    flex: 0 0 76px;
-    padding: 0 0 14px 12px;
-  }
-
-  .studio-app-shell .studio-app-shell__workspace {
-    padding: 4px 0 0;
-  }
-
-  .studio-app-shell .workspace {
-    border-radius: 26px 0 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-app-shell :is(.studio-primary-capsule button, .studio-sidebar__item, .studio-assistant-entry) {
+    scale: none;
+    transition: none;
   }
 }
 
-@media (max-width: 640px) {
-  /* 设计稿 ≤640:content 圆角收到 22px,仍只保留左上 */
-  .studio-app-shell .workspace {
-    border-radius: 22px 0 0 0;
-  }
-
-  /* 设计稿 ≤640 顶栏:padding 10/12/8,行间距 8px */
-  .studio-app-shell .studio-global-topbar {
-    padding: 10px 12px 8px;
-    row-gap: 8px;
-  }
-
-  .studio-app-shell .studio-topbar__brand-name {
-    font-size: 19px;
-  }
-
-  .studio-app-shell .studio-primary-capsule button {
-    min-height: 40px;
-    padding: 8px 12px;
-    font-size: 12px;
-  }
-
-  .studio-app-shell .studio-assistant-entry {
-    min-height: 44px;
-    padding: 8px 11px;
-  }
-
-  /* 原稿窄屏隐藏铃铛/头像;产品保留账号入口,显式换行而非挤掉工具。 */
-  .studio-app-shell .studio-topbar__tools {
-    flex-basis: 100%;
-    justify-content: flex-end;
-    gap: 4px;
-  }
-
-  .studio-app-shell .studio-topbar__tools .studio-global-topbar__search,
-  .studio-app-shell .studio-global-topbar__search-toggle {
-    width: 35px;
-    height: 44px;
-    min-height: 44px;
-    flex-basis: 35px;
-  }
-
-  .studio-app-shell .studio-assistant-entry svg {
-    width: 16px;
-    height: 16px;
-  }
+@media (max-width: 1100px) {
+  .studio-app-shell { border-radius: 0; }
+  .studio-app-shell .studio-global-topbar { padding-inline: 14px; gap: 10px; }
+  .studio-app-shell .studio-primary-capsule button { padding-inline: 8px; }
+  .studio-app-shell .studio-global-topbar__search { display: flex; }
+  .studio-app-shell .studio-global-topbar:has(.studio-global-task-status) { flex-wrap: wrap; }
 }
 
 @media (max-width: 899px) {
-  .studio-app-shell .studio-global-topbar__mobile-menu {
-    display: grid;
+  .studio-app-shell .studio-global-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 6px 12px 10px;
+    gap: 6px;
   }
+  .studio-app-shell .studio-global-topbar__mobile-menu { display: grid; width: 36px; height: 40px; }
+  .studio-app-shell .studio-topbar__brand { gap: 6px; }
+  .studio-app-shell .studio-topbar__brand-name { font-size: 17px; }
+  .studio-app-shell .studio-primary-capsule {
+    order: 8;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .studio-app-shell .studio-primary-capsule button {
+    min-height: 36px;
+    flex: 1 1 auto;
+    padding-inline: 0;
+  }
+  .studio-app-shell .studio-topbar__tools { margin-left: auto; gap: 4px; }
+  .studio-app-shell .studio-assistant-entry { min-height: 36px; padding: 6px 9px; }
+  .studio-app-shell .studio-global-topbar__search,
+  .studio-app-shell .studio-global-topbar__search-toggle,
+  .studio-app-shell .studio-global-topbar__icon {
+    width: 34px;
+    min-height: 40px;
+    flex-basis: 34px;
+  }
+  .studio-app-shell .studio-global-task-status { flex: 1 1 80px; }
+}
+
+@media (max-width: 560px) {
+  .studio-app-shell .studio-primary-capsule button span { display: none; }
+  .studio-app-shell .studio-primary-capsule button::after { content: attr(data-short-label); }
+  .studio-app-shell .studio-global-task-status { order: 9; max-width: none; flex: 1 1 100%; }
+  .studio-app-shell .studio-assistant-entry svg { width: 16px; height: 16px; }
+}
+@media (max-width: 359px) {
+  .studio-app-shell .studio-topbar__brand-name { display: none; }
 }
