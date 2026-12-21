@@ -22,6 +22,123 @@ const setup = (fetchImpl: FetchLike) => {
 }
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()) })
 
+describe('live conversation', () => {
+  afterEach(() => vi.useRealTimers())
+  const frame = (text: string, turnId = 't1') => new TextEncoder().encode(JSON.stringify({
+    conversationId: 'c1', messageId: 'm1', turnId, text
+  }) + '\n')
+  const live = () => {
+    vi.useFakeTimers()
+    let source!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(c) { source = c } })
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        return reply(body.projectId ? created(body.requestId) : receipt())
+      }
+      if (url.endsWith('/messages/m1/stream?turnId=t1')) return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } })
+      return reply(page())
+    })
+    const result = setup(fetch)
+    result.chat.input.value = '第一条'
+    return { ...result, source, fetch }
+  }
+  it('renders split UTF-8 chunks before EOF and replaces the preview with history without refresh', async () => {
+    const { chat, source, fetch } = live()
+    await chat.send()
+    const bytes = frame('初稿')
+    source.enqueue(bytes.slice(0, -5))
+    source.enqueue(bytes.slice(-5))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(chat.streamingText.value).toBe('初稿')
+    expect(chat.following.value).toBe(true)
+    source.enqueue(frame(' + 下一行\n'))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(chat.streamingText.value).toBe('初稿 + 下一行\n')
+    expect(chat.unresolved.value).toBe(true)
+    source.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(chat.messages.value.map(m => m.text)).toEqual(['第一条', '请补充登录流程'])
+    expect(chat.streamingText.value).toBe('')
+    expect(chat.pendingText.value).toBe('')
+    expect(chat.following.value).toBe(false)
+    expect(chat.unresolved.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+  it('recovers from a missing stream and a transient history failure without posting again', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn().mockResolvedValueOnce(reply({ ...page('SUBMITTED'), total: 1, messages: page('SUBMITTED').messages.slice(0, 1) }))
+      .mockResolvedValueOnce(reply({}, 404)).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(reply(page()))
+    const { chat } = setup(fetch)
+    await chat.loadConversation('c1')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(chat.messages.value[1]?.text).toBe('请补充登录流程')
+    expect(chat.unresolved.value).toBe(false)
+    expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+  it('stops automatic requests after a persistent outage, keeps the lock and supports manual recovery', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn().mockResolvedValueOnce(reply({ ...page('SUBMITTED'), total: 1, messages: page('SUBMITTED').messages.slice(0, 1) }))
+      .mockRejectedValue(new Error('offline'))
+    const { chat } = setup(fetch)
+    await chat.loadConversation('c1')
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(chat.following.value).toBe(false)
+    expect(chat.error.value).toContain('刷新消息')
+    expect(chat.unresolved.value).toBe(true)
+    expect(chat.canRetry.value).toBe(false)
+    const count = fetch.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetch).toHaveBeenCalledTimes(count)
+    fetch.mockResolvedValueOnce(reply(page()))
+    await chat.refresh()
+    expect(chat.state.value).toBe('COMPLETED')
+    expect(chat.error.value).toBe('')
+    expect(chat.unresolved.value).toBe(false)
+  })
+  it('reconnects with a replayed prefix without duplicating it or treating EOF as completion', async () => {
+    const { chat, source, fetch } = live()
+    await chat.send()
+    source.enqueue(frame('初稿'))
+    await vi.advanceTimersByTimeAsync(200)
+    fetch.mockResolvedValueOnce(reply({ ...page('SUBMITTED'), total: 1, messages: page('SUBMITTED').messages.slice(0, 1) }))
+    let restarted!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(c) { restarted = c } })
+    fetch.mockResolvedValueOnce(new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } }))
+    source.close()
+    restarted.enqueue(frame('初稿补充'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(chat.streamingText.value).toBe('初稿补充')
+    expect(chat.unresolved.value).toBe(true)
+    restarted.close()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(chat.state.value).toBe('COMPLETED')
+    expect(chat.streamingText.value).toBe('')
+  })
+  it('rejects mismatched preview identities and only trusts the readback', async () => {
+    const { chat, source } = live()
+    await chat.send()
+    source.enqueue(frame('another turn', 't2'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(chat.streamingText.value).toBe('')
+    expect(chat.state.value).toBe('COMPLETED')
+  })
+  it('aborts the stream and discards its preview on project switch', async () => {
+    const { chat, source, context, fetch } = live()
+    await chat.send()
+    source.enqueue(frame('初稿'))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(chat.streamingText.value).toBe('初稿')
+    context.projectId++
+    expect(fetch.mock.calls[2]?.[1]?.signal?.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(chat.messages.value).toEqual([])
+    expect(chat.streamingText.value).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+})
+
 describe('useAssistantConversation', () => {
   it('cannot settle the pending turn using a different message with the same turnId', async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {

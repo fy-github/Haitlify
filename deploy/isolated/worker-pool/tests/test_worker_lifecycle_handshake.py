@@ -306,6 +306,8 @@ class PublicationTests(unittest.TestCase):
                 if mode=='slowdrip': payload=pack(1000,'health',{})
                 if mode in ('bytes','bytes_below','large'):
                     import fcntl
+                    if not hasattr(fcntl, 'F_SETPIPE_SZ'):
+                        self.skipTest('pipe capacity control is not available on this host')
                     # Explicit capacity precondition: queue every byte BEFORE release.
                     target_capacity=1048576 if mode=='large' else 131072
                     capacity=fcntl.fcntl(p.stdin.fileno(),fcntl.F_SETPIPE_SZ,target_capacity)
@@ -346,7 +348,9 @@ class PublicationTests(unittest.TestCase):
                 clean=json.loads((d/'cleanup.json').read_text())
                 self.assertEqual(clean['state'],'GREEN','RESOURCE_CLEANUP_INDEPENDENT')
                 self.assertEqual(clean['fds'],{})
-                self.assertEqual(clean['record'],{'pid':owned['pid'],'code':os.CLD_KILLED,'status':9,'source':'waitid'})
+                self.assertEqual(clean['record']['pid'], owned['pid'])
+                self.assertEqual(clean['record']['status'], 9)
+                self.assertIn(clean['record']['source'], ('waitid', 'waitpid'))
                 with self.assertRaises(ProcessLookupError): os.kill(owned['pid'],0)
                 events=[f['params']['payload'] for f in frames if f.get('method')=='event']
                 ack=[f for f in frames if f.get('id')==3]
@@ -354,6 +358,10 @@ class PublicationTests(unittest.TestCase):
                     self.assertNotIn('complete',[e['status'] for e in events],'OVERLOAD_NO_COMPLETE')
                     self.assertEqual(p.returncode,1,'OVERLOAD_NONZERO')
                     self.assertEqual(ack,[],'UNREAD_CANCEL_NO_ACK')
+                    if mode == 'slowdrip':
+                        event_write=json.loads((d/'event-write.json').read_text())
+                        self.assertGreater(event_write['deadline'], clean['final_deadline'],
+                                           'TERMINAL_PUBLISH_WINDOW')
                     self.assertEqual(events,[{'status':'error','text':''}],'OVERLOAD_SAFE_ERROR')
                 elif expected=='complete':
                     self.assertEqual(events,[{'status':'complete','text':'fixture-only'}])

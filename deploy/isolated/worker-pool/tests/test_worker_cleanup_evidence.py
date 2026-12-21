@@ -49,35 +49,66 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(calls, [r, w], 'CLOSE_ONCE_AND_BOTH')
         self.assertTrue(ledger.failed, 'CLOSE_ERROR_STICKY')
 
-    def test_platform_rejected_before_spawn(self):
+    def test_supported_platform_is_not_rejected_by_name(self):
         import worker_lifecycle as lc
-        with patch.object(lc.sys, 'platform', 'darwin'), patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
-            spawn.assert_not_called()
+        with patch.object(lc.sys, 'platform', 'darwin'), patch.object(lc.sys, 'version_info', (3, 9, 6)):
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
 
-    def test_unverified_machine_rejected_before_spawn(self):
+    def test_machine_and_libc_are_capabilities_not_admission_constants(self):
         import platform
         import worker_lifecycle as lc
-        with patch.object(lc.sys, 'version_info', (3,14,7)), \
-                patch.object(platform, 'machine', return_value='x86_64'), \
-                patch.object(platform, 'libc_ver', return_value=('glibc', '2.41')), \
-                patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
-            spawn.assert_not_called()
+        with patch.object(platform, 'machine', side_effect=AssertionError('machine must not gate preflight')), \
+                patch.object(platform, 'libc_ver', side_effect=AssertionError('libc must not gate preflight')):
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
 
-    def test_unverified_subprocess_source_rejected_before_spawn(self):
-        import platform
+    def test_subprocess_source_is_not_pinned_to_one_build(self):
         import worker_lifecycle as lc
         import tempfile
         from worker_test_paths import scratch_root
         with tempfile.NamedTemporaryFile(dir=scratch_root()) as source, \
-                patch.object(lc.sys, 'version_info', (3,14,7)), \
-                patch.object(platform, 'machine', return_value='aarch64'), \
-                patch.object(platform, 'libc_ver', return_value=('glibc', '2.41')), \
-                patch.object(lc.subprocess, '__file__', source.name), \
+                patch.object(lc.subprocess, '__file__', source.name):
+            backend = lc.preflight(1, 2)
+        self.assertEqual(backend.name, lc.host_backend().name)
+
+    def test_unselectable_pipe_transport_rejected_before_spawn(self):
+        import worker_lifecycle as lc
+        with patch.object(lc.select, 'select', side_effect=OSError(9, 'injected')), \
                 patch.object(lc.subprocess.Popen, '__init__') as spawn:
-            with self.assertRaises(lc.Blocked): lc.preflight(1, 2)
+            with self.assertRaises(lc.Blocked):
+                lc.preflight(1, 2)
             spawn.assert_not_called()
+
+    def test_custom_sigchld_handler_blocked_before_spawn(self):
+        import worker_lifecycle as lc
+        if not hasattr(signal, 'SIGCHLD') or lc.host_backend().name == 'portable':
+            self.skipTest('POSIX SIGCHLD backend required')
+        previous = signal.getsignal(signal.SIGCHLD)
+        try:
+            signal.signal(signal.SIGCHLD, lambda *args: None)
+            with patch.object(lc.subprocess.Popen, '__init__') as spawn:
+                with self.assertRaises(lc.Blocked, msg='SIGCHLD_NOT_DEFAULT'):
+                    lc.preflight(1, 2)
+                spawn.assert_not_called()
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
+
+    def test_waitpid_backend_was_killed_requires_sigkill_signal(self):
+        from types import SimpleNamespace
+        import worker_lifecycle as lc
+        backend = lc.WaitPidBackend()
+        self.assertTrue(backend.was_killed(SimpleNamespace(si_code='KILLED', si_status=signal.SIGKILL)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='KILLED', si_status=signal.SIGTERM)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=signal.SIGKILL)))
+        self.assertIsNone(backend.observe(None, os.getpid()))
+
+    def test_portable_backend_accepts_windows_terminate_exit_code(self):
+        from types import SimpleNamespace
+        import worker_lifecycle as lc
+        backend = lc.ProcessBackend()
+        self.assertTrue(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=1)))
+        self.assertFalse(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=0)))
 
 class LinuxOwnerTests(unittest.TestCase):
     def owner(self):
@@ -160,6 +191,8 @@ class LinuxOwnerTests(unittest.TestCase):
 
     def test_waitid_is_only_owned_reaper(self):
         import worker_lifecycle as lc
+        if not lc.host_backend().uses_waitid:
+            self.skipTest('waitid backend is not available on this host')
         import gc
         calls=[]
         def profile(frame,event,arg):
@@ -208,6 +241,8 @@ class LinuxOwnerTests(unittest.TestCase):
 
     def test_reap_timeout_no_resignal(self):
         import worker_lifecycle as lc
+        if not lc.host_backend().uses_waitid:
+            self.skipTest('waitid backend is not available on this host')
         owner=self.owner(); owner.launch(); owner.await_kind('spawn_waiting')
         real=lc.os.waitid
         def waitid(kind,pid,flags):
@@ -234,12 +269,23 @@ class LinuxOwnerTests(unittest.TestCase):
     def test_native_nocldwait_refused_before_spawn(self):
         import ctypes
         import worker_lifecycle as lc
+        layout = lc._native_sigchld_layout()
+        if lc.host_backend().name == 'portable' or layout is None:
+            self.skipTest('native SIGCHLD backend is not available on this host')
+        if Path('/proc/self/status').exists():
+            expected_layout = (ctypes.sizeof(ctypes.c_void_p) + 128, 2)
+        elif sys.platform == 'darwin':
+            expected_layout = (ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_uint32), 0x20)
+        else:
+            self.skipTest('native SIGCHLD ABI is not independently specified for this host')
+        self.assertEqual(layout, expected_layout, 'NATIVE_SIGACTION_LAYOUT')
         libc=ctypes.CDLL(None,use_errno=True)
         old=ctypes.create_string_buffer(256); current=ctypes.create_string_buffer(256)
         self.assertEqual(libc.sigaction(signal.SIGCHLD,None,old),0)
         ctypes.memmove(current,old,256)
-        flags=ctypes.c_int.from_buffer(current,136)
-        flags.value |= 2  # Linux/glibc SA_NOCLDWAIT, target ABI only
+        flags_offset, no_cldwait = layout
+        flags=ctypes.c_int.from_buffer(current,flags_offset)
+        flags.value |= no_cldwait
         try:
             self.assertEqual(libc.sigaction(signal.SIGCHLD,current,None),0)
             with self.assertRaises(lc.Blocked,msg='NATIVE_NOCLDWAIT_REJECTED'): lc.preflight(1,4)

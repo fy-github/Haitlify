@@ -23,6 +23,30 @@ def snapshot(config, **changes):
 
 
 class ControlReadbackTests(unittest.TestCase):
+    def test_prepare_then_activate_requires_exact_readback_without_echoing_capability(self):
+        config = grant()
+        public = {k: v for k, v in config.items() if k != 'capability'}
+        prepared = snapshot(config, ready=False)
+        prepare, seen = self.run_peer({'op':'prepare','expected':public}, [prepared, prepared])
+        self.assertEqual(prepare.returncode, 0, prepare.stdout + prepare.stderr)
+        self.assertEqual([m['op'] for m in seen], ['prepare','status'])
+        self.assertNotIn('capability', json.dumps(seen))
+        self.assertFalse(json.loads(prepare.stdout)['ready'])
+        activate, seen = self.run_peer({'op':'activate','expected':public,'capability':config['capability']},
+                                       [snapshot(config), snapshot(config)])
+        self.assertEqual(activate.returncode, 0, activate.stdout + activate.stderr)
+        self.assertEqual([m['op'] for m in seen], ['activate','status'])
+        self.assertNotIn(config['capability'], activate.stdout + activate.stderr)
+        self.assertEqual(seen[0]['capability'], config['capability'])
+        for op, first, second in (('prepare', prepared, snapshot(config)),
+                                  ('activate', snapshot(config), prepared)):
+            payload = {'op':op,'expected':public}
+            if op == 'activate': payload['capability'] = config['capability']
+            bad, seen = self.run_peer(payload, [first, second])
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertNotIn(config['capability'], bad.stdout + bad.stderr)
+            self.assertEqual([m['op'] for m in seen], [op,'status'])
+
     def run_peer(self, payload, replies, args=(), mode=0o700):
         with tempfile.TemporaryDirectory(dir=SCRATCH, prefix='ctl-rb-') as tmp:
             path = str(pathlib.Path(tmp) / 'c.sock')

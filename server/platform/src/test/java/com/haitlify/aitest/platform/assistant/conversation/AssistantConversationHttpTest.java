@@ -103,6 +103,17 @@ class AssistantConversationHttpTest {
             + " and project_id=?", Integer.class, idOfUser(admin), projectId)).isEqualTo(1);
     }
 
+    @Test
+    void idempotentCreateIsRejectedWhenTheProjectMovedToAnotherTenant() throws Exception {
+        createConversation(admin, projectId, "create-tenant-moved");
+        moveProjectToAnotherTenant(projectId, admin);
+
+        mockMvc.perform(post("/api/assistant/conversations").with(user(admin))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId", "create-tenant-moved", "projectId", projectId))))
+            .andExpect(status().isForbidden());
+    }
+
     // --- 2) 提交一轮：202 + 自己的 turnId + SUBMITTED -----------------------
 
     @Test
@@ -120,6 +131,51 @@ class AssistantConversationHttpTest {
     }
 
     // --- 3) 读取：状态与文本 ------------------------------------------------
+
+    @Test
+    void streamsOnlyOwnedReplyBeforeCompletionThenHistoryIsAuthoritative() throws Exception {
+        String id = createConversation(admin, projectId, "create-stream");
+        STUB.mode(ConversationHermesStub.Mode.STREAM);
+        JsonNode receipt = read(submit(admin, id, "问题", "stream-request"));
+        String message = receipt.path("messageId").asString();
+        String turn = receipt.path("turnId").asString();
+        String path = "/api/assistant/conversations/{id}/messages/{message}/stream";
+        MvcResult stream;
+        try {
+            mockMvc.perform(get(path, id, message).with(user(editor)).param("turnId", turn))
+                .andExpect(status().isNotFound());
+            mockMvc.perform(get(path, id, message).with(user(admin)).param("turnId", "wrong"))
+                .andExpect(status().isNotFound());
+            mockMvc.perform(get(path, id, message).with(user(admin)))
+                .andExpect(status().isBadRequest());
+            stream = mockMvc.perform(get(path, id, message).with(user(admin)).param("turnId", turn))
+                .andExpect(status().isOk()).andReturn();
+            assertThat(stream.getResponse().getHeader("X-Accel-Buffering")).isEqualTo("no");
+            var utf8 = java.nio.charset.StandardCharsets.UTF_8;
+            long end = System.nanoTime() + java.time.Duration.ofSeconds(2).toNanos();
+            while (!stream.getResponse().getContentAsString(utf8).contains("继续") && System.nanoTime() < end) {
+                Thread.sleep(10);
+            }
+            StringBuilder preview = new StringBuilder();
+            for (String line : stream.getResponse().getContentAsString(utf8).lines().toList()) {
+                JsonNode frame = json.readTree(line);
+                assertThat(frame.path("conversationId").asString()).isEqualTo(id);
+                assertThat(frame.path("messageId").asString()).isEqualTo(message);
+                assertThat(frame.path("turnId").asString()).isEqualTo(turn);
+                preview.append(frame.path("text").asString());
+            }
+            assertThat(preview.toString()).isEqualTo("第一段 继续");
+            mockMvc.perform(get("/api/assistant/conversations/{id}/messages", id).with(user(admin)))
+                .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.messages[0].state").value("SUBMITTED"));
+        } finally {
+            STUB.finishStream.countDown();
+        }
+        stream.getAsyncResult(3000);
+        assertThat(awaitAssistantMessage(admin, id).path("text").asString()).isEqualTo("正式回复");
+        mockMvc.perform(get(path, id, message).with(user(admin)).param("turnId", turn))
+            .andExpect(status().isNoContent());
+        assertThat(STUB.submits()).isEqualTo(1);
+    }
 
     @Test
     void replyIsReadableWithItsTextAndCompletedState() throws Exception {
@@ -211,6 +267,15 @@ class AssistantConversationHttpTest {
         mockMvc.perform(post("/api/assistant/conversations").with(user(editor))
                 .contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void messagesAreNotReadableWhenTheProjectMovedToAnotherTenant() throws Exception {
+        String conversationId = createConversation(admin, projectId, "messages-tenant-moved");
+        moveProjectToAnotherTenant(projectId, admin);
+
+        mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversationId).with(user(admin)))
+            .andExpect(status().isNotFound());
     }
 
     // --- 9) 重启句柄：持久化但绝不外泄 --------------------------------------
@@ -454,6 +519,17 @@ class AssistantConversationHttpTest {
         Instant now = Instant.now();
         jdbc.update("insert into tenant_members(tenant_id,username,created_at) values (?,?,?)", tenant, username, now);
         jdbc.update("insert into project_members(project_id,username,created_at) values (?,?,?)", project, username, now);
+    }
+
+    private void moveProjectToAnotherTenant(long project, String username) {
+        Instant now = Instant.now();
+        String code = "moved-" + UUID.randomUUID();
+        jdbc.update("insert into tenants(code,name,active,created_at,updated_at) values (?,'Moved',true,?,?)",
+            code, now, now);
+        long movedTenant = jdbc.queryForObject("select id from tenants where code=?", Long.class, code);
+        jdbc.update("insert into tenant_members(tenant_id,username,created_at) values (?,?,?)",
+            movedTenant, username, now);
+        jdbc.update("update projects set tenant_id=? where id=?", movedTenant, project);
     }
 
     private long idOfUser(String username) {

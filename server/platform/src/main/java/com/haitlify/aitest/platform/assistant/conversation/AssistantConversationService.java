@@ -288,7 +288,49 @@ class AssistantConversationService {
     private final Object[] submitLocks = new Object[64];
 
     /** 一轮在等终态时的记录：消息 id 与它所属的单元（两者必须一起记，见 {@link #activeTurns}）。 */
-    private record ActiveTurn(String messageId, GatewayUnits.TurnUnit unit) {}
+    private record ActiveTurn(String messageId, GatewayUnits.TurnUnit unit, ReplyPreview preview) {}
+
+    /** A bounded, disposable prefix. Slow or disconnected readers never block the reply consumer on I/O. */
+    static final class ReplyPreview {
+        private static final int MAX_CHARS = 64 * 1024;
+        private final StringBuilder prefix = new StringBuilder();
+        private boolean closed;
+
+        synchronized void append(String delta) {
+            if (closed) return;
+            if (delta.length() > MAX_CHARS - prefix.length()) {
+                close();
+                return;
+            }
+            prefix.append(delta);
+            notifyAll();
+        }
+
+        synchronized void close() {
+            closed = true;
+            notifyAll();
+        }
+
+        synchronized String next(int offset, long remainingNanos) throws InterruptedException {
+            if (!closed && prefix.length() == offset) TimeUnit.NANOSECONDS.timedWait(this, remainingNanos);
+            return prefix.length() > offset ? prefix.substring(offset) : null;
+        }
+    }
+
+    ReplyPreview preview(String id, String messageId, String turnId) {
+        var actor = access.requireActor();
+        var conversation = ownedConversation(actor, id);
+        if (access.requireProject(actor, conversation.projectId()) != conversation.tenantId()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "对话不存在");
+        }
+        var row = repository.findMessageById(messageId)
+            .filter(m -> id.equals(m.conversationId()) && actor.id() == m.actorId()
+                && "USER".equals(m.role()) && turnId.equals(m.turnId()))
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "消息不存在"));
+        ActiveTurn active = activeTurns.get(id);
+        return STATE_SUBMITTED.equals(row.state()) && active != null && active.messageId().equals(row.id())
+            ? active.preview() : null;
+    }
 
     /** 生产装配请用带 {@code rpcTimeout}/{@code resumeIdleWait} 的构造器；这里用与配置默认值一致的短表。 */
     AssistantConversationService(AssistantConversationRepository repository, AssistantConversationAccess access,
@@ -461,7 +503,11 @@ class AssistantConversationService {
         long tenantId = access.requireProject(actor, projectId);
         AssistantConversationRepository.Conversation draft = new AssistantConversationRepository.Conversation(
             UUID.randomUUID().toString(), tenantId, projectId, actor.id(), requestId, title, null, Instant.now());
-        return view(repository.insertConversationIfAbsent(draft));
+        AssistantConversationRepository.InsertedConversation inserted = repository.insertConversationIfAbsent(draft);
+        if (inserted.conversation().tenantId() != tenantId) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "会话的租户归属已变化，拒绝重放");
+        }
+        return view(inserted);
     }
 
     ConversationPage list(long projectId, Integer limit, Integer offset) {
@@ -691,7 +737,7 @@ class AssistantConversationService {
                                   AssistantConversationRepository.Message attempt,
                                   HermesAssistantRuntime.Submission submission) {
         String conversationId = conversation.id();
-        ActiveTurn active = new ActiveTurn(attempt.id(), unit);
+        ActiveTurn active = new ActiveTurn(attempt.id(), unit, new ReplyPreview());
         boolean handedOff = false;
         String abandonedReason = null;
         try {
@@ -699,7 +745,7 @@ class AssistantConversationService {
             repository.markAccepted(attempt.id(), conversationId, submission.turnRef(),
                 submission.storedSessionId());
             activeTurns.put(conversationId, active);
-            if (!dispatchReply(unit, conversationId, attempt.id(), actor.id())) {
+            if (!dispatchReply(active, attempt)) {
                 // 受理已经在 wire 上发生过，但本进程没有消费者能再取到终态。
                 abandonedReason = QUEUE_FULL_DETAIL;
                 return failed(attempt, QUEUE_FULL_DETAIL);
@@ -734,7 +780,9 @@ class AssistantConversationService {
     MessagePage messages(String conversationId, Integer limit, Integer offset) {
         AssistantConversationAccess.Actor actor = access.requireActor();
         AssistantConversationRepository.Conversation conversation = ownedConversation(actor, conversationId);
-        access.requireProject(actor, conversation.projectId());
+        if (access.requireProject(actor, conversation.projectId()) != conversation.tenantId()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "对话不存在");
+        }
         sweepStaleSubmitted(conversationId);
         int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(MAX_LIMIT, limit));
         int start = offset == null ? 0 : Math.max(0, offset);
@@ -772,6 +820,7 @@ class AssistantConversationService {
             ActiveTurn active = entry.getValue();
             repository.updateMessageStateIfSubmitted(active.messageId(), STATE_UNKNOWN, SHUTDOWN_DETAIL);
             activeTurns.remove(entry.getKey(), active);
+            active.preview().close();
             liveTurns.remove(active.messageId());
             // 关闭也是终态（UNKNOWN）：与 awaitReply 同一个出口——先在<b>本轮那个单元</b>里清条目，
             // 再放许可、最后归还单元在飞租约（否则下一次提交换个对象拿到的仍是「占用中」，条目也会继续
@@ -887,14 +936,14 @@ class AssistantConversationService {
     }
 
     /** @return true 表示这一轮已经交给回复消费者；false 表示被拒绝（调用方必须落 UNKNOWN）。 */
-    private boolean dispatchReply(GatewayUnits.TurnUnit unit, String conversationId, String messageId,
-                                  long actorId) {
+    private boolean dispatchReply(ActiveTurn active, AssistantConversationRepository.Message attempt) {
+        String conversationId = attempt.conversationId();
         try {
-            replies.execute(() -> awaitReply(unit, conversationId, messageId, actorId));
+            replies.execute(() -> awaitReply(active, attempt));
             return true;
         } catch (RejectedExecutionException rejected) {
             // 只摘掉自己那一条（值相等即同一个 TurnUnit 实例）：队列拒绝不是「清空这个会话的占位」的理由。
-            activeTurns.remove(conversationId, new ActiveTurn(messageId, unit));
+            activeTurns.remove(conversationId, active);
             return false;
         }
     }
@@ -906,19 +955,24 @@ class AssistantConversationService {
      * <p>终态等待与收尾都在<b>本轮那个单元</b>上：会话 id 是该进程内的 id，换一个单元去等终态会永远等不到；
      * 清条目与放许可同样必须落在同一个单元（{@code unit} 由调用方从 {@link #activeTurns} 带过来）。
      */
-    private void awaitReply(GatewayUnits.TurnUnit unit, String conversationId, String messageId, long actorId) {
-        AssistantConversationRepository.Message user = queryService == null
-            ? null : repository.findMessageById(messageId).orElse(null);
+    private void awaitReply(ActiveTurn active, AssistantConversationRepository.Message user) {
+        String conversationId = user.conversationId();
+        long actorId = user.actorId();
+        String messageId = active.messageId();
+        GatewayUnits.TurnUnit unit = active.unit();
         try {
-            String text = unit.conversations().awaitFinalText(conversationId, replyTimeout);
+            // Tool-backed queries must remain invisible until the structured result has been verified.
+            String text = user.taskMode() == null
+                ? unit.conversations().awaitFinalText(conversationId, replyTimeout, active.preview()::append)
+                : unit.conversations().awaitFinalText(conversationId, replyTimeout);
             if (text == null || text.isBlank()) {
                 repository.updateMessageStateIfSubmitted(messageId, STATE_FAILED,
                     "Hermes 终态回复为空，不能当作成功");
                 return;
             }
-            var queryResult = user != null && QUERY_TASK.equals(user.taskMode()) && queryService != null
+            var queryResult = QUERY_TASK.equals(user.taskMode()) && queryService != null
                 ? queryService.lastResult(conversationId, user.requestId()) : null;
-            if (user != null && QUERY_TASK.equals(user.taskMode()) && queryResult == null) {
+            if (QUERY_TASK.equals(user.taskMode()) && queryResult == null) {
                 repository.updateMessageStateIfSubmitted(messageId, STATE_FAILED,
                     "查询工具没有返回结构化结果，不能把模型文本当作查询事实");
                 return;
@@ -928,7 +982,7 @@ class AssistantConversationService {
             } else {
                 String resultJson = queryResult == null ? null : queryService.json(queryResult);
                 repository.completeTurn(messageId, conversationId, actorId, text,
-                    user == null ? null : user.taskMode(), resultJson);
+                    user.taskMode(), resultJson);
             }
         } catch (RuntimeException failure) {
             // 账本对外只给稳定的通用文案（细节可能含 URL/上游原文）；运维排查需要类别与原因，
@@ -950,7 +1004,7 @@ class AssistantConversationService {
             // 写库失败时本 finally 仍会走完 ②③④，那一行只能等陈旧归一化（≤ staleAfter）自愈——
             // 这是已知的有界代价，不是回退。
             try {
-                if (user != null && QUERY_TASK.equals(user.taskMode()) && queryService != null) {
+                if (QUERY_TASK.equals(user.taskMode()) && queryService != null) {
                     queryService.clearResult(conversationId, user.requestId());
                 }
                 clearGatewayEntryAndReleasePermit(unit, messageId, conversationId);
@@ -958,7 +1012,8 @@ class AssistantConversationService {
                 // ④ 两道本层闸门在<b>任何</b>出口都要松开：清条目抛 Error 时（许可已由 ③ 的 finally
                 //    归还）若被它挡在这里，这个对话此后每次提交都在 activeTurns 上 409 到进程重启，
                 //    而账本里那一行早已是终态——又是一次「占位漏放」。
-                activeTurns.remove(conversationId, new ActiveTurn(messageId, unit));
+                activeTurns.remove(conversationId, active);
+                active.preview().close();
                 liveTurns.remove(messageId);
             }
         }

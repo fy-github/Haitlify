@@ -43,7 +43,9 @@ final class ConversationHermesStub implements AutoCloseable {
      * {@link #QUEUED}：忙会话的排队受理——pin 的语义是「本轮并没有开始」，绝不能被当成成功。
      * {@link #HANG}：受理但永不产生终态——用来证明未终态期间同一会话不会双开轮次。
      */
-    enum Mode { NORMAL, QUEUED, HANG }
+    enum Mode { NORMAL, QUEUED, HANG, STREAM }
+
+    final java.util.concurrent.CountDownLatch finishStream = new java.util.concurrent.CountDownLatch(1);
 
     private final ServerSocket server;
     private final List<JsonNode> inbound = Collections.synchronizedList(new ArrayList<>());
@@ -195,7 +197,20 @@ final class ConversationHermesStub implements AutoCloseable {
                     send(out, result(id, "{\"status\":\"queued\"}"));
                 } else {
                     send(out, result(id, "{\"status\":\"streaming\"}"));
-                    if (mode == Mode.NORMAL) {
+                    if (mode == Mode.STREAM) {
+                        send(out, delta(sessionId, "reasoning.delta", "hidden"));
+                        send(out, delta(sessionId + "-other", "message.delta", "foreign"));
+                        send(out, delta(sessionId, "message.delta", "第一段"));
+                        send(out, delta(sessionId, "message.delta", " "));
+                        send(out, delta(sessionId, "message.delta", "继续"));
+                        try {
+                            finishStream.await(4, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                        send(out, event(sessionId, "正式回复"));
+                    } else if (mode == Mode.NORMAL) {
                         send(out, event(sessionId, "reply:" + text));
                     }
                 }
@@ -211,6 +226,14 @@ final class ConversationHermesStub implements AutoCloseable {
     private static String error(JsonNode id, int code, String message) {
         return "{\"jsonrpc\":\"2.0\",\"id\":" + id.toString() + ",\"error\":{\"code\":" + code
             + ",\"message\":\"" + message + "\"}}";
+    }
+
+    private static String delta(String sessionId, String type, String text) {
+        ObjectNode envelope = MAPPER.createObjectNode();
+        envelope.put("jsonrpc", "2.0").put("method", "event");
+        envelope.putObject("params").put("session_id", sessionId).put("type", type)
+            .putObject("payload").put("text", text);
+        return envelope.toString();
     }
 
     private static String event(String sessionId, String text) {

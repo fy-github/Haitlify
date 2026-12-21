@@ -151,6 +151,51 @@ export const submitConversationMessage = async (
   return payload as AssistantConversationSubmitReceipt
 }
 
+// Each connection replays the current prefix from zero. Only persisted history can settle a turn.
+export const streamConversationReply = async (
+  options: AssistantConversationOptions,
+  { conversationId, messageId, turnId }: Pick<AssistantConversationSubmitReceipt, 'conversationId' | 'messageId' | 'turnId'>,
+  publish: (prefix: string) => void
+): Promise<boolean> => {
+  const path = `/api/assistant/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stream?turnId=${encodeURIComponent(turnId)}`
+  const response = await fetcher(options)(joinBackendPath(path, options.baseUrl), {
+    signal: options.signal, headers: { Accept: 'application/x-ndjson' }, cache: 'no-store'
+  })
+  if (response.status !== 200 || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'application/x-ndjson') {
+    await response.body?.cancel()
+    return false
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let buffer = ''
+  let prefix = ''
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  options.signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    while (!options.signal?.aborted) {
+      const { value, done } = await reader.read()
+      if (done) return buffer.length === 0
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop()!
+      if (buffer.length > 512 * 1024) return invalid()
+      for (const line of lines) {
+        const frame: unknown = JSON.parse(line)
+        if (!object(frame) || frame.conversationId !== conversationId || frame.messageId !== messageId
+          || frame.turnId !== turnId || typeof frame.text !== 'string') return invalid()
+        prefix += frame.text
+        if (prefix.length > 64 * 1024) return invalid()
+      }
+      if (lines.length && !options.signal?.aborted) publish(prefix)
+    }
+    return false
+  } finally {
+    options.signal?.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
 export const listConversationMessages = async (
   options: AssistantConversationOptions,
   conversationId: string,

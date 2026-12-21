@@ -20,7 +20,7 @@ class SignalTests(unittest.TestCase):
                              for node in ast.walk(tree)))
 
     def exercise(self, phase, action, mode=None):
-        with tempfile.TemporaryDirectory(prefix='worker-signals-',
+        with tempfile.TemporaryDirectory(prefix='sig-',
                 dir=scratch_root()) as directory:
             wire = Wire(directory, lifetime='2', mode=mode or ('block' if phase == 'init' else 'normal'))
             pids = []

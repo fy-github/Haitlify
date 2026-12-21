@@ -60,6 +60,7 @@ app:
       enabled: ${APP_ASSISTANT_CONVERSATION_ENABLED:false}
       workspace: ${APP_ASSISTANT_CONVERSATION_WORKSPACE:/state/workspace}
       reply-timeout-seconds: ${APP_ASSISTANT_CONVERSATION_REPLY_TIMEOUT_SECONDS:60}
+      stream-window: ${APP_ASSISTANT_STREAM_WINDOW:10s}
       resume-idle-wait-seconds: ${APP_ASSISTANT_CONVERSATION_RESUME_IDLE_WAIT_SECONDS:10}
       max-conversations: ${APP_ASSISTANT_CONVERSATION_MAX:256}
       # 对话受理后是否为该轮铸一张私有 MCP 租约。默认关闭；开启还要求 app.assistant.mcp.lease.enabled=true。

@@ -149,6 +149,7 @@ def native_factory_probe(mode, force_all_tools=False):
             original(self, *args, **kwargs)
             result['initial_tool_names'] = sorted(t['function']['name'] for t in self.tools)
             result['environment_probe'] = self._environment_probe
+            result['streaming_disabled'] = self._disable_streaming
             result['constructor_api_calls'] = self.session_api_calls
 
         # Observe, never substitute, the native constructor and tool selection.
@@ -233,6 +234,7 @@ class NativeFactoryTests(unittest.TestCase):
                 result = self.probe(mode)
                 self.assertIsNone(result.get('factory_error'), result.get('factory_error'))
                 self.assertIs(result['environment_probe'], False)
+                self.assertIs(result['streaming_disabled'], True)
                 self.assertEqual(result['event_counts'].get('subprocess.Popen', 0), 0)
                 self.assertFalse(result['probe_thread_alive'])
                 for field in ('initial_tool_names', 'tools', 'dispatch', 'assembled_tools'):
@@ -290,6 +292,7 @@ class DefaultEntryTests(unittest.TestCase):
                 'tools': {'tool_search': {'enabled': 'off'}},
                 'platform_toolsets': {'cli': ['mcp-haitlify']},
                 'compression': {'enabled': False},
+                'model': {'streaming': False},
                 'agent': {'environment_probe': False},
             }, 'default entry must generate the closed config its factory requires')
             self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
@@ -488,10 +491,14 @@ class LifecycleFactoryTests(unittest.TestCase):
         """The opt-in factory keeps the strict generated-home precondition."""
         closed = {'tools': {'tool_search': {'enabled': 'off'}},
                   'platform_toolsets': {'cli': ['mcp-haitlify']},
+                  'model': {'streaming': False},
                   'compression': {'enabled': False}, 'agent': {'environment_probe': False}}
         missing = {k: v for k, v in closed.items() if k != 'agent'}
         env = {'POOL_MODEL': 'fixture'}
         for broken in (missing, dict(closed, agent={'environment_probe': True}),
+                       dict(closed, model={'streaming': True}),
+                       dict(closed, model={'streaming': 0}),
+                       {k: v for k, v in closed.items() if k != 'model'},
                        dict(missing, environment_probe=False)):
             home = self.lifecycle_home(broken)
             with self.subTest(home=broken), fixture_runtime() as (calls, _), \
@@ -509,6 +516,7 @@ class LifecycleFactoryTests(unittest.TestCase):
         """F2: explicit slot endpoints are honoured; the worker still holds no token."""
         closed = {'tools': {'tool_search': {'enabled': 'off'}},
                   'platform_toolsets': {'cli': ['mcp-haitlify']},
+                  'model': {'streaming': False},
                   'compression': {'enabled': False}, 'agent': {'environment_probe': False}}
         token = 'B' * 43
         home = self.lifecycle_home(closed)

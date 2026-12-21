@@ -75,6 +75,8 @@ def home_config():
     return {'tools': {'tool_search': {'enabled': 'off'}},
             'platform_toolsets': {'cli': ['mcp-haitlify']},
             'compression': {'enabled': False},
+            # The provider edge only accepts complete JSON, never SSE.
+            'model': {'streaming': False},
             'agent': {'environment_probe': False}}
 
 
@@ -115,7 +117,8 @@ def closed_home_config():
                 config = json.load(stream)
         finally:
             os.close(fd)
-        if config != home_config():
+        # Python equality alone admits 0 in place of false.
+        if config != home_config() or config['model']['streaming'] is not False:
             raise Denied(denied)
         return config
     except (OSError, ValueError, KeyError, AttributeError, RecursionError):

@@ -134,6 +134,11 @@ public final class HermesConversationService {
      * （传输层丢失事件会抛异常，而不是返回成功）。
      */
     public String awaitFinalText(String conversationKey, Duration timeout) {
+        return awaitFinalText(conversationKey, timeout, ignored -> {});
+    }
+
+    public String awaitFinalText(String conversationKey, Duration timeout,
+                                 java.util.function.Consumer<String> preview) {
         String key = requireKey(conversationKey);
         if (timeout == null) {
             throw new IllegalArgumentException("等待期限必填");
@@ -157,7 +162,7 @@ public final class HermesConversationService {
             binding.awaiting = true;
         }
         try {
-            return runtime.awaitFinalText(submission, timeout);
+            return runtime.awaitFinalText(submission, timeout, preview);
         } finally {
             synchronized (binding) {
                 binding.awaiting = false;

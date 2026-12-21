@@ -127,7 +127,7 @@ def plan(config):
                 'apply per-slot bridge + host INPUT/FORWARD rules before any process starts',
                 'connect each trusted edge to a separate fixed-destination egress namespace',
                 'read back kernel firewall and container isolation; no worker control mount',
-                'configure both edges with matching grant, then admit exactly one stdio owner']}
+                'prepare/readback both edges without capability, commit one grant, activate/readback both with the same grant, then admit one stdio owner']}
 
 
 def cleanup_commands(config, inventory):
@@ -181,7 +181,7 @@ PUBLIC_FIELDS = FIELDS - {'capability'}
 STATE_FIELDS = {'ok', 'role', 'ready', 'revoked', 'spent'}
 
 
-def verify_receipt(result, expected, role, revoked):
+def verify_receipt(result, expected, role, revoked, prepared=False):
     if not isinstance(result, dict) or set(result) != PUBLIC_FIELDS | STATE_FIELDS:
         raise Rejected('control receipt fields mismatch')
     if any(type(result[k]) is not bool for k in ('ok', 'ready', 'revoked', 'spent')):
@@ -193,7 +193,7 @@ def verify_receipt(result, expected, role, revoked):
     if any(type(result[k]) is not type(expected[k]) or result[k] != expected[k]
            for k in PUBLIC_FIELDS):
         raise Rejected('control binding identity mismatch')
-    if result['ready'] is not (not revoked) or result['revoked'] is not revoked or result['spent'] is not revoked:
+    if result['ready'] is not (not revoked and not prepared) or result['revoked'] is not revoked or result['spent'] is not revoked:
         raise Rejected('control readback state mismatch')
     # Active receipts recheck time; exact revocation evidence survives expiry.
     validate_public({k: result[k] for k in PUBLIC_FIELDS}, active=not revoked)
@@ -206,6 +206,13 @@ def control_intent(payload):
     if op == 'configure' and set(payload) == {'op', 'config'}:
         config = validate(payload['config'])
         return payload, {k: config[k] for k in PUBLIC_FIELDS}, False
+    if op == 'prepare' and set(payload) == {'op', 'expected'}:
+        expected = validate_public(payload['expected'])
+        return payload, expected, False
+    if op == 'activate' and set(payload) == {'op', 'expected', 'capability'}:
+        expected = validate_public(payload['expected'])
+        validate(dict(expected, capability=payload['capability']))
+        return payload, expected, False
     if op in ('status', 'revoke'):
         fields = {'op', 'expected'} | ({'incarnation'} if op == 'revoke' else set())
         if set(payload) == fields:
@@ -252,13 +259,13 @@ def main():
             return 0 if write_output(result, deadline) else 1
         if args.command == 'control':
             payload, expected, revoked = control_intent(read_input(deadline))
-            if payload['op'] in ('configure', 'revoke'):
+            if payload['op'] in ('configure', 'prepare', 'activate', 'revoke'):
                 payload = dict(payload, role=args.role)
             receipt = control(args.socket, payload, attempt, deadline)
             # Read back exact target after mutation; no retries on uncertainty.
             status = control(args.socket, {'op':'status'}, attempt, deadline)
-            verify_receipt(receipt, expected, args.role, revoked)
-            verify_receipt(status, expected, args.role, revoked)
+            verify_receipt(receipt, expected, args.role, revoked, prepared=payload['op'] == 'prepare')
+            verify_receipt(status, expected, args.role, revoked, prepared=payload['op'] == 'prepare')
             receipt['readback'] = status
             return 0 if write_output(receipt, deadline) else 1
         config = strict_json(pathlib.Path(args.config).read_bytes())

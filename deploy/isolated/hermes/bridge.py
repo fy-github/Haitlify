@@ -343,8 +343,13 @@ class GatewayProcess:
             process = self.process
             self.process = None
         if process and process.poll() is None:
-            try: os.killpg(process.pid, signal.SIGTERM)
-            except OSError: process.terminate()
+            try:
+                if os.name == "nt":
+                    process.terminate()
+                else:
+                    os.killpg(process.pid, signal.SIGTERM)
+            except OSError:
+                process.terminate()
 
 
 GATEWAY = GatewayProcess()

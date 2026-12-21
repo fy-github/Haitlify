@@ -27,6 +27,7 @@ def home_config_factory():
     if config != {'tools': {'tool_search': {'enabled': 'off'}},
                  'platform_toolsets': {'cli': ['mcp-haitlify']},
                  'compression': {'enabled': False},
+                 'model': {'streaming': False},
                  'agent': {'environment_probe': False}}:
         raise RuntimeError('invalid generated home')
     return Agent()
@@ -65,7 +66,8 @@ def publication_server(directory, mode):
     def cleaned(self):
         result = cleanup(self)
         (d/'cleanup.json').write_text(json.dumps({'state':result,'fds':self.ledger.fds,
-            'record':self.exit_record,'pid':self.pid,'events':self.events}))
+            'record':self.exit_record,'pid':self.pid,'events':self.events,
+            'final_deadline':self.final_deadline}))
         if mode == 'kernel':
             original_read = lc.os.read
             limit = int((d/'readlimit').read_text())
@@ -93,6 +95,9 @@ def publication_server(directory, mode):
                 target = now+30_000_000
                 while time.monotonic_ns() < target: time.sleep(.001)
                 return result
+        if b'"method":"event"' in data:
+            (d/'event-write.json').write_text(json.dumps({'now':time.monotonic_ns(),
+                'deadline':deadline}))
         if mode == 'published' and b'"method":"event"' in data: barrier('published')
         return original_write(fd,data,deadline)
     wb.write = write

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createAppWorkspace } from './ui/appWorkspace'
 import AppOverlays from './components/AppOverlays.vue'
 import AppRouteView from './components/AppRouteView.vue'
@@ -15,6 +16,47 @@ import DefectFailureBanner from './components/defects/DefectFailureBanner.vue'
 const { presentation, testAccess } = createAppWorkspace()
 defineExpose({ testAccess })
 const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, toggleAssistantPanel, closeAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef } = presentation
+
+// Docked assistant width: remembered per browser, clamped so the business
+// workspace beside it always keeps a usable minimum width.
+const ASSISTANT_PANEL_WIDTH_KEY = 'ai-test-platform.assistant-panel-width'
+const ASSISTANT_PANEL_DEFAULT_WIDTH = 400
+const ASSISTANT_PANEL_MIN_WIDTH = 320
+const ASSISTANT_PANEL_MAX_WIDTH = 560
+const ASSISTANT_BUSINESS_MIN_WIDTH = 460
+const ASSISTANT_SIDEBAR_ALLOWANCE = 168
+const clampAssistantPanelPreference = (value: number) => {
+  if (!Number.isFinite(value)) return ASSISTANT_PANEL_DEFAULT_WIDTH
+  return Math.min(ASSISTANT_PANEL_MAX_WIDTH, Math.max(ASSISTANT_PANEL_MIN_WIDTH, Math.round(value)))
+}
+const readAssistantPanelWidth = () => {
+  try {
+    const stored = Number(window.localStorage.getItem(ASSISTANT_PANEL_WIDTH_KEY))
+    return clampAssistantPanelPreference(stored > 0 ? stored : ASSISTANT_PANEL_DEFAULT_WIDTH)
+  } catch {
+    return ASSISTANT_PANEL_DEFAULT_WIDTH
+  }
+}
+const assistantPanelWidth = ref(readAssistantPanelWidth())
+const updateAssistantPanelWidth = (value: number) => { assistantPanelWidth.value = clampAssistantPanelPreference(value) }
+watch(assistantPanelWidth, value => {
+  try { window.localStorage.setItem(ASSISTANT_PANEL_WIDTH_KEY, String(value)) } catch { /* storage unavailable */ }
+})
+const assistantViewportWidth = ref(typeof window === 'undefined' ? 1440 : window.innerWidth)
+const assistantPanelMaxWidth = computed(() => {
+  const viewport = assistantViewportWidth.value
+  return Math.max(ASSISTANT_PANEL_MIN_WIDTH, Math.min(ASSISTANT_PANEL_MAX_WIDTH, viewport - ASSISTANT_SIDEBAR_ALLOWANCE - ASSISTANT_BUSINESS_MIN_WIDTH))
+})
+const assistantOverlayMaxWidth = computed(() => {
+  const viewport = assistantViewportWidth.value
+  return Math.max(ASSISTANT_PANEL_MIN_WIDTH, Math.min(ASSISTANT_PANEL_MAX_WIDTH, viewport - 48))
+})
+const dockedAssistantPanelWidth = computed(() => Math.min(assistantPanelWidth.value, assistantPanelMaxWidth.value))
+const overlayAssistantPanelWidth = computed(() => Math.min(assistantPanelWidth.value, assistantOverlayMaxWidth.value))
+const assistantDrawerSize = computed(() => isNarrowViewport.value ? '100%' : `${overlayAssistantPanelWidth.value}px`)
+const trackAssistantViewport = () => { assistantViewportWidth.value = window.innerWidth }
+onMounted(() => window.addEventListener('resize', trackAssistantViewport, { passive: true }))
+onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewport))
 </script>
 
 <template>
@@ -24,6 +66,7 @@ const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNa
   />
   <AppShell
     v-else-if="authStatus === 'authenticated'"
+    :style="{ '--assistant-panel-width': `${dockedAssistantPanelWidth}px` }"
     :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
     :sidebar-visible="!isNarrowViewport"
     :inspector-visible="!isCompactDesktop && assistantPanelOpen && activeNav !== 'assistant'"
@@ -67,6 +110,11 @@ const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNa
       <AssistantChatPanel
         :user="currentUser"
         :workspace="assistantWorkspace"
+        :width="dockedAssistantPanelWidth"
+        :min-width="ASSISTANT_PANEL_MIN_WIDTH"
+        :max-width="assistantPanelMaxWidth"
+        resizable
+        @update:width="updateAssistantPanelWidth"
         @close="closeAssistantPanel"
       />
     </template>
@@ -155,12 +203,17 @@ const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNa
     v-model="assistantPanelOpen"
     class="studio-assistant-drawer"
     title="项目助手"
-    size="min(440px, 94vw)"
+    :size="assistantDrawerSize"
     direction="rtl"
   >
     <AssistantChatPanel
       :user="currentUser"
       :workspace="assistantWorkspace"
+      :width="overlayAssistantPanelWidth"
+      :min-width="ASSISTANT_PANEL_MIN_WIDTH"
+      :max-width="assistantOverlayMaxWidth"
+      :resizable="!isNarrowViewport"
+      @update:width="updateAssistantPanelWidth"
       @close="closeAssistantPanel"
     />
   </ResponsiveDrawer>

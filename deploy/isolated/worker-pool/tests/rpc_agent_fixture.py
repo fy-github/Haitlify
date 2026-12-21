@@ -1,4 +1,5 @@
 """Local-only, importable subprocess factories. Never a production model."""
+from contextlib import ExitStack
 import json
 import os
 import pathlib
@@ -131,21 +132,11 @@ class RescueChild:
     valid_tool_names = EXACT_TOOLS
 
     def __init__(self, factory_ref):
-        self._child = _REAL_CHILD(factory_ref)
-        self.proc = self._child.proc
-        self.stopped = self._child.stopped
-        self.pending = self._child.pending
-        self.buffer = self._child.buffer
         path = pathlib.Path(os.environ['RPC_RESCUE_SOCKET'])
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(path))
-        listener.listen(1)
-        self._rescue_path = path
-        self._rescue_listener = listener
-        self._rescue_stop = threading.Event()
+        self._stop_lock = threading.Lock()
+        self._stop_state = 'new'
         def serve():
             try:
-                listener.settimeout(.1)
                 while not self._rescue_stop.is_set():
                     try:
                         connection, _ = listener.accept()
@@ -153,30 +144,64 @@ class RescueChild:
                         continue
                     try:
                         if connection.recv(32) in (b'cleanup', b'kill-owned'):
-                            if self.proc.poll() is None:
-                                os.killpg(self.proc.pid, signal.SIGKILL)
-                            self.proc.wait()
-                            connection.sendall(b'cleaned')
+                            try:
+                                self.interrupt()
+                            except Exception:
+                                connection.sendall(b'failed')
+                            else:
+                                connection.sendall(b'cleaned')
                             return
                     finally:
                         connection.close()
             except OSError:
                 return
-            finally:
-                listener.close()
-                path.unlink(missing_ok=True)
-        threading.Thread(target=serve, daemon=True).start()
+        # Never start an ignoring child without a usable rescue channel.
+        with ExitStack() as rollback:
+            listener = rollback.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            listener.bind(str(path))
+            rollback.callback(path.unlink, missing_ok=True)
+            listener.listen(1)
+            listener.settimeout(.1)
+            self._rescue_path = path
+            self._rescue_listener = listener
+            self._rescue_stop = threading.Event()
+            if _REAL_CHILD is None:
+                raise RuntimeError('fixture child factory not installed')
+            self._child = _REAL_CHILD(factory_ref)
+            rollback.callback(self._child.interrupt)
+            self.proc = self._child.proc
+            self.pending = self._child.pending
+            self.buffer = self._child.buffer
+            threading.Thread(target=serve, daemon=True).start()
+            rollback.pop_all()
+
+    @property
+    def stopped(self):
+        # Stop supervising I/O as soon as teardown starts; this is not an ACK.
+        return self._stop_state != 'new'
 
     def interrupt(self):
-        if self.stopped:
-            return
-        self.stopped = True
-        try:
-            self._child.interrupt()
-        finally:
-            self._rescue_stop.set()
-            self._rescue_listener.close()
-            self._rescue_path.unlink(missing_ok=True)
+        with self._stop_lock:
+            if self._stop_state == 'confirmed':
+                return
+            if self._stop_state != 'new':
+                raise RuntimeError('owner cleanup unconfirmed')
+            self._stop_state = 'stopping'
+            try:
+                try:
+                    self._child.interrupt()
+                    if (self.proc.poll() is None or not self.proc.stdin.closed
+                            or not self.proc.stdout.closed):
+                        raise RuntimeError('incomplete child cleanup')
+                finally:
+                    self._rescue_stop.set()
+                    self._rescue_listener.close()
+                    self._rescue_path.unlink(missing_ok=True)
+            except BaseException:
+                # Child.stopped is set before killpg. Never replay that signal.
+                self._stop_state = 'failed'
+                raise
+            self._stop_state = 'confirmed'
 
 def factory():
     directory = pathlib.Path(os.environ['RPC_TEST_DIR'])

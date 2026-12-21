@@ -17,6 +17,89 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 from worker_test_paths import scratch_root
 SCRATCH = scratch_root()
 class EdgeTests(unittest.TestCase):
+    def test_production_edge_rejects_legacy_configure_before_prepare(self):
+        for role in ('mcp', 'provider'):
+            with self.subTest(role=role), tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+                control = str(pathlib.Path(tmp) / 'control.sock')
+                key = pathlib.Path(tmp) / 'key'; key.write_text('DUMMY-PROVIDER-KEY')
+                path = '/mcp' if role == 'mcp' else '/v1/chat/completions'
+                proc = subprocess.Popen([sys.executable, '-u', str(ROOT / 'edge.py'),
+                    '--role', role, '--listen', '127.0.0.1', '--port', '0', '--control', control,
+                    '--target', 'https://example.invalid' + path, '--model', 'fixture',
+                    *(['--key-file', str(key)] if role == 'provider' else [])],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    address = json.loads(proc.stdout.readline())
+                    config = grant()
+                    def command(message):
+                        with socket.socket(socket.AF_UNIX) as sock:
+                            sock.settimeout(3); sock.connect(control)
+                            sock.sendall(json.dumps(message).encode() + b'\n')
+                            return json.loads(sock.makefile('rb').readline())
+                    self.assertFalse(command({'op':'configure','role':role,'config':config})['ok'])
+                    self.assertFalse(command({'op':'status'})['ready'])
+                    public = {key: value for key, value in config.items() if key != 'capability'}
+                    self.assertFalse(command({'op':'prepare','role':role,'expected':public})['ready'])
+                    self.assertTrue(command({'op':'activate','role':role,'expected':public,
+                                             'capability':config['capability']})['ready'])
+                    self.assertNotIn(config['capability'], json.dumps(command({'op':'status'})))
+                    self.assertEqual(address['mode'], 'REQUIRES-HOST-FIREWALL')
+                finally:
+                    proc.terminate(); proc.wait(timeout=5); proc.stdout.close(); proc.stderr.close()
+
+    def test_prepared_edge_rejects_data_until_matching_activation(self):
+        seen = []
+        class Upstream(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.path)
+                self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b'{}')
+            def log_message(self, *args): pass
+        upstream = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True); thread.start()
+        try:
+            with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+                control = str(pathlib.Path(tmp) / 'control.sock')
+                proc = subprocess.Popen([sys.executable, '-u', str(ROOT / 'edge.py'),
+                    '--role', 'mcp', '--listen', '127.0.0.1', '--port', '0', '--control', control,
+                    '--target', f'http://127.0.0.1:{upstream.server_port}/mcp', '--local-test', '--model', 'fixture'],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    address = json.loads(proc.stdout.readline())
+                    config = grant(); public = {key: value for key, value in config.items() if key != 'capability'}
+                    def command(message):
+                        with socket.socket(socket.AF_UNIX) as sock:
+                            sock.settimeout(3); sock.connect(control)
+                            sock.sendall(json.dumps(message).encode() + b'\n')
+                            return json.loads(sock.makefile('rb').readline())
+                    def request():
+                        conn = http.client.HTTPConnection('127.0.0.1', address['port'], timeout=3)
+                        conn.request('POST', '/mcp', json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/list'}),
+                                     {'Content-Type':'application/json'})
+                        result = conn.getresponse(); code = result.status; result.read(); conn.close()
+                        return code
+                    self.assertEqual(request(), 403)
+                    prepared = command({'op':'prepare','role':'mcp','expected':public})
+                    self.assertEqual(prepared['ready'], False)
+                    self.assertEqual(command({'op':'status'})['ready'], False)
+                    self.assertEqual(request(), 403)
+                    self.assertFalse(command({'op':'activate','role':'mcp','expected':dict(public, binding='wrong'),
+                                              'capability':config['capability']})['ok'])
+                    self.assertEqual(request(), 403)
+                    activated = command({'op':'activate','role':'mcp','expected':public,'capability':config['capability']})
+                    self.assertTrue(activated['ready'])
+                    self.assertNotIn(config['capability'], json.dumps(activated))
+                    self.assertFalse(command({'op':'activate','role':'mcp','expected':public,
+                                              'capability':config['capability']})['ok'])
+                    self.assertEqual(request(), 200)
+                    self.assertEqual(seen, ['/mcp'])
+                    self.assertTrue(command({'op':'revoke','role':'mcp','incarnation':public['incarnation'],
+                                             'expected':public})['revoked'])
+                    self.assertEqual(request(), 403)
+                finally:
+                    proc.terminate(); proc.wait(timeout=5); proc.stdout.close(); proc.stderr.close()
+        finally:
+            upstream.shutdown(); upstream.server_close(); thread.join()
+
     def test_chunked_mcp_request_is_forwarded_after_configuration(self):
         """The pinned MCP SDK may use chunked Streamable HTTP bodies."""
         seen = []

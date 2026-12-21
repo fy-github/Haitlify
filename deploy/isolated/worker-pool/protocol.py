@@ -39,18 +39,39 @@ class Lease:
     def __init__(self):
         self.lock = threading.RLock()
         self.config = None
+        self.prepared = None
         self.spent = False
+
+    def prepare(self, public):
+        with self.lock:
+            if self.config is not None or self.prepared is not None or self.spent:
+                raise Rejected('single-use incarnation; recreate after cleanup')
+            self.prepared = validate_public(public)
+            return dict(self.prepared)
+
+    def activate(self, expected, capability):
+        with self.lock:
+            if self.prepared is None or self.config is not None or self.spent:
+                raise Rejected('no prepared identity')
+            public = validate_public(expected)
+            if public != self.prepared:
+                raise Rejected('stale lease identity')
+            config = validate(dict(public, capability=capability))
+            self.config = config
+            self.prepared = None
+            return public
 
     def configure(self, config):
         with self.lock:
-            if self.config is not None or self.spent:
+            if self.config is not None or self.prepared is not None or self.spent:
                 raise Rejected('single-use incarnation; recreate after cleanup')
             self.config = validate(config)
             return {k: v for k, v in self.config.items() if k != 'capability'}
 
     def status(self):
         with self.lock:
-            public = {k: self.config[k] if self.config else None
+            identity = self.config if self.config is not None else self.prepared
+            public = {k: identity[k] if identity else None
                       for k in FIELDS - {'capability'}}
             return dict(public, ready=bool(self.config and not self.spent and
                                           self.config['expiry'] > time.time()),
@@ -65,9 +86,14 @@ class Lease:
     def revoke(self, expected):
         with self.lock:
             expected = validate_public(expected, active=False)
-            if self.config is None or any(
-                    type(expected[k]) is not type(self.config[k]) or expected[k] != self.config[k]
+            identity = self.config if self.config is not None else self.prepared
+            if identity is None or any(
+                    type(expected[k]) is not type(identity[k]) or expected[k] != identity[k]
                     for k in FIELDS - {'capability'}):
                 raise Rejected('stale lease identity')
             self.spent = True
-            self.config['capability'] = ''
+            if self.config is not None:
+                self.config['capability'] = ''
+            self.prepared = None
+            if self.config is None:
+                self.config = dict(expected, capability='')
