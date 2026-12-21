@@ -131,6 +131,8 @@ const bootstrapAuth = authSession.bootstrap
 const handleLogout = authSession.handleLogout
 
 const appShell = createAppShell({
+  get sidebarGroups() { return sidebarGroups },
+  get authenticated() { return authStatus.value === 'authenticated' },
   get importedProjects() { return importedProjects },
   get activeProjectId() { return activeProjectId },
   get requirementAnalysisProjectName() { return requirementAnalysisProjectName },

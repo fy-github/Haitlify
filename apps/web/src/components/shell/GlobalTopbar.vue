@@ -3,10 +3,15 @@ import { Bell, Bot, Menu, Search } from '@lucide/vue'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { PrimaryArea, PrimaryAreaId } from '../../ui/navigation/appSidebar'
 
+const shortLabels: Record<PrimaryAreaId, string> = {
+  home: '工作台', cases: '用例', execution: '执行', quality: '质量', overview: '概览', settings: '设置'
+}
+
 type SyncState = 'synced' | 'syncing' | 'conflict'
 
 const props = withDefaults(defineProps<{
   sidebarCollapsed: boolean
+  assistantOpen?: boolean
   projectLabel: string
   sectionLabel: string
   searchValue: string
@@ -114,12 +119,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
       <button
         v-for="area in primaryAreas"
         :key="area.id"
+        :aria-label="area.label"
+        :data-short-label="shortLabels[area.id]"
         type="button"
         :class="{ 'is-active': area.id === activePrimaryId }"
         :aria-current="area.id === activePrimaryId ? 'page' : undefined"
         @click="emit('selectPrimary', area)"
       >
-        {{ area.label }}
+        <span>{{ area.label }}</span>
       </button>
     </nav>
 
@@ -136,7 +143,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
     <span class="studio-sync-state" role="status">{{ syncStateLabel[props.syncState] }}</span>
 
     <div class="studio-topbar__tools">
-      <button type="button" class="studio-assistant-entry" @click="emit('openAssistant')">
+      <button type="button" class="studio-assistant-entry" :aria-expanded="assistantOpen" @click="emit('openAssistant')">
         <Bot :size="17" aria-hidden="true" />
         AI 助手
       </button>

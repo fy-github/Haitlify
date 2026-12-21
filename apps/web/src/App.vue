@@ -95,6 +95,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
         :task-status-label="globalLongTaskLabel"
         :user-initials="currentUserInitials"
         :user-display-name="currentUser?.displayName || currentUser?.username || ''"
+        :assistant-open="assistantPanelOpen"
         :primary-areas="primaryAreas"
         :active-primary-id="activePrimaryId"
         @toggle-sidebar="toggleStudioNavigation"
