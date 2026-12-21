@@ -97,7 +97,7 @@ describe('CasesView integration', () => {
   it('mounts with an empty library and names the active case category', async () => {
     const wrapper = mountView(await loadView())
     expect(wrapper.exists()).toBe(true)
-    expect(wrapper.find('.settings-page-kicker').text()).toContain('用例库')
+    expect(wrapper.get('.cv-workspace').attributes('aria-label')).toBe('用例库')
     // 页面标题是用例类别,表格区标题才是目录范围
     expect(wrapper.find('h1').text()).toBe('接口用例')
     expect(wrapper.find('.cv-list-heading h2').text()).toBe('全部用例')

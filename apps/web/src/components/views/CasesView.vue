@@ -161,12 +161,12 @@ const formatSavedAt = (value: string): string => (value || '').slice(0, 16).repl
 
 const COLUMN_WIDTH: Record<string, number> = {
   title: 280,
-  project: 140,
-  module: 120,
+  project: 86,
+  module: 92,
   pageName: 150,
-  caseType: 104,
-  priority: 84,
-  executionResult: 104,
+  caseType: 80,
+  priority: 72,
+  executionResult: 86,
   method: 96,
   path: 220,
   startUrl: 190,
@@ -174,7 +174,8 @@ const COLUMN_WIDTH: Record<string, number> = {
   viewport: 110,
   interfaceName: 180
 }
-const columnWidth = (key: string): number => COLUMN_WIDTH[key] ?? 170
+const columnWidth = (key: string): string =>
+  key === 'title' && isInterface.value ? 'var(--case-title-width)' : `${COLUMN_WIDTH[key] ?? 170}px`
 
 const dataColumns = computed(() => columns.visibleFields(columnKind.value).filter((field) => field.key !== 'caseId'))
 
@@ -214,9 +215,7 @@ const columnsDialogVisible = computed({
 <template>
   <header class="settings-page-head cases-head">
     <div>
-      <span class="settings-page-kicker">用例库</span>
       <h1>{{ isInterface ? '接口用例' : 'Web 用例' }}</h1>
-      <p>用例按项目与模块归档；筛选与排序只影响当前视图，不改动用例内容。</p>
     </div>
     <div class="toolbar">
       <el-button @click="refreshSavedCases">
@@ -250,7 +249,6 @@ const columnsDialogVisible = computed({
       <div class="cv-dir-head">
         <h2>{{ isInterface ? '接口用例目录' : 'Web 用例目录' }}</h2>
       </div>
-      <p class="cv-dir-note">按项目与模块组织；点击项目展开模块。</p>
 
       <button
         type="button"
@@ -361,7 +359,7 @@ const columnsDialogVisible = computed({
       </div>
 
       <div class="cv-scroll" tabindex="0" role="region" aria-label="用例列表，可横向滚动">
-        <table v-if="isInterface" class="cv-table">
+        <table v-if="isInterface" class="cv-table cv-interface-table">
           <thead>
             <tr>
               <th class="cv-check-col">
@@ -378,10 +376,10 @@ const columnsDialogVisible = computed({
               <th
                 v-for="field in dataColumns"
                 :key="field.key"
-                :style="{ width: `${columnWidth(field.key)}px` }"
+                :style="{ width: columnWidth(field.key) }"
               >{{ field.label }}</th>
-              <th style="width: 150px">保存时间</th>
-              <th class="cv-actions-col" style="width: 190px">操作</th>
+              <th style="width: 134px">保存时间</th>
+              <th class="cv-actions-col" style="width: 184px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -400,7 +398,7 @@ const columnsDialogVisible = computed({
                   @change="toggleRow(row, ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td class="cv-id-col">{{ row.row.caseId }}</td>
+              <td class="cv-id-col" :title="row.row.caseId">{{ row.row.caseId }}</td>
               <td v-for="field in dataColumns" :key="field.key">
                 <button
                   v-if="field.key === 'title'"
@@ -410,7 +408,12 @@ const columnsDialogVisible = computed({
                   :title="fieldCellText(row.row, field.key)"
                   @click="openRowEdit(row)"
                 >{{ fieldCellText(row.row, field.key) }}</button>
-                <template v-else>{{ fieldCellText(row.row, field.key) }}</template>
+                <span
+                  v-else
+                  :class="{ 'cv-priority': field.key === 'priority', 'cv-result': field.key === 'executionResult' }"
+                  :data-value="field.key === 'priority' || field.key === 'executionResult' ? row.row[field.key] : undefined"
+                  :title="fieldCellText(row.row, field.key)"
+                >{{ fieldCellText(row.row, field.key) }}</span>
               </td>
               <td>{{ formatSavedAt(row.savedAt) }}</td>
               <td class="cv-actions-col">
@@ -453,9 +456,9 @@ const columnsDialogVisible = computed({
               <th
                 v-for="field in dataColumns"
                 :key="field.key"
-                :style="{ width: `${columnWidth(field.key)}px` }"
+                :style="{ width: columnWidth(field.key) }"
               >{{ field.label }}</th>
-              <th style="width: 150px">保存时间</th>
+              <th style="width: 134px">保存时间</th>
               <th class="cv-actions-col" style="width: 210px">操作</th>
             </tr>
           </thead>
@@ -475,7 +478,7 @@ const columnsDialogVisible = computed({
                   @change="toggleRow(row, ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td class="cv-id-col">{{ row.row.caseId }}</td>
+              <td class="cv-id-col" :title="row.row.caseId">{{ row.row.caseId }}</td>
               <td v-for="field in dataColumns" :key="field.key">
                 <button
                   v-if="field.key === 'title'"
@@ -485,7 +488,12 @@ const columnsDialogVisible = computed({
                   :title="row.row.title"
                   @click="openRowEdit(row)"
                 >{{ row.row.title }}</button>
-                <template v-else>{{ webCellText(row.row as unknown as Record<string, unknown>, field.key) }}</template>
+                <span
+                  v-else
+                  :class="{ 'cv-priority': field.key === 'priority', 'cv-result': field.key === 'executionResult' }"
+                  :data-value="field.key === 'priority' || field.key === 'executionResult' ? row.row[field.key] : undefined"
+                  :title="webCellText(row.row as unknown as Record<string, unknown>, field.key)"
+                >{{ webCellText(row.row as unknown as Record<string, unknown>, field.key) }}</span>
               </td>
               <td>{{ formatSavedAt(row.savedAt) }}</td>
               <td class="cv-actions-col">
@@ -521,7 +529,6 @@ const columnsDialogVisible = computed({
       />
 
       <div class="cv-foot">
-        <span>共 {{ activeLibraryTotal }} 条 · 每页 {{ libraryPageSize }} 条</span>
         <button type="button" @click="deleteLibraryCasesByScope">删除当前筛选</button>
       </div>
     </div>
