@@ -52,6 +52,8 @@ export interface HomeWorkItem {
   project: string
   kind: HomeWorkKind
   savedAt?: string
+  unexecuted?: boolean
+  execution?: { endedAt: string; total: number; passed: number }
   statusLabel?: string
   tone?: HomeTone
   context?: string
