@@ -30,8 +30,8 @@ defineExpose({
         <header v-if="automationKind === 'api'" v-show="apiAutomationWorkspaceMode === 'prepare'" class="topbar automation-topbar">
           <div class="automation-topbar__title">
             <h1>API 自动化</h1>
-            <p class="automation-topbar__subtitle">
-              当前筛选 {{ filteredAutomationCases.length }} 条用例；运行环境与参数在「运行配置」中维护。
+            <p v-if="automationSelection.length" class="automation-topbar__subtitle">
+              已勾选 {{ automationSelection.length }} 条用例
             </p>
           </div>
           <div class="toolbar">
@@ -88,7 +88,6 @@ defineExpose({
               <div class="panel-head stacked automation-panel-head">
                 <div class="automation-panel-title-row">
                   <strong>接口自动化用例</strong>
-                  <span>当前 {{ filteredAutomationCases.length }} 条</span>
                 </div>
                 <div class="automation-control-row">
                   <div class="case-filters compact-toolbar automation-filter-row" data-kind="api">
@@ -154,7 +153,7 @@ defineExpose({
                     </div>
                     </div>
                     <div v-if="automationKind === 'api'" class="action-cluster action-cluster-danger">
-                      <div class="summary-tags summary-tags-inline">
+                      <div v-if="activeAutomationRunSummary.total" class="summary-tags summary-tags-inline">
                         <el-tag type="info">总数 {{ activeAutomationRunSummary.total }}</el-tag>
                         <el-tag type="success">通过 {{ activeAutomationRunSummary.passed }}</el-tag>
                         <el-tag type="danger">失败 {{ activeAutomationRunSummary.failed }}</el-tag>
@@ -340,6 +339,12 @@ defineExpose({
   margin-left: 0;
 }
 
+.automation-topbar .toolbar :deep(.el-button > span) { gap: 5px; }
+@media (min-width: 901px) {
+  .automation-topbar .toolbar .el-button:not(.is-link):not(.is-text) { font-size: 13px; }
+  .automation-topbar .toolbar .el-button--primary { order: 1; }
+}
+
 /* 工作区：去掉旧浅绿渐变叠层，统一浅色画布 + 24px 留白 */
 .automation-workspace {
   padding: 0 24px 24px;
@@ -355,13 +360,13 @@ defineExpose({
   border: 1px solid #e2eeea;
   border-radius: 12px;
   background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  box-shadow: none;
 }
 
 .automation-metrics .metric-card {
   min-height: 0;
   gap: 3px;
-  padding: 12px 16px;
+  padding: 14px 20px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -373,14 +378,15 @@ defineExpose({
 }
 
 .automation-metrics .metric-card span {
-  color: #6c7480;
-  font-size: 11px;
+  color: #54636a;
+  font-size: 13px;
   line-height: 1.4;
 }
 
 .automation-metrics .metric-card strong {
-  color: #222936;
-  font-size: 18px;
+  color: #1c3434;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -389,7 +395,7 @@ defineExpose({
   border: 1px solid #e2eeea;
   border-radius: 12px;
   background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  box-shadow: none;
 }
 
 .automation-panel .automation-panel-head {
@@ -406,10 +412,6 @@ defineExpose({
   line-height: 1.4;
 }
 
-.automation-panel-title-row > span {
-  color: #8a9890;
-  font-size: 11px;
-}
 
 .automation-panel .automation-control-row {
   gap: 10px 14px;

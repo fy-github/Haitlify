@@ -68,24 +68,27 @@ const resultStatus = (testCase: SavedAutomationCase): AutomationRunStatus | 'pen
     :data="cases"
     row-key="automationLibraryId"
     height="100%"
-    border
     @selection-change="handleSelectionChange"
   >
     <el-table-column type="selection" width="48" fixed />
-    <el-table-column prop="id" label="自动化ID" width="140" fixed />
-    <el-table-column prop="project" label="项目" width="130" />
-    <el-table-column prop="module" label="模块" width="150" />
-    <el-table-column prop="name" label="用例名称" min-width="260" />
-    <el-table-column prop="method" label="方法" width="90" />
-    <el-table-column prop="path" label="路径" min-width="260" />
-    <el-table-column prop="expectedStatus" label="期望状态" width="110" />
-    <el-table-column label="执行状态" width="110">
+    <el-table-column prop="id" label="自动化ID" show-overflow-tooltip width="140" fixed />
+    <el-table-column prop="project" label="项目" width="96" show-overflow-tooltip />
+    <el-table-column prop="module" label="模块" width="100" show-overflow-tooltip />
+    <el-table-column prop="name" label="用例名称" min-width="210" class-name="execution-name" />
+    <el-table-column prop="method" label="方法" width="84">
+      <template #default="{ row }">
+        <span class="http-method" :data-method="row.method">{{ row.method }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column label="执行状态" width="96">
       <template #default="{ row }">
         <el-tag :type="automationStatusTagType(resultStatus(row))" effect="light">
           {{ automationStatusLabel(resultStatus(row)) }}
         </el-tag>
       </template>
     </el-table-column>
+    <el-table-column prop="path" label="路径" min-width="180" show-overflow-tooltip />
+    <el-table-column prop="expectedStatus" label="期望状态" width="96" />
     <el-table-column label="实际状态" width="100">
       <template #default="{ row }">
         {{ resultMap.get(row.id)?.actualStatus || '-' }}
@@ -102,7 +105,7 @@ const resultStatus = (testCase: SavedAutomationCase): AutomationRunStatus | 'pen
       </template>
     </el-table-column>
     <el-table-column prop="sourceCaseId" label="来源用例" width="120" />
-    <el-table-column label="操作" width="280" fixed="right">
+    <el-table-column label="操作" :width="resultMap.size || defectDraftByReportCaseId.size ? 280 : 160" fixed="right">
       <template #default="{ row }">
         <div class="table-actions">
           <el-button link @click.stop="emit('openCurl', row)">cURL</el-button>
@@ -130,6 +133,22 @@ const resultStatus = (testCase: SavedAutomationCase): AutomationRunStatus | 'pen
 </template>
 
 <style scoped>
+.case-table {
+  --el-table-border-color: #e9eef1;
+  --el-table-row-hover-bg-color: #effaf6;
+}
+.case-table :deep(th.el-table__cell) { background: #f5f8f9; color: #526171; font-size: 12px; font-weight: 500; }
+.case-table :deep(td.el-table__cell) { height: 48px; font-size: 13px; color: #455363; }
+.case-table :deep(td.execution-name .cell) { font-size: 14px; font-weight: 500; color: #162f32; overflow-wrap: anywhere; }
+.case-table .table-actions { padding: 0; gap: 5px; justify-content: space-between; flex-wrap: wrap; }
+.case-table .table-actions :deep(.el-button) { margin: 0; padding-inline: 4px; font-size: 12px; }
+.http-method { font: 600 12px ui-monospace, monospace; color: #566276; }
+.http-method[data-method="GET"] { color: #14795f; }
+.http-method[data-method="POST"] { color: #365bb3; }
+.http-method[data-method="PUT"], .http-method[data-method="PATCH"] { color: #935b12; }
+.http-method[data-method="DELETE"] { color: #b23e40; }
+
+
 /* The two sticky edges exceed the narrow scrollport. Keep every column and
    desktop pinning; mobile users can pan the complete row normally. */
 @media (max-width: 768px) {
