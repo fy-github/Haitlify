@@ -394,7 +394,9 @@ class AssistantConversationMcpPermitTest {
         assertThat(asUser(tenant.username(), () -> submitting(conversation,
             message("permit-unqueued", "这一轮会被排队"))).state())
             .isEqualTo(AssistantConversationService.STATE_UNKNOWN);
-        assertThat(CONTROL.writeCount()).as("先武装后派发：失败前已经配置过一次").isEqualTo(1);
+        assertThat(CONTROL.writeCount()).as("先武装后派发，失败时在许可内清除条目").isEqualTo(2);
+        assertThat(CONTROL.writes().getLast()).as("拒绝派发后网关条目必须被清除").isNull();
+        assertThat(CONTROL.currentEntry()).isNull();
 
         STUB.mode(ConversationHermesStub.Mode.NORMAL);
         ConversationTurnFixture.Turn second =

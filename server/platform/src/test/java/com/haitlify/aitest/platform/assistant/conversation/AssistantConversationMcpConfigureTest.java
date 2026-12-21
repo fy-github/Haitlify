@@ -35,6 +35,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.haitlify.aitest.platform.assistant.execution.ExecutionBindingService;
 import com.haitlify.aitest.platform.assistant.mcp.McpLeaseRegistry;
 import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseCapabilityRegistry;
+import com.haitlify.aitest.platform.assistant.mcp.ReadOnlyCaseQueryService;
 import com.haitlify.aitest.platform.security.SecretCipher;
 
 import tools.jackson.databind.JsonNode;
@@ -71,6 +72,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {
     "app.assistant.conversation.enabled=true",
+    "spring.datasource.driver-class-name=com.haitlify.aitest.platform.assistant.conversation.AssistantConversationMcpConfigureTest$QueryFaultDriver",
     "app.assistant.conversation.mcp-lease.enabled=true",
     "app.assistant.conversation.mcp-lease.configure-gateway=true",
     "app.assistant.conversation.mcp-lease.public-base-url=https://assistant.internal",
@@ -91,6 +93,26 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 class AssistantConversationMcpConfigureTest {
+
+    /** Intercept only the query thread, below the application pool and transaction manager. */
+    public static final class QueryFaultDriver extends org.h2.Driver {
+        private static final ThreadLocal<List<String>> failures = new ThreadLocal<>();
+
+        @Override public java.sql.Connection connect(String url, java.util.Properties info) throws java.sql.SQLException {
+            var connection = super.connect(url, info);
+            if (connection == null) return null;
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, method, args) -> {
+                    var trace = failures.get();
+                    if (trace != null && (method.getName().equals("commit") || method.getName().equals("rollback"))) {
+                        trace.add(method.getName());
+                        throw new java.sql.SQLException("injected query transaction failure", "45000");
+                    }
+                    try { return method.invoke(connection, args); }
+                    catch (java.lang.reflect.InvocationTargetException ex) { throw ex.getCause(); }
+                });
+        }
+    }
 
     private static final ConversationHermesStub STUB = ConversationHermesStub.start();
     private static final RecordingGatewayMcpControl RECORDER = new RecordingGatewayMcpControl();
@@ -122,6 +144,7 @@ class AssistantConversationMcpConfigureTest {
     @Autowired ExecutionBindingService execution;
     @Autowired McpLeaseRegistry registry;
     @Autowired ReadOnlyCaseCapabilityRegistry queryRegistry;
+    @Autowired ReadOnlyCaseQueryService queries;
     @Autowired AssistantConversationLeaseProvisioner provisioner;
     @Autowired AssistantReadOnlyQueryProvisioner queryProvisioner;
     @Autowired AssistantConversationService service;
@@ -203,9 +226,11 @@ class AssistantConversationMcpConfigureTest {
 
         // 先武装后派发的证据：即使派发失败，也已经为这一轮武装并配置过一次 URL。
         List<String> applied = RECORDER.writes();
-        assertThat(applied).hasSize(1);
+        assertThat(applied).hasSize(2);
         String configured = applied.get(0);
         assertThat(configured).matches("https://assistant\\.internal/mcp-lease/[A-Za-z0-9_-]{43}");
+        assertThat(applied.get(1)).as("拒绝派发必须在释放许可前清除网关条目").isNull();
+        assertThat(RECORDER.currentEntry()).isNull();
 
         assertThat(registry.resolve(leaseIdOf(configured))).as("派发失败不得留下孤儿端点").isEmpty();
         assertThat(provisioner.endpointFor(conversationId)).isEmpty();
@@ -273,6 +298,82 @@ class AssistantConversationMcpConfigureTest {
         // HANG 的这一轮只能等回复超时落成 UNKNOWN：等它落地，网关级许可才会释放给后面的用例
         // （许可覆盖到终态，这是有意的：终态之前的任何改写都可能落在本轮的会话上）。
         awaitState(conversationId, TURN_REQUEST_ID, AssistantConversationService.STATE_UNKNOWN);
+    }
+
+    @Test
+    void driverRejectingCommitAndRollbackCannotSupplyHistoryOrCompleteTheTurn() throws Exception {
+        String conversationId = createConversation();
+        String requestId = "query-double-failure";
+        var trace = new ArrayList<String>();
+        var failure = new AtomicReference<Throwable>();
+        STUB.onPromptSubmit(() -> {
+            QueryFaultDriver.failures.set(trace);
+            try {
+                failure.set(catchThrowable(() -> queries.query(leaseIdOf(RECORDER.currentEntry()), json.createObjectNode())));
+            } finally {
+                QueryFaultDriver.failures.remove();
+            }
+        });
+        assertThat(submitQuery(conversationId, requestId).getResponse().getStatus()).isEqualTo(202);
+        awaitTerminalSettled(conversationId, requestId);
+        assertThat(failure.get()).isInstanceOf(RuntimeException.class);
+        assertThat(trace).containsSubsequence("commit", "rollback");
+        assertThat(messageState(conversationId, requestId)).isEqualTo(AssistantConversationService.STATE_FAILED);
+        assertThat(queries.lastResult(conversationId, requestId)).isNull();
+        assertThat(queryRegistry.size()).isZero();
+        var history = mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversationId)
+            .with(user(tenant.username()))).andExpect(status().isOk()).andReturn();
+        var messages = read(history).path("messages");
+        assertThat(messages.size()).isOne();
+        assertThat(messages.get(0).path("role").asString()).isEqualTo("USER");
+        assertThat(messages.get(0).path("toolResultJson").isTextual()).isFalse();
+    }
+
+    @Test
+    void rejectedDispatchRevokesAndDropsCachedResultEvenWithoutReplyConsumer() throws Exception {
+        STUB.mode(ConversationHermesStub.Mode.QUEUED);
+        String conversationId = createConversation();
+        String requestId = "query-rejected";
+        AtomicReference<ReadOnlyCaseQueryService.QueryResult> observed = new AtomicReference<>();
+        RECORDER.onNextWrite(() -> observed.set(queries.query(leaseIdOf(RECORDER.currentEntry()), json.createObjectNode())));
+        var response = submitQuery(conversationId, requestId);
+        assertThat(observed.get()).isNotNull();
+        assertThat(response.getResponse().getStatus()).isEqualTo(503);
+        assertThat(queryRegistry.size()).isZero();
+        assertThat(RECORDER.writes()).as("拒绝派发必须先清除本轮配置的网关条目")
+            .hasSize(2);
+        assertThat(RECORDER.writes().getFirst()).matches("https://assistant\\.internal/mcp-query/[A-Za-z0-9_-]{43}");
+        assertThat(RECORDER.writes().getLast()).isNull();
+        assertThat(RECORDER.currentEntry()).as("拒绝派发不得留下能力条目").isNull();
+        assertThat(queries.lastResult(conversationId, requestId)).isEqualTo(observed.get());
+        // Remove only this fixture's durable fact so a lingering cache entry is observable.
+        assertThat(jdbc.update("update assistant_conversation_messages set tool_result_json=null where conversation_id=? and request_id=? and tool_result_json is not null",
+            conversationId, requestId)).isOne();
+        assertThat(queries.lastResult(conversationId, requestId)).isNull();
+    }
+
+    @Test
+    void queryRevokedBeforeGatewayClearAndDurableResultSurvives() throws Exception {
+        String conversationId = createConversation();
+        String requestId = "query-success";
+        AtomicReference<Integer> activeAtClear = new AtomicReference<>();
+        RECORDER.onNextWrite(() -> queries.query(leaseIdOf(RECORDER.currentEntry()), json.createObjectNode()));
+        RECORDER.onNextClear(() -> activeAtClear.set(queryRegistry.size()));
+        var response = submitQuery(conversationId, requestId);
+        assertThat(response.getResponse().getStatus()).isEqualTo(202);
+        awaitState(conversationId, requestId, AssistantConversationService.STATE_COMPLETED);
+        awaitTerminalSettled(conversationId, requestId);
+        assertThat(activeAtClear.get()).isZero();
+        assertThat(queries.lastResult(conversationId, requestId)).isNotNull();
+    }
+
+    private MvcResult submitQuery(String conversationId, String requestId) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/assistant/conversations/{id}/messages", conversationId)
+                .with(user(tenant.username())).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId", requestId, "text", "查询接口用例", "task", "QUERY_CASES"))))
+            .andReturn();
+        if (result.getResponse().getStatus() == 202) startedTurns.add(new String[] {conversationId, requestId});
+        return result;
     }
 
     @Test

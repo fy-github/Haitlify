@@ -638,6 +638,7 @@ class AssistantConversationService {
         // 闸门拒绝、许可被占、派发失败、参数非法、{@code Error} 全部走下面同一个 finally，
         // 没有任何一条「记得补一句」的逐路径清理。
         boolean handedToConsumer = false;
+        boolean permitAcquired = false;
         try {
             // 1) 本地闸门：只读账本与该单元的句柄，不触达 wire、也不动租约。账本还开着就拒绝本轮——
             //    若先武装再判断，本轮会被拒而上一轮仍在跑的租约已经被 arm 作废，等于砍掉正在用的端点。
@@ -653,6 +654,7 @@ class AssistantConversationService {
                 recordMcpTrace(conversationId, requestId, MCP_TRACE_PERMIT_BUSY);
                 return refusedWithoutWire(attempt, MCP_PERMIT_BUSY_DETAIL);
             }
+            permitAcquired = true;
             // 许可与租约的所有权在这里只有两种归宿：本方法的 finally（同步窗口的失败），或交给 handOff
             // 之后由终态消费者的 finally 归还。中途没有任何一条「记得释放」的逐路径清理。
             // 3) 先武装：网关必须在会话建立之前就能拿到本轮的端点（见 mcp/README.md 的顺序要求）。
@@ -671,28 +673,7 @@ class AssistantConversationService {
                 endpoint = armLease(conversationId, actor.id(), conversation.projectId(), requestId);
             }
             // 4) 再配置：写<b>本单元</b>的条目 + reload；本轮没有端点也必须显式清除（fail-closed，不回退旧 URL）。
-            boolean configured;
-            boolean queryConfigurationSucceeded = false;
-            try {
-                configured = configureGatewayMcp(unit, conversationId, requestId, endpoint);
-                queryConfigurationSucceeded = !QUERY_TASK.equals(attempt.taskMode()) || configured;
-            } catch (Error fatal) {
-                // Do not convert a fatal JVM error into a normal assistant response.  Revoke
-                // the query capability before rethrowing; the enclosing finally still releases
-                // the gateway permit and execution-unit lease.
-                if (QUERY_TASK.equals(attempt.taskMode()) && queryProvisioner != null) {
-                    queryProvisioner.disarm(conversationId);
-                }
-                throw fatal;
-            } finally {
-                // A configurator/readback can throw Error (not only RuntimeException).  The outer
-                // hold-release finally must preserve that fatal throwable, while this capability
-                // is always revoked on every non-success query configuration exit.
-                if (QUERY_TASK.equals(attempt.taskMode()) && !queryConfigurationSucceeded
-                        && queryProvisioner != null) {
-                    queryProvisioner.disarm(conversationId);
-                }
-            }
+            boolean configured = configureGatewayMcp(unit, conversationId, requestId, endpoint);
             if (QUERY_TASK.equals(attempt.taskMode()) && !configured) {
                 return refusedWithoutWire(attempt, "查询工具配置/回读失败，未派发");
             }
@@ -713,7 +694,14 @@ class AssistantConversationService {
             return handOff(unit, conversation, actor, attempt, submission);
         } finally {
             if (!handedToConsumer) {
-                releaseTurnHold(unit, attempt.id());
+                try {
+                    if (permitAcquired) {
+                        disarmTurn(conversationId, requestId);
+                        clearGatewayEntryForTerminalTurn(unit, attempt.id());
+                    }
+                } finally {
+                    releaseTurnHold(unit, attempt.id());
+                }
             }
         }
     }
@@ -759,20 +747,27 @@ class AssistantConversationService {
         } finally {
             if (!handedOff) {
                 // 这一轮没有被任何消费者持有：先撤销它的租约（不留孤儿端点），再释放两层闸门。
-                disarmTurn(conversationId, attempt.requestId());
-                // 同一出口必须释放<b>两层</b>闸门。只 abandon 运行时占位是不够的：本层 activeTurns 里若还留着
-                // 这一轮，submit 的外层 finally 会因为 containsValue 仍为 true 而把消息 id 留在 liveTurns 里，
-                // 于是一行早已放弃的 SUBMITTED 永久「看起来还在跑」——陈旧扫描永远跳过它，账本无法自愈，
-                // 此后每次提交都在 activeTurns.containsKey 上 409 到进程重启。这就是「占位漏放」的同一类砖死，
-                // 只是发生在 dispatchReply / activeTurns.put 这一跳上（Error 不是 RuntimeException，逐路径清理
-                // 覆盖不到）。remove(k, v) 幂等，正常 handedOff 路径不走这里（消费者自己会 remove）。
-                activeTurns.remove(conversationId, active);
-                unit.conversations().abandon(conversationId,
-                    abandonedReason == null ? ACCEPTANCE_WINDOW_ERROR_DETAIL : abandonedReason);
-                // 网关级许可与单元在飞租约的释放点之一（受理窗口）：仍然只在 finally 里，因此
-                // Error/Throwable 也覆盖。顺序纪律：先撤销本轮租约、再放许可、最后归还单元租约——
-                // 放掉的顺序会让下一轮先去武装，而这一轮的端点还没撤。
-                releaseTurnHold(unit, attempt.id());
+                try {
+                    disarmTurn(conversationId, attempt.requestId());
+                    // 同一出口必须释放<b>两层</b>闸门。只 abandon 运行时占位是不够的：本层 activeTurns 里若还留着
+                    // 这一轮，submit 的外层 finally 会因为 containsValue 仍为 true 而把消息 id 留在 liveTurns 里，
+                    // 于是一行早已放弃的 SUBMITTED 永久「看起来还在跑」——陈旧扫描永远跳过它，账本无法自愈，
+                    // 此后每次提交都在 activeTurns.containsKey 上 409 到进程重启。这就是「占位漏放」的同一类砖死，
+                    // 只是发生在 dispatchReply / activeTurns.put 这一跳上（Error 不是 RuntimeException，逐路径清理
+                    // 覆盖不到）。remove(k, v) 幂等，正常 handedOff 路径不走这里（消费者自己会 remove）。
+                    activeTurns.remove(conversationId, active);
+                    unit.conversations().abandon(conversationId,
+                        abandonedReason == null ? ACCEPTANCE_WINDOW_ERROR_DETAIL : abandonedReason);
+                } finally {
+                    // 网关级许可与单元在飞租约的释放点之一（受理窗口）：仍然只在 finally 里，因此
+                    // Error/Throwable 也覆盖。顺序纪律：先撤销本轮租约、清网关条目、再放许可、最后归还单元租约——
+                    // 放掉的顺序会让下一轮先去武装，而这一轮的端点还没撤。
+                    try {
+                        clearGatewayEntryForTerminalTurn(unit, attempt.id());
+                    } finally {
+                        releaseTurnHold(unit, attempt.id());
+                    }
+                }
             }
         }
     }
@@ -970,6 +965,8 @@ class AssistantConversationService {
                     "Hermes 终态回复为空，不能当作成功");
                 return;
             }
+            // Close the tool before reading the authoritative V84 fact, not after gateway I/O.
+            if (QUERY_TASK.equals(user.taskMode()) && queryProvisioner != null) queryProvisioner.disarm(conversationId);
             var queryResult = QUERY_TASK.equals(user.taskMode()) && queryService != null
                 ? queryService.lastResult(conversationId, user.requestId()) : null;
             if (QUERY_TASK.equals(user.taskMode()) && queryResult == null) {
@@ -1004,9 +1001,6 @@ class AssistantConversationService {
             // 写库失败时本 finally 仍会走完 ②③④，那一行只能等陈旧归一化（≤ staleAfter）自愈——
             // 这是已知的有界代价，不是回退。
             try {
-                if (QUERY_TASK.equals(user.taskMode()) && queryService != null) {
-                    queryService.clearResult(conversationId, user.requestId());
-                }
                 clearGatewayEntryAndReleasePermit(unit, messageId, conversationId);
             } finally {
                 // ④ 两道本层闸门在<b>任何</b>出口都要松开：清条目抛 Error 时（许可已由 ③ 的 finally
@@ -1150,9 +1144,9 @@ class AssistantConversationService {
 
     private void clearGatewayEntryAndReleasePermit(GatewayUnits.TurnUnit unit, String messageId, String conversationId) {
         try {
+            if (conversationId != null && queryProvisioner != null) queryProvisioner.disarm(conversationId);
             clearGatewayEntryForTerminalTurn(unit, messageId);
         } finally {
-            if (conversationId != null && queryProvisioner != null) queryProvisioner.disarm(conversationId);
             releaseTurnHold(unit, messageId);
         }
     }

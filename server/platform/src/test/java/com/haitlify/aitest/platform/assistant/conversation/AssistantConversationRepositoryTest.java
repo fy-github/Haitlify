@@ -130,6 +130,18 @@ class AssistantConversationRepositoryTest {
             + " where id=?", String.class, id)).isEqualTo("turn-ref-1");
     }
 
+    @Test
+    void lateReplyCannotPromoteUnknownTurnOrInsertAssistantMessage() {
+        Fixture fixture = fixture();
+        String id = seed(fixture, "req-late", "UNKNOWN", Instant.now());
+
+        fixture.repository().completeTurn(id, fixture.conversationId(), 7L, "迟到回复");
+
+        assertThat(state(fixture, id)).isEqualTo("UNKNOWN");
+        assertThat(fixture.jdbc().queryForObject("select count(*) from assistant_conversation_messages"
+            + " where conversation_id=? and role='ASSISTANT'", Integer.class, fixture.conversationId())).isZero();
+    }
+
     // ------------------------------------------------------------ N-a 陈旧扫描
 
     /** 陈旧扫描只看时间是不够的：本 JVM 仍占有的行哪怕很老也不得被判死。 */

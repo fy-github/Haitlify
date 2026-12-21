@@ -257,7 +257,12 @@ class AssistantConversationRepository {
                       String taskMode, String toolResultJson) {
         Instant now = Instant.now();
         transaction.executeWithoutResult(status -> {
-            updateMessageState(userMessageId, "COMPLETED", null);
+            int claimed = jdbc.update("update assistant_conversation_messages set state = 'COMPLETED',"
+                + " failure_detail = null, updated_at = ? where id = ? and state = 'SUBMITTED'",
+                now, userMessageId);
+            // A stale reply must be a no-op. In particular, it must not promote an
+            // UNKNOWN turn or append an ASSISTANT row after reconciliation won.
+            if (claimed != 1) return;
             if (taskMode != null && toolResultJson != null) storeToolResult(userMessageId, taskMode, toolResultJson);
             insertMessage(new Message(java.util.UUID.randomUUID().toString(), conversationId, actorId, null,
                 "ASSISTANT", replyText, "COMPLETED", null, null, null, now));
