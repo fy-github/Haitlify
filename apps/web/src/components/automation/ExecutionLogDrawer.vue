@@ -1,143 +1,107 @@
 <script setup lang="ts">
-import { toRefs } from 'vue'
+import ExecutionPanel from './ExecutionPanel.vue'
+import ExecutionSections from './ExecutionSections.vue'
+import { FileText } from '@lucide/vue'
+import { computed, toRefs } from 'vue'
 import type { ExecutionLogDrawerModel } from '../../ui/executionLogModel'
 import WebStepEvidenceCard from './WebStepEvidenceCard.vue'
-import ActionIrViewerDialog from './ActionIrViewerDialog.vue'
+import ActionIrContent from './ActionIrContent.vue'
 import { automationStatusLabel, automationStatusTagType, formatLogValue, reportStepEvidence, reportWebStepLogs } from '../../ui/automationFormat'
-import type { WebAutomationBrowser } from '../../domain/webAutomationCase'
-import type { WebAutomationAction } from '../../domain/webAutomationCase'
-import type { WebAutomationMockOutcome } from '../../domain/webAutomation'
-import type { WebAutomationAuthenticationMode } from '../../domain/webAutomation'
-import type { AutomationRunResult } from '../../domain/apiAutomation'
 const props = defineProps<{ model: ExecutionLogDrawerModel }>()
-const { automationLogVisible, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase } = toRefs(props.model)
+const { automationLogVisible, selectedAutomationResult, selectedActionIrCase } = toRefs(props.model)
 
+const hasDiagnostics = computed(() => {
+  const result = selectedAutomationResult.value
+  return result?.consoleErrors?.length || result?.pageErrors?.length || result?.failedRequests?.length || result?.pageHtmlSnippet
+})
 </script>
 
 <template>
-<el-drawer v-model="automationLogVisible" class="web-automation-drawer web-automation-log-drawer" size="720px" title="执行日志">
-      <div class="curl-preview" v-if="selectedAutomationResult">
-        <div class="request-summary">
-          <span class="method-pill" :data-method="selectedAutomationResult.method">{{ selectedAutomationResult.method }}</span>
-          <code>{{ selectedAutomationResult.request.url }}</code>
-          <el-tag :type="automationStatusTagType(selectedAutomationResult.status)">
-            {{ automationStatusLabel(selectedAutomationResult.status) }}
-          </el-tag>
+  <el-drawer v-model="automationLogVisible" class="web-automation-drawer web-automation-log-drawer xp-drawer"
+    :with-header="false" size="min(650px, 100vw)" title="执行日志">
+    <ExecutionPanel title="执行日志" :icon="FileText" @close="automationLogVisible = false">
+      <template v-if="automationLogVisible && selectedAutomationResult">
+        <div class="xp-meta">
+          <strong :data-status="selectedAutomationResult.status">{{ automationStatusLabel(selectedAutomationResult.status) }}</strong>
+          <span>{{ selectedAutomationResult.caseId }}</span><span>{{ selectedAutomationResult.module }}</span>
+          <span>{{ selectedAutomationResult.durationMs }} ms</span>
         </div>
-        <div v-if="selectedAutomationResult.method === 'WEB'" class="log-grid">
-          <div class="log-card">
-            <strong>执行摘要</strong>
-            <pre>{{ formatLogValue({
-              caseId: selectedAutomationResult.caseId,
-              sourceCaseId: selectedAutomationResult.sourceCaseId,
-              module: selectedAutomationResult.module,
-              status: selectedAutomationResult.status,
-              durationMs: selectedAutomationResult.durationMs,
-              failedStepId: selectedAutomationResult.failedStepId,
-              screenshotPath: selectedAutomationResult.screenshotPath
-            }) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>失败原因</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.errorMessage) }}</pre>
-          </div>
-          <div class="log-card full-width" v-if="selectedAutomationResult.screenshotPath">
-            <strong>失败截图</strong>
-            <a :href="selectedAutomationResult.screenshotPath" target="_blank" rel="noreferrer">
-              {{ selectedAutomationResult.screenshotPath }}
-            </a>
-          </div>
-          <div class="log-card full-width">
-            <strong>步骤日志</strong>
+        <h3 class="xp-name">{{ selectedAutomationResult.name }}</h3>
+        <code class="xp-url">{{ selectedAutomationResult.method }} {{ selectedAutomationResult.request.url }}</code>
+        <p v-if="selectedAutomationResult.errorMessage" class="xp-issue">{{ selectedAutomationResult.errorMessage }}</p>
+        <ExecutionSections v-if="selectedAutomationResult.method === 'WEB'" v-slot="{ active }"
+          :key="`web-${selectedAutomationResult.caseId}`" :labels="['步骤日志', '步骤证据', 'Action IR', '页面异常', '执行摘要']">
+          <div v-show="active === '步骤日志'">
             <div v-if="reportWebStepLogs(selectedAutomationResult).length" class="report-web-step-items">
               <div
                 v-for="step in reportWebStepLogs(selectedAutomationResult)"
                 :key="step.stepId"
                 class="report-web-step-item expanded"
               >
-                <span class="report-web-step-action">{{ step.action }}</span>
-                <el-tag v-if="step.phase" size="small" effect="plain">{{ step.phase }}</el-tag>
-                <code class="report-web-step-target">{{ step.target }}</code>
+                <strong>{{ step.name || step.action }}</strong>
                 <el-tag :type="automationStatusTagType(step.status)" effect="light">
                   {{ automationStatusLabel(step.status) }}
                 </el-tag>
-                <span>{{ step.durationMs }} ms</span>
-                <span v-if="step.pageUrl">页面：{{ step.pageUrl }}</span>
-                <span v-if="step.name">步骤：{{ step.name }}</span>
+                <span class="xp-duration">{{ step.durationMs }} ms</span>
+                <code class="xp-step-target">{{ [step.phase, step.action, step.target].filter(Boolean).join(' · ') }}</code>
+                <code v-if="step.pageUrl" class="xp-step-target">{{ step.pageUrl }}</code>
                 <pre v-if="step.errorMessage" class="report-html-snippet">{{ step.errorMessage }}</pre>
               </div>
             </div>
-            <pre v-else>{{ formatLogValue([]) }}</pre>
+            <p v-else class="xp-empty">未记录步骤日志。</p>
           </div>
-          <div class="log-card full-width" v-if="reportStepEvidence(selectedAutomationResult).length">
-            <strong>步骤证据</strong>
-            <WebStepEvidenceCard :evidence="reportStepEvidence(selectedAutomationResult)" />
+          <div v-show="active === '步骤证据'">
+            <p v-if="!reportStepEvidence(selectedAutomationResult).length && !selectedAutomationResult.screenshotPath" class="xp-empty">未记录步骤证据。</p>
+            <a v-if="selectedAutomationResult.screenshotPath" :href="selectedAutomationResult.screenshotPath" target="_blank" rel="noreferrer">
+              {{ selectedAutomationResult.screenshotPath }}
+            </a>
+            <WebStepEvidenceCard v-if="reportStepEvidence(selectedAutomationResult).length" :evidence="reportStepEvidence(selectedAutomationResult)" />
           </div>
-          <div class="log-card full-width">
-            <strong>Action IR</strong>
-            <el-button size="small" data-testid="open-action-ir-viewer" @click="actionIrViewerVisible = true">
-              查看 Action IR / 用例步骤
-            </el-button>
-            <ActionIrViewerDialog
-              v-model:visible="actionIrViewerVisible"
-              :title="`Action IR / 用例步骤 · ${selectedAutomationResult.name || selectedAutomationResult.caseId}`"
-              :actions="selectedActionIrCase?.actions"
-              :steps="selectedActionIrCase?.steps"
-            />
+          <div v-show="active === 'Action IR'">
+            <ActionIrContent v-if="active === 'Action IR'" :actions="selectedActionIrCase?.actions" :steps="selectedActionIrCase?.steps" />
           </div>
-          <div class="log-card full-width" v-if="selectedAutomationResult.pageHtmlSnippet">
-            <strong>页面片段</strong>
-            <pre>{{ selectedAutomationResult.pageHtmlSnippet }}</pre>
+          <div v-show="active === '页面异常'">
+            <p v-if="!hasDiagnostics" class="xp-empty">本次执行未记录页面异常。</p>
+            <div v-if="selectedAutomationResult.pageHtmlSnippet">
+              <strong>页面片段</strong>
+              <pre>{{ selectedAutomationResult.pageHtmlSnippet }}</pre>
+            </div>
+            <div v-if="selectedAutomationResult.consoleErrors?.length">
+              <strong>控制台异常</strong>
+              <pre>{{ formatLogValue(selectedAutomationResult.consoleErrors) }}</pre>
+            </div>
+            <div v-if="selectedAutomationResult.pageErrors?.length">
+              <strong>页面异常</strong>
+              <pre>{{ formatLogValue(selectedAutomationResult.pageErrors) }}</pre>
+            </div>
+            <div v-if="selectedAutomationResult.failedRequests?.length">
+              <strong>失败请求</strong>
+              <pre>{{ formatLogValue(selectedAutomationResult.failedRequests) }}</pre>
+            </div>
           </div>
-          <div class="log-card" v-if="selectedAutomationResult.consoleErrors?.length">
-            <strong>Console Errors</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.consoleErrors) }}</pre>
-          </div>
-          <div class="log-card" v-if="selectedAutomationResult.pageErrors?.length">
-            <strong>Page Errors</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.pageErrors) }}</pre>
-          </div>
-          <div class="log-card full-width" v-if="selectedAutomationResult.failedRequests?.length">
-            <strong>Failed Requests</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.failedRequests) }}</pre>
-          </div>
-        </div>
-        <div v-else class="log-grid">
-          <div class="log-card">
-            <strong>请求头</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.request.headers) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>请求体</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.request.body) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>断言规则</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.request.assertions) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>预期返回体</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.expectedResponseBody) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>实际返回体</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.actualResponseBody ?? selectedAutomationResult.responseBody) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>错误信息</strong>
-            <pre>{{ formatLogValue(selectedAutomationResult.errorMessage) }}</pre>
-          </div>
-          <div class="log-card">
-            <strong>执行摘要</strong>
-            <pre>{{ formatLogValue({
-              caseId: selectedAutomationResult.caseId,
-              expectedStatus: selectedAutomationResult.expectedStatus,
-              actualStatus: selectedAutomationResult.actualStatus,
-              durationMs: selectedAutomationResult.durationMs,
-              responseBodyMatch: selectedAutomationResult.responseBodyMatch
-            }) }}</pre>
-          </div>
-        </div>
-      </div>
-    </el-drawer>
+          <pre v-show="active === '执行摘要'">{{ formatLogValue({
+            caseId: selectedAutomationResult.caseId, sourceCaseId: selectedAutomationResult.sourceCaseId,
+            module: selectedAutomationResult.module, status: selectedAutomationResult.status,
+            durationMs: selectedAutomationResult.durationMs, failedStepId: selectedAutomationResult.failedStepId,
+            screenshotPath: selectedAutomationResult.screenshotPath
+          }) }}</pre>
+        </ExecutionSections>
+        <ExecutionSections v-else v-slot="{ active }" :key="selectedAutomationResult.caseId"
+          :labels="['执行摘要', '请求头', '请求体', '断言规则', '预期返回体', '实际返回体']">
+          <pre v-if="active === '请求头'">{{ formatLogValue(selectedAutomationResult.request.headers) }}</pre>
+          <pre v-else-if="active === '请求体'">{{ formatLogValue(selectedAutomationResult.request.body) }}</pre>
+          <pre v-else-if="active === '断言规则'">{{ formatLogValue(selectedAutomationResult.request.assertions) }}</pre>
+          <pre v-else-if="active === '预期返回体'">{{ formatLogValue(selectedAutomationResult.expectedResponseBody) }}</pre>
+          <pre v-else-if="active === '实际返回体'">{{ formatLogValue(selectedAutomationResult.actualResponseBody === undefined ? selectedAutomationResult.responseBody : selectedAutomationResult.actualResponseBody) }}</pre>
+          <pre v-else>{{ formatLogValue({
+            caseId: selectedAutomationResult.caseId, expectedStatus: selectedAutomationResult.expectedStatus,
+            actualStatus: selectedAutomationResult.actualStatus, durationMs: selectedAutomationResult.durationMs,
+            responseBodyMatch: selectedAutomationResult.responseBodyMatch
+          }) }}</pre>
+        </ExecutionSections>
+      </template>
+      <p v-else class="xp-empty">未记录执行日志。</p>
+      <template #footer><button type="button" class="xp-button" @click="automationLogVisible = false">关闭</button></template>
+    </ExecutionPanel>
+  </el-drawer>
 </template>

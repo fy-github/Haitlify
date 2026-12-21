@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ExecutionPanel from './ExecutionPanel.vue'
+import ExecutionSections from './ExecutionSections.vue'
+import { ListOrdered } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import {
   Activity,
@@ -209,6 +212,13 @@ const detailCanTransferDefect = computed(() =>
   detailRow.value?.status === 'failed' || detailRow.value?.status === 'error'
 )
 const detailOpenable = computed(() => Boolean(selectedRow.value))
+
+const showDetailLog = () => {
+  const row = detailRow.value
+  if (!row?.caseId || !row.result) return
+  detailVisible.value = false
+  emit('openLog', row.caseId)
+}
 
 const openDetail = () => {
   if (!detailOpenable.value) return
@@ -509,40 +519,29 @@ watch(() => props.view.timeline, (timeline) => {
       </div>
     </div>
 
-    <el-drawer v-model="detailVisible" class="web-ed-detail-drawer" :with-header="false" size="520px" direction="rtl">
-      <div class="web-ed-detail" data-testid="web-run-detail">
-        <header class="web-ed-drawer__head">
-          <div>
-            <p class="web-ed-kicker">{{ detailRow?.caseId || '未选择用例' }}</p>
-            <h2 class="web-ed-drawer__title">{{ detailRow?.name || '用例详情' }}</h2>
-            <p class="web-ed-drawer__sub">内容取自本次运行快照的用例与结果字段，不含推测数据。</p>
-          </div>
-          <button
-            type="button"
-            class="web-ed-drawer__close"
-            data-testid="close-web-run-detail"
-            aria-label="关闭用例详情"
-            @click="detailVisible = false"
-          >×</button>
-        </header>
-
-        <div class="web-ed-detail__body">
-          <dl class="web-ed-detail__list">
-            <div><dt>执行状态</dt><dd>{{ detailRow ? statusLabel(detailRow.status) : '未知' }}</dd></div>
-            <div v-if="detailRow?.loopLabel"><dt>循环轮次</dt><dd>{{ detailRow.loopLabel }}</dd></div>
-            <div v-if="detailRow?.result"><dt>耗时</dt><dd>{{ durationLabel(detailRow.result.durationMs) }}</dd></div>
-            <div v-if="detailRow?.module"><dt>模块</dt><dd>{{ detailRow.module }}</dd></div>
-            <div v-if="detailRow?.pageName"><dt>页面</dt><dd>{{ detailRow.pageName }}</dd></div>
-            <div v-if="detailRow?.startUrl"><dt>起始地址</dt><dd class="web-run-monitor-view__wrap-text">{{ detailRow.startUrl }}</dd></div>
-            <div v-if="detailRow?.result?.failedStepId"><dt>失败步骤</dt><dd>{{ detailRow.result.failedStepId }}</dd></div>
-            <div v-if="detailRow?.result?.errorMessage"><dt>错误信息</dt><dd class="web-run-monitor-view__wrap-text">{{ detailRow.result.errorMessage }}</dd></div>
-          </dl>
-
-          <section class="web-ed-detail__section">
-            <h3>步骤日志</h3>
+    <el-drawer v-model="detailVisible" class="web-ed-detail-drawer xp-drawer" title="Web 用例详情"
+      :with-header="false" size="min(650px, 100vw)" direction="rtl">
+      <ExecutionPanel title="Web 用例详情" :icon="ListOrdered" data-testid="web-run-detail"
+        close-test-id="close-web-run-detail" @close="detailVisible = false">
+        <div class="xp-meta">
+          <strong :data-status="detailRow?.status">{{ detailRow ? statusLabel(detailRow.status) : '未知' }}</strong>
+          <span>{{ detailRow?.caseId || '未选择用例' }}</span>
+          <span v-if="detailRow?.loopLabel">{{ detailRow.loopLabel }}</span>
+          <span v-if="detailRow?.result">{{ durationLabel(detailRow.result.durationMs) }}</span>
+        </div>
+        <h3 class="xp-name">{{ detailRow?.name || '用例详情' }}</h3>
+        <p class="xp-property">{{ [detailRow?.module, detailRow?.pageName].filter(Boolean).join(' / ') }}</p>
+        <code v-if="detailRow?.startUrl" class="xp-url">{{ detailRow.startUrl }}</code>
+        <p v-if="detailRow?.result?.failedStepId || detailRow?.result?.errorMessage" class="xp-issue">
+          <strong v-if="detailRow.result.failedStepId">失败步骤 {{ detailRow.result.failedStepId }}</strong>
+          {{ detailRow.result.errorMessage }}
+        </p>
+        <ExecutionSections v-if="detailVisible" v-slot="{ active }" :key="detailRow?.caseId" :labels="['步骤日志', '页面异常', '截图证据']">
+          <section v-show="active === '步骤日志'">
             <ol v-if="detailStepLogs.length" class="web-ed-detail__steps">
               <li v-for="log in detailStepLogs" :key="log.stepId" :class="`is-${log.status}`">
-                <span>{{ phaseName(log.phase || 'test') }}</span>
+                <component :is="statusIcon(log.status)" :size="16" role="img" :aria-label="statusLabel(log.status)" />
+                <span v-if="log.phase && log.phase !== 'test'">{{ phaseName(log.phase) }}</span>
                 <strong>{{ log.name }}</strong>
                 <small>{{ log.action }} · {{ durationLabel(log.durationMs) }}</small>
                 <em v-if="log.errorMessage">{{ log.errorMessage }}</em>
@@ -550,43 +549,31 @@ watch(() => props.view.timeline, (timeline) => {
             </ol>
             <p v-else>该结果未包含步骤日志。</p>
           </section>
-
-          <section v-if="detailConsoleErrors.length || detailPageErrors.length || detailFailedRequests.length" class="web-ed-detail__section">
-            <h3>页面与控制台异常</h3>
+          <section v-show="active === '页面异常'">
+            <p v-if="!detailConsoleErrors.length && !detailPageErrors.length && !detailFailedRequests.length" class="xp-empty">
+              本次执行未记录页面异常。
+            </p>
             <ul class="web-ed-detail__errors">
               <li v-for="message in detailConsoleErrors" :key="`console-${message}`">控制台：{{ message }}</li>
               <li v-for="message in detailPageErrors" :key="`page-${message}`">页面异常：{{ message }}</li>
               <li v-for="message in detailFailedRequests" :key="`request-${message}`">失败请求：{{ message }}</li>
             </ul>
           </section>
-
-          <section v-if="detailScreenshotPath" class="web-ed-detail__section">
-            <h3>截图证据</h3>
-            <p class="web-run-monitor-view__wrap-text">{{ detailScreenshotPath }}</p>
-            <p>证据路径由 Runner 返回，未在此渲染为实时截图。</p>
+          <section v-show="active === '截图证据'">
+            <code v-if="detailScreenshotPath" class="xp-url">{{ detailScreenshotPath }}</code>
+            <p v-else class="xp-empty">本次执行未记录截图。</p>
           </section>
-
-          <p v-if="detailRow?.status === 'pending'">
-            该用例尚未执行：没有步骤日志、响应或截图证据。
-          </p>
-        </div>
-
-        <footer class="web-ed-detail__foot">
-          <button type="button" class="web-ed-btn" data-testid="detail-open-log" @click="detailRow?.caseId && emit('openLog', detailRow.caseId)">
-            <TerminalSquare :size="14" aria-hidden="true" />执行日志
+        </ExecutionSections>
+        <template #footer>
+          <button type="button" class="xp-button" data-testid="detail-open-log"
+            :disabled="!detailRow?.result" @click="showDetailLog">
+            <TerminalSquare :size="15" />执行日志
           </button>
-          <div class="web-ed-detail__foot-actions">
-            <button
-              v-if="detailCanTransferDefect && detailRow?.caseId"
-              type="button"
-              class="web-ed-btn"
-              :aria-label="`将 Web 用例 ${detailRow.caseId} 转为缺陷`"
-              @click="emit('transferDefect', detailRow.caseId)"
-            >转缺陷</button>
-            <button type="button" class="web-ed-btn web-ed-btn--primary" @click="detailVisible = false">关闭详情</button>
-          </div>
-        </footer>
-      </div>
+          <button v-if="detailCanTransferDefect && detailRow?.caseId" type="button" class="xp-button primary"
+            :aria-label="`将 Web 用例 ${detailRow.caseId} 转为缺陷`" @click="detailVisible = false; emit('transferDefect', detailRow.caseId)">转缺陷</button>
+          <button v-else type="button" class="xp-button primary" @click="detailVisible = false">关闭详情</button>
+        </template>
+      </ExecutionPanel>
     </el-drawer>
   </section>
 </template>

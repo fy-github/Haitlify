@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ExecutionPanel from './ExecutionPanel.vue'
+import ExecutionSections from './ExecutionSections.vue'
+import { Terminal } from '@lucide/vue'
 import { toRefs } from 'vue'
 import type { CurlPreviewDrawerModel } from '../../ui/curlPreviewModel'
 import { Copy } from '@lucide/vue'
@@ -9,24 +12,27 @@ const { curlVisible, copyCurl, executableRequest, curlText } = toRefs(props.mode
 </script>
 
 <template>
-<el-drawer v-model="curlVisible" class="curl-preview-drawer" size="min(620px, 100vw)" title="可执行请求">
-      <div class="curl-preview">
-        <div class="curl-preview-head">
-          <span>请求预览</span>
-          <div class="drawer-actions">
-            <el-button @click="curlVisible = false">关闭</el-button>
-            <el-button type="primary" @click="copyCurl">
-              <Copy :size="16" />
-              复制 cURL
-            </el-button>
-          </div>
+  <el-drawer v-model="curlVisible" class="curl-preview-drawer xp-drawer" :with-header="false" size="min(650px, 100vw)" title="可执行请求">
+    <ExecutionPanel title="可执行请求" :icon="Terminal" @close="curlVisible = false">
+      <template v-if="executableRequest">
+        <div class="xp-meta">
+          <strong>{{ executableRequest.method }}</strong>
+          <span>预期 HTTP {{ executableRequest.expectedStatus }}</span>
         </div>
-        <div class="request-summary" v-if="executableRequest">
-          <span class="method-pill" :data-method="executableRequest.method">{{ executableRequest.method }}</span>
-          <code>{{ executableRequest.url }}</code>
-          <el-tag size="small">预期 {{ executableRequest.expectedStatus }}</el-tag>
-        </div>
-        <pre>{{ curlText }}</pre>
-      </div>
-    </el-drawer>
+        <code class="xp-url">{{ executableRequest.url }}</code>
+        <ExecutionSections v-if="curlVisible" v-slot="{ active }" :labels="['cURL', '请求头', '请求体']">
+          <pre v-if="active === 'cURL'">{{ curlText }}</pre>
+          <pre v-else-if="active === '请求头'">{{ JSON.stringify(executableRequest.headers, null, 2) }}</pre>
+          <p v-else-if="executableRequest.body === undefined" class="xp-empty">该请求没有请求体。</p>
+          <pre v-else>{{ JSON.stringify(executableRequest.body, null, 2) }}</pre>
+        </ExecutionSections>
+      </template>
+      <p v-else class="xp-empty">暂无可执行请求。</p>
+      <template #footer>
+        <button type="button" class="xp-button primary" :disabled="!curlText" @click="copyCurl">
+          <Copy :size="15" />复制 cURL
+        </button>
+      </template>
+    </ExecutionPanel>
+  </el-drawer>
 </template>

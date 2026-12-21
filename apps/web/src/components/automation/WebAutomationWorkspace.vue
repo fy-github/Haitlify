@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { LockKeyhole, X } from '@lucide/vue'
+import { Monitor, ChevronRight, ChevronDown } from '@lucide/vue'
+import ExecutionPanel from './ExecutionPanel.vue'
 import './web-execution-design.css'
 import type { WebAutomationRunStatus } from '../../domain/webAutomation'
 import type { SavedWebAutomationRunCase } from '../../domain/webAutomationRepository'
@@ -27,7 +28,7 @@ interface WebAutomationWorkspaceProps {
   }
   preparation: {
     environmentId: string
-    environments: Array<{ value: string; label: string; baseUrl?: string }>
+    environments: Array<{ value: string; label: string; baseUrl?: string; loginReadyLabel?: string }>
     browser: string
     browsers: WebRunBrowserOption[]
     loopCount: number
@@ -109,7 +110,6 @@ const suiteSelection = ref('')
 
 const MIN_LOOP_COUNT = 1
 const MAX_LOOP_COUNT = 20
-const LOOP_ERROR = '循环次数需为 1–20 的整数'
 
 // 执行范围标签取真实范围：有选中按选中条数，否则按当前筛选条数（与 buildWebAutomationScope 一致）。
 const executeLabel = computed(() => props.table.selectedIds.length > 0
@@ -128,7 +128,6 @@ const executionOccurrences = computed(() => props.preflight.effectiveCount * pro
 
 /* ── 运行配置抽屉：草稿 / 已应用 两态，关闭或 Esc 丢弃未应用修改 ─────────────── */
 const runtimeConfigVisible = ref(false)
-const runtimeError = ref('')
 const runtimeLoopInvalid = ref(false)
 const runtimeDraft = reactive({ environmentId: '', browser: '', loopCount: MIN_LOOP_COUNT })
 const runtimeApplied = reactive({ environmentId: '', browser: '', loopCount: MIN_LOOP_COUNT })
@@ -147,14 +146,15 @@ const syncRuntimeState = () => {
   }
   Object.assign(runtimeApplied, applied)
   Object.assign(runtimeDraft, applied)
-  runtimeError.value = ''
   runtimeLoopInvalid.value = false
 }
 
 // 环境地址取草稿所选环境自己的地址:草稿换成 B 就必须显示 B,不能沿用父级已应用环境的地址。
-const draftEnvironmentBaseUrl = computed(() =>
-  props.preparation.environments.find((environment) => environment.value === runtimeDraft.environmentId)?.baseUrl || ''
+const draftEnvironment = computed(() =>
+  props.preparation.environments.find(environment => environment.value === runtimeDraft.environmentId)
 )
+const draftLoginLabel = computed(() => draftEnvironment.value?.loginReadyLabel
+  ?? (runtimeDraft.environmentId === props.preparation.environmentId ? props.preparation.loginReadyLabel : '未提供登录状态'))
 
 const openRuntimeConfig = () => {
   syncRuntimeState()
@@ -163,16 +163,13 @@ const openRuntimeConfig = () => {
 
 const applyRuntimeConfig = () => {
   if (runtimeLoopInvalid.value) {
-    runtimeError.value = LOOP_ERROR
     return
   }
   if (!Number.isInteger(runtimeDraft.loopCount)
     || runtimeDraft.loopCount < MIN_LOOP_COUNT
     || runtimeDraft.loopCount > MAX_LOOP_COUNT) {
-    runtimeError.value = LOOP_ERROR
     return
   }
-  runtimeError.value = ''
   if (runtimeDraft.loopCount !== runtimeApplied.loopCount) emit('updateLoopCount', runtimeDraft.loopCount)
   if (runtimeDraft.environmentId !== runtimeApplied.environmentId) emit('updateEnvironmentId', runtimeDraft.environmentId)
   if (runtimeDraft.browser !== runtimeApplied.browser) emit('updateBrowser', runtimeDraft.browser)
@@ -182,7 +179,6 @@ const applyRuntimeConfig = () => {
 
 const onLoopValidity = (valid: boolean) => {
   runtimeLoopInvalid.value = !valid
-  runtimeError.value = valid ? '' : LOOP_ERROR
 }
 
 // 关闭（含 Esc / 点遮罩）即丢弃未应用草稿，并回到已应用的配置。
@@ -190,7 +186,6 @@ watch(runtimeConfigVisible, (visible) => {
   if (visible) return
   sessionPanelVisible.value = false
   Object.assign(runtimeDraft, runtimeApplied)
-  runtimeError.value = ''
   runtimeLoopInvalid.value = false
 })
 
@@ -386,86 +381,53 @@ defineExpose({
         />
       </div>
 
-      <el-drawer
-        v-model="runtimeConfigVisible"
-        class="web-ed-drawer"
-        modal-class="web-ed-drawer-modal"
-        :with-header="false"
-        size="min(740px, calc(100vw - 48px))"
-        direction="rtl"
-      >
-        <div class="web-ed-drawer__inner" data-testid="web-runtime-drawer">
-          <header class="web-ed-drawer__head">
-            <h2 class="web-ed-drawer__title">Web 运行配置</h2>
-            <button
-              type="button"
-              class="web-ed-drawer__close"
-              data-testid="close-web-runtime-drawer"
-              aria-label="关闭运行配置"
-              @click="runtimeConfigVisible = false"
-            ><X :size="18" aria-hidden="true" /></button>
-          </header>
-
-          <div class="web-ed-drawer__body">
-            <WebRunPreparationBar
-              v-if="runtimeConfigVisible"
-              :environment-id="runtimeDraft.environmentId"
-              :environments="preparation.environments"
-              :browser="runtimeDraft.browser"
-              :browsers="preparation.browsers"
-              :loop-count="runtimeDraft.loopCount"
-              @update-environment-id="(value: string) => (runtimeDraft.environmentId = value)"
-              @update-browser="(value: string) => (runtimeDraft.browser = value)"
-              @update-loop-count="(value: number) => (runtimeDraft.loopCount = value)"
-              @loop-count-validity="onLoopValidity"
-            />
-
-            <section class="web-ed-drawer__section">
-              <h3>环境地址 <LockKeyhole :size="14" aria-label="只读" /></h3>
-              <p class="web-ed-drawer__readonly" data-testid="web-runtime-environment-address">{{ draftEnvironmentBaseUrl || '未配置环境地址' }}</p>
-            </section>
-
-            <section class="web-ed-drawer__section">
-              <h3>执行方式 <LockKeyhole :size="14" aria-label="只读" /></h3>
-              <p class="web-ed-drawer__readonly">顺序执行</p>
-            </section>
-
-            <section class="web-ed-drawer__section">
-              <h3>登录与 Session</h3>
-              <div class="web-ed-drawer__row">
-                <span>{{ preparation.loginReadyLabel }}</span>
-                <button type="button" class="web-ed-btn" data-testid="open-web-runtime-login" @click="emit('editEnvironment')">
-                  查看环境登录配置 ↗
-                </button>
-              </div>
-              <div class="web-ed-drawer__row">
-                <strong>Session 状态</strong>
-                <button
-                  type="button"
-                  class="web-ed-btn"
-                  data-testid="open-session-panel"
-                  :aria-expanded="sessionPanelVisible"
-                  aria-controls="web-runtime-sessions"
-                  @click="sessionPanelVisible = !sessionPanelVisible"
-                >
-                  {{ sessionPanelVisible ? '收起 Session' : '查看 Session' }}
-                </button>
-              </div>
-              <div id="web-runtime-sessions" v-show="sessionPanelVisible">
-                <WebSessionPanel inline :visible="sessionPanelVisible" />
-              </div>
-            </section>
-
-            <p v-if="runtimeError" class="web-ed-drawer__error" data-testid="web-runtime-error" role="alert">{{ runtimeError }}</p>
-          </div>
-
-          <footer class="web-ed-drawer__foot">
-            <p>{{ runtimeDirty ? '关闭将放弃未应用的修改' : '应用后仅对后续执行生效' }}</p>
-            <button type="button" class="web-ed-btn web-ed-btn--primary" data-testid="apply-web-runtime-config" @click="applyRuntimeConfig">
-              应用配置
-            </button>
-          </footer>
-        </div>
+      <el-drawer v-model="runtimeConfigVisible" class="web-ed-drawer xp-drawer" modal-class="web-ed-drawer-modal"
+        title="Web 运行配置" :with-header="false" size="min(524px, 100vw)" direction="rtl">
+        <ExecutionPanel title="Web 运行配置" :icon="Monitor" data-testid="web-runtime-drawer"
+          close-test-id="close-web-runtime-drawer" @close="runtimeConfigVisible = false">
+          <WebRunPreparationBar
+            v-if="runtimeConfigVisible"
+            :environment-id="runtimeDraft.environmentId"
+            :environment-address="draftEnvironment?.baseUrl"
+            :environments="preparation.environments"
+            :browser="runtimeDraft.browser"
+            :browsers="preparation.browsers"
+            :loop-count="runtimeDraft.loopCount"
+            @update-environment-id="(value: string) => runtimeDraft.environmentId = value"
+            @update-browser="(value: string) => runtimeDraft.browser = value"
+            @update-loop-count="(value: number) => runtimeDraft.loopCount = value"
+            @loop-count-validity="onLoopValidity"
+          >
+            <template #environment>
+              <button type="button" class="xp-link" @click="emit('editEnvironment')">环境配置 <ChevronRight :size="15" /></button>
+            </template>
+          </WebRunPreparationBar>
+          <section class="xp-group">
+            <h3>登录与会话</h3>
+            <div class="xp-between">
+              <span>{{ draftLoginLabel }}</span>
+              <button type="button" class="xp-link" data-testid="open-web-runtime-login" @click="emit('editEnvironment')">
+                登录配置 <ChevronRight :size="15" />
+              </button>
+            </div>
+            <div class="xp-between">
+              <span>Session 状态</span>
+              <button type="button" class="xp-link" data-testid="open-session-panel" :aria-expanded="sessionPanelVisible"
+                aria-controls="web-runtime-sessions" @click="sessionPanelVisible = !sessionPanelVisible">
+                {{ sessionPanelVisible ? '收起 Session' : '查看 Session' }} <ChevronDown :size="15" />
+              </button>
+            </div>
+            <div id="web-runtime-sessions" v-show="sessionPanelVisible">
+              <WebSessionPanel inline :visible="sessionPanelVisible" />
+            </div>
+          </section>
+          <template #footer>
+            <span class="xp-hint">{{ runtimeDirty || runtimeLoopInvalid ? '关闭将放弃未应用的修改' : '应用后仅对后续执行生效' }}</span>
+            <button type="button" class="xp-button" @click="runtimeConfigVisible = false">取消</button>
+            <button type="button" class="xp-button primary" data-testid="apply-web-runtime-config"
+              :disabled="!runtimeDirty || runtimeLoopInvalid" @click="applyRuntimeConfig">应用配置</button>
+          </template>
+        </ExecutionPanel>
       </el-drawer>
 
       <el-dialog

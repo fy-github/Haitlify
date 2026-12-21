@@ -152,9 +152,7 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
 .web-automation-case-table__filters :deep(.el-select__selected-item), .web-automation-case-table__filters :deep(.el-input__inner) { font-size: 13px; line-height: 1.2; }
 .web-automation-case-table__keyword :deep(.el-input__wrapper.is-focus),
 .web-automation-case-table__keyword :deep(.el-input__wrapper:hover) {
-  box-shadow:
-    0 0 0 1px var(--brand-primary) inset,
-    0 0 0 3px var(--brand-primary-focus);
+  box-shadow: inset 0 0 0 1px #99aaa9;
 }
 .web-automation-case-table__keyword :deep(.el-input__inner:focus-visible) { outline: none; }
 .web-automation-case-table__keyword :deep(.el-input__inner::placeholder) { color: var(--text-placeholder); }

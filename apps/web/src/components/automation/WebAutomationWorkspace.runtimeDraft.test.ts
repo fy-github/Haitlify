@@ -84,7 +84,7 @@ const settle = async () => {
 
 const ENVIRONMENTS = [
   { value: 'env-a', label: '环境 A', baseUrl: 'https://a.example.test' },
-  { value: 'env-b', label: '环境 B', baseUrl: 'https://b.example.test' }
+  { value: 'env-b', label: '环境 B', baseUrl: 'https://b.example.test', loginReadyLabel: '自动登录配置不完整' }
 ]
 
 describe('Web 运行配置抽屉的环境地址', () => {
@@ -99,6 +99,7 @@ describe('Web 运行配置抽屉的环境地址', () => {
     await settle()
 
     expect(wrapper.get('[data-testid="web-runtime-environment-address"]').text()).toBe('https://b.example.test')
+    expect(wrapper.get('[data-testid="web-runtime-drawer"]').text()).toContain('自动登录配置不完整')
     wrapper.unmount()
   })
 

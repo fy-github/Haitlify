@@ -260,6 +260,10 @@ describe('WebRunMonitorView detail drawer', () => {
     expect(detail.text()).toContain('失败步骤')
     expect(detail.text()).toContain('r-2')
     expect(detail.text()).toContain('按钮不可见')
+    const errors = detail.findAll('.xp-sections button').find(button => button.text() === '页面异常')!
+    expect(errors.attributes('aria-pressed')).toBe('false')
+    await errors.trigger('click')
+    expect(errors.attributes('aria-pressed')).toBe('true')
     expect(detail.text()).toContain('TypeError: x is undefined')
     expect(detail.find('[aria-label="将 Web 用例 WEB-001 转为缺陷"]').exists()).toBe(true)
 

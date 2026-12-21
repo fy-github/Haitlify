@@ -44,7 +44,7 @@ const pickOption = async (wrapper: ReturnType<typeof mountBar>, label: string, o
 }
 
 describe('WebRunPreparationBar', () => {
-  it('renders only the runtime parameters used inside the 740px configuration drawer', () => {
+  it('renders only the runtime parameters used inside the 524px configuration drawer', () => {
     const wrapper = mountBar()
 
     expect(wrapper.findAllComponents({ name: 'ElSelect' }).map((select) => select.props('modelValue')))
