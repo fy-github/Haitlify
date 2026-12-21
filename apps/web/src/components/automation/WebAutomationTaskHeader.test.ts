@@ -59,12 +59,20 @@ const mountHeader = (overrides: Record<string, unknown> = {}) => {
 }
 
 describe('WebAutomationTaskHeader', () => {
+  it('explains why execution is blocked until preparation succeeds', async () => {
+    const wrapper = mountHeader({ canExecute: false, blockingReason: '请安装 Chromium' })
+    expect(wrapper.get('[role="status"]').text()).toBe('请安装 Chromium')
+    expect(wrapper.get('[data-testid="execute-web-automation"]').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ canExecute: true })
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
   it('renders the confirmed Web page heading at the measured title scale', () => {
     const wrapper = mountHeader()
 
     expect(wrapper.get('h1').text()).toBe('Web 自动化')
     expect(wrapper.get('h1').classes()).toContain('web-ed-head__title')
-    expect(wrapper.text()).toContain('选择执行范围，确认运行配置，再进入任务监控。')
+    expect(wrapper.text()).toContain('本次范围 12 条')
     expect(wrapper.text()).toContain('最近执行：今天 10:24')
     expect(wrapper.find('.eyebrow').exists()).toBe(false)
     expect(wrapper.find('.metric-card').exists()).toBe(false)

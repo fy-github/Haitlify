@@ -296,14 +296,21 @@ defineExpose({
         v-bind="header"
         :execute-label="executeLabel"
         :can-execute="preparation.canExecute"
+        :blocking-reason="compact ? blockingReason || preflight.blockingReason : undefined"
         @open-history="emit('openHistory')"
         @edit-environment="emit('editEnvironment')"
         @open-runtime-config="openRuntimeConfig"
         @export-cases="emit('exportCases')"
         @execute="requestExecute"
-      />
+      >
+        <template #suite>
+          <button type="button" class="web-ed-btn" data-testid="save-run-suite" @click="emit('saveSuite')">
+            保存为套件
+          </button>
+        </template>
+      </WebAutomationTaskHeader>
 
-      <div class="web-automation-workspace__session-bar">
+      <div v-if="suites?.length || suiteSelection || retryFailedCount" class="web-automation-workspace__session-bar">
         <el-select
           v-if="suites && suites.length"
           v-model="suiteSelection"
@@ -315,9 +322,6 @@ defineExpose({
         >
           <el-option v-for="suite in suites" :key="suite.name" :label="suite.name" :value="suite.name" />
         </el-select>
-        <button type="button" class="web-automation-workspace__session-entry" data-testid="save-run-suite" @click="emit('saveSuite')">
-          保存为套件
-        </button>
         <button
           v-if="suiteSelection"
           type="button"
@@ -390,7 +394,6 @@ defineExpose({
         <div class="web-ed-drawer__inner" data-testid="web-runtime-drawer">
           <header class="web-ed-drawer__head">
             <div>
-              <p class="web-ed-kicker">WEB RUNTIME CONFIGURATION</p>
               <h2 class="web-ed-drawer__title">Web 运行配置</h2>
               <p class="web-ed-drawer__sub">环境、浏览器与登录 / Session 统一管理。</p>
             </div>
@@ -472,7 +475,6 @@ defineExpose({
         :title="'确认本次执行'"
       >
         <div class="web-ed-confirm__body">
-          <p class="web-ed-kicker">REVIEW BEFORE RUN</p>
           <p class="web-ed-confirm__note">
             确认后创建执行任务；进度与结果以监控页的真实快照为准，这里不声称后台已成功。
           </p>

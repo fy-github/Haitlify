@@ -163,6 +163,7 @@ const stub = (name: string, eventMap: Record<string, unknown[]>) => defineCompon
   },
   template: `
     <section ref="root" :data-testid="name">
+      <slot name="suite" />
       <span data-testid="stub-props">{{ props.project }} {{ props.module }} {{ props.message }} {{ props.compact }}</span>
       <button ref="entry" type="button" :data-testid="\`\${name}-focus\`">focus</button>
       <div ref="scroll" class="web-automation-case-table__scroll" :data-testid="\`\${name}-scroll\`"></div>

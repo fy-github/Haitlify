@@ -106,10 +106,13 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
       <table>
         <thead><tr><th>选择</th><th>用例</th><th>页面</th><th>浏览器 / 分辨率</th><th>执行状态</th><th>操作</th></tr></thead>
         <tbody>
-          <tr v-for="testCase in displayCases" :key="testCase.id">
+          <tr v-for="testCase in displayCases" :key="testCase.id" :class="{ selected: selectedIdSet.has(testCase.id) }">
             <td><input type="checkbox" :aria-label="`选择 Web 用例 ${testCase.id}`" :checked="selectedIdSet.has(testCase.id)" @change="onToggle(testCase, $event)"></td>
-            <td><strong>{{ testCase.id }}</strong><span>{{ testCase.name }}</span></td>
-            <td><strong>{{ testCase.pageName }}</strong><span>{{ testCase.startUrl }}</span></td>
+            <td>
+              <strong class="case-name" :title="testCase.name">{{ testCase.name }}</strong>
+              <span :title="testCase.id">{{ testCase.id }}</span>
+            </td>
+            <td><strong :title="testCase.pageName">{{ testCase.pageName }}</strong><span :title="testCase.startUrl">{{ testCase.startUrl }}</span></td>
             <td><strong>{{ testCase.browser }}</strong><span>{{ testCase.viewport }}</span></td>
             <td>
               <span class="web-automation-case-table__status" :class="`is-${resultStatus(testCase)}`">
@@ -166,12 +169,21 @@ const onToggle = (testCase: SavedWebAutomationRunCase, event: Event) =>
 .web-automation-case-table__empty-card span { color: var(--text-secondary); font-size: var(--font-size-xs); line-height: 1.55; }
 .web-automation-case-table__empty button.is-primary { color: var(--text-inverse); background: linear-gradient(180deg, var(--brand-primary), var(--brand-primary-active)); border-color: var(--brand-primary); box-shadow: 0 10px 22px rgba(15, 118, 110, 0.18); }
 .web-automation-case-table__scroll { min-width: 0; min-height: 0; margin: 0 12px 12px; overflow: auto; background: var(--surface-raised); border: 1px solid rgba(210, 226, 221, 0.86); border-radius: var(--radius-lg); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset; }
-table { width: 100%; min-width: 920px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-sm); }
-th, td { padding: 7px 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid rgba(223, 234, 231, 0.9); }
-th { color: var(--text-secondary); font-size: 12px; font-weight: 600; background: linear-gradient(180deg, rgba(244, 250, 248, 0.96), rgba(249, 253, 251, 0.98)); }
-th:first-child { width: 58px; } th:nth-child(2) { width: 190px; } th:nth-child(3) { width: 250px; } th:nth-child(4) { width: 150px; } th:nth-child(5) { width: 110px; } th:last-child { width: 116px; }
+table { width: 100%; min-width: 872px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-sm); }
+th, td { padding: 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid rgba(223, 234, 231, 0.9); }
+th { color: var(--text-secondary); font-size: 12px; font-weight: 500; position: sticky; top: 0; z-index: 1; background: #f5f8f9; }
+th:first-child { width: 58px; } th:nth-child(2) { width: auto; } th:nth-child(3) { width: 212px; } th:nth-child(4) { width: 138px; } th:nth-child(5) { width: 110px; } th:last-child { width: 116px; }
+tbody tr:hover { background: #f4faf8; }
+tbody tr.selected { background: #eaf8f2; }
+td .case-name {
+  font-size: 14px;
+  color: #162f32;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
 td strong, td span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-td strong { color: var(--text-primary); font-size: 12px; font-weight: 600; line-height: 16px; } td > span { margin-top: 2px; color: var(--text-secondary); font-size: 12px; line-height: 15px; }
+td strong { color: var(--text-primary); font-size: 13px; font-weight: 500; line-height: 19px; } td > span { margin-top: 2px; color: var(--text-secondary); font-size: 12px; line-height: 15px; }
 .web-automation-case-table__status { display: inline-flex; align-items: center; gap: 5px; }
 .web-automation-case-table__status.is-pending { color: var(--text-secondary); } .web-automation-case-table__status.is-passed { color: var(--status-success); } .web-automation-case-table__status.is-failed, .web-automation-case-table__status.is-error { color: var(--status-danger); }
 .web-automation-case-table__actions { display: flex; gap: 3px; }
@@ -204,7 +216,7 @@ input[type='checkbox']:hover { border-color: var(--brand-primary); box-shadow: 0
 input[type='checkbox']:checked { background: var(--brand-primary); border-color: var(--brand-primary); }
 input[type='checkbox']:checked::after { transform: rotate(45deg) scale(1); }
 button:focus-visible, input[type='checkbox']:focus-visible { outline: 3px solid var(--brand-primary-focus); outline-offset: 2px; }
-@container (max-width: 920px) { .web-automation-case-table__toolbar { align-items: stretch; } .web-automation-case-table__filters { flex-basis: 100%; grid-template-columns: 120px 120px minmax(120px, 1fr); } .web-automation-case-table__filters :deep(.web-automation-case-table__keyword) { grid-column: 1 / -1; } }
+@container (max-width: 840px) { .web-automation-case-table__toolbar { align-items: stretch; } .web-automation-case-table__filters { flex-basis: 100%; grid-template-columns: 120px 120px minmax(120px, 1fr); } .web-automation-case-table__filters :deep(.web-automation-case-table__keyword) { grid-column: 1 / -1; } }
 @container (max-width: 620px) { .web-automation-case-table__filters { grid-template-columns: 1fr; } .web-automation-case-table__filters :deep(.el-input) { grid-column: 1 / -1; } }
 @media (max-width: 1000px) { .web-automation-case-table__toolbar { align-items: stretch; } .web-automation-case-table__filters { flex: 1 1 100%; grid-template-columns: 120px 120px minmax(120px, 1fr); } .web-automation-case-table__filters :deep(.web-automation-case-table__keyword) { grid-column: 1 / -1; } }
 @media (max-width: 640px) {

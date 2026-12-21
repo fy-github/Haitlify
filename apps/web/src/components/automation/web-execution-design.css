@@ -38,10 +38,11 @@
   line-height: 1.6;
 }
 
-.web-ed-head__meta {
+.web-ed-head__reason {
   margin: 0;
-  color: #8a9890;
-  font-size: 11px;
+  color: #a34536;
+  overflow-wrap: anywhere;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -137,6 +138,10 @@
   box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
 }
 
+@media (min-width: 901px) {
+  .web-ed-head .web-ed-btn { font-size: 13px; }
+}
+
 @media (max-width: 900px) {
   .web-ed-head {
     align-items: stretch;
@@ -170,7 +175,10 @@
     font-size: 10px;
   }
 
+  .web-ed-actions .web-ed-btn:not(.web-ed-btn--primary) { flex: 1 1 auto; font-size: 12px; }
+
   .web-ed-actions .web-ed-btn--primary {
+    font-size: 13px;
     flex: 1 1 100%;
   }
 }
@@ -281,7 +289,11 @@
 /* ── 740px 运行配置抽屉（定稿 .drawer 实测：min(740px,100vw-48px) / 24px 左圆角） ─ */
 .web-automation-workspace > .web-automation-workspace__grid,
 .web-automation-workspace > .web-automation-workspace__grid.is-compact {
-  /* 运行参数移入抽屉后工作台只剩三行，主区显式跨到末行，避免父级四行模板把表格压扁。 */
+  /* Only reserve a toolbar row when suites or failed cases are present. */
+  grid-row: 2 / -1;
+}
+
+.web-automation-workspace > .web-automation-workspace__session-bar + .web-automation-workspace__grid {
   grid-row: 3 / -1;
 }
 
