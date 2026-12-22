@@ -292,7 +292,7 @@ button {
 button:not(:disabled):hover { border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); }
 button:not(:disabled):active { transform: translateY(1px); }
 button:disabled { opacity: .5; cursor: not-allowed; }
-button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }
 .new-conversation { color: var(--brand-primary-active); border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); white-space: nowrap; }
 .panel-close {
   display: inline-grid; width: 30px; height: 30px; flex: 0 0 30px; padding: 0; place-items: center;
