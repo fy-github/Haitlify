@@ -73,7 +73,7 @@ try {
   }
 
   // Scenario 1: /assistant deep link remains the expanded, single assistant page.
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1080, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))
     const state = await installMockApi(page)
@@ -114,7 +114,7 @@ try {
 
   // Scenario 2: docked right panel beside the business workspace, one shared
   // conversation across hide/show and navigation; overlay drawer when compact.
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1080, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))
     const state = await installMockApi(page)
@@ -126,6 +126,35 @@ try {
     await expect(page.getByTestId('assistant-panel')).toBeVisible()
     expect(new URL(page.url()).pathname, 'assistant must not navigate away').toBe(pathname)
     await expect(page.getByTestId('overview-availability-checked')).toBeVisible()
+
+    const panel = page.getByTestId('assistant-panel')
+    const checkAlignment = async () => {
+      await expect.poll(() => panel.evaluate(el => {
+        const canvas = document.querySelector('.studio-app-shell__canvas').getBoundingClientRect()
+        const rect = el.getBoundingClientRect()
+        return Math.max(Math.abs(rect.top - canvas.top), Math.abs(rect.bottom - canvas.bottom))
+      })).toBeLessThan(1)
+    }
+    await checkAlignment()
+    if (width >= 900) {
+      const grip = panel.getByRole('separator')
+      await expect(grip).toBeVisible()
+      const before = Number(await grip.getAttribute('aria-valuenow'))
+      await grip.hover()
+      const handle = await grip.boundingBox()
+      const x = handle.x + handle.width / 2
+      const y = handle.y + handle.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x - 48, y, { steps: 5 })
+      await page.mouse.up()
+      await expect(grip).toHaveAttribute('aria-valuenow', String(before + 48))
+      await checkAlignment()
+      await panel.getByLabel('展开助手').click()
+      await expect(grip).toBeHidden()
+      await panel.getByLabel('收回侧栏').click()
+      await expect(grip).toHaveAttribute('aria-valuenow', String(before + 48))
+    } else await expect(panel.getByRole('separator')).toHaveCount(0)
 
     await page.locator('#assistant-project').selectOption('8')
     await page.getByRole('button', { name: '分析需求', exact: true }).click()

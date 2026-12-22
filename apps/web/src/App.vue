@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { assistantReportKey } from './ui/assistantReport'
+import { provide, computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createAppWorkspace } from './ui/appWorkspace'
 import AppOverlays from './components/AppOverlays.vue'
 import AppRouteView from './components/AppRouteView.vue'
@@ -13,6 +14,7 @@ import HelpDrawer from './components/shell/HelpDrawer.vue'
 import AssistantChatPanel from './components/shell/AssistantChatPanel.vue'
 import DefectFailureBanner from './components/defects/DefectFailureBanner.vue'
 
+provide(assistantReportKey, ref(null))
 const { presentation, testAccess } = createAppWorkspace()
 defineExpose({ testAccess })
 const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, toggleAssistantPanel, closeAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef } = presentation

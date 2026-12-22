@@ -677,3 +677,15 @@
 @media (max-width: 359px) {
   .studio-app-shell .studio-topbar__brand-name { display: none; }
 }
+
+/* Expand in place so the business view and its scroll state stay mounted. */
+.studio-app-shell.has-inspector .studio-app-shell__workspace:has(.assistant-panel.expanded) {
+  --assistant-panel-width: 100%;
+}
+.studio-app-shell__workspace:has(.assistant-panel.expanded) > .studio-app-shell__canvas {
+  visibility: hidden;
+}
+.el-drawer.studio-assistant-drawer:has(.assistant-panel.expanded) {
+  width: 100% !important;
+  max-width: 100%;
+}

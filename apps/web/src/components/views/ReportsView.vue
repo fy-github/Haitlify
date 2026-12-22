@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RefreshCw, Download, ArrowLeft, Search, ArrowUpRight, Trash2, FileText, Braces, Monitor } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { assistantReportKey } from '../../ui/assistantReport'
+import { inject, watchEffect, computed, nextTick, onMounted, ref, watch } from 'vue'
 import DefectFailureBanner from '../defects/DefectFailureBanner.vue'
 import { useReports } from '../../ui/useReports'
 import ScreenshotDomCompareDialog from './ScreenshotDomCompareDialog.vue'
@@ -147,6 +148,18 @@ const resultStatusLabel = (status: string): string =>
   status === 'passed' ? '通过' : status === 'failed' ? '失败' : '错误'
 const formatTime = (value: string): string => value.slice(0, 16).replace('T', ' ')
 const selectedTotals = computed(() => selectedAutomationReport.value ? reportTotals(selectedAutomationReport.value) : { total: 0, passed: 0, failed: 0, error: 0 })
+const assistantReport = inject(assistantReportKey, null)
+if (assistantReport) watchEffect(onCleanup => {
+  const report = selectedAutomationReport.value
+  if (!report || view.value === 'history') return
+  const { total, passed, failed, error } = selectedTotals.value
+  assistantReport.value = {
+    project: report.project,
+    text: `报告 ${report.reportId}：共 ${total} 条，通过 ${passed}，失败 ${failed}，错误 ${error}。`
+  }
+  onCleanup(() => { assistantReport.value = null })
+})
+
 const resultTitle = computed(() => selectedResult.value?.name || '')
 const resultKindLabel = computed(() => selectedReportKind.value === 'web' ? 'Web 自动化' : 'API 自动化')
 

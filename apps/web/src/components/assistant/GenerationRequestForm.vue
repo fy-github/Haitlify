@@ -78,9 +78,13 @@ defineProps<{ form: GenerationRequestForm }>()
 <style scoped>
 .generation { min-width: 0; padding: 10px 0 0; color: var(--text-primary); }
 .generation *, .generation *::before { box-sizing: border-box; }
-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin-bottom: 8px; min-width: 0; }
-input, textarea { min-width: 0; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-raised); color: var(--text-primary); }
-textarea { resize: vertical; }
+label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; margin-bottom: 16px; min-width: 0; }
+input, textarea { min-width: 0; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 8px; background: transparent; color: var(--text-primary); line-height: 1.6; }
+input:focus, textarea:focus { outline: none; border-color: var(--border-strong); box-shadow: none; }
+textarea { resize: vertical; min-height: 110px; }
+button[type=submit] { background: var(--brand-primary); color: var(--brand-primary-contrast); border-color: transparent; }
+button:enabled:hover { filter: brightness(.95); }
+button:enabled:active { transform: scale(.97); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 button { font: inherit; font-size: 13px; padding: 7px 12px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-raised); color: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -88,7 +92,7 @@ p { font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
 .error { color: var(--color-danger, #bd3947); }
 small { display: block; color: var(--text-secondary); margin-top: 2px; }
 .draft-load { margin: 6px 0 8px; }
-.draft, .runner { display: grid; gap: 8px; margin: 8px 0; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-subtle); min-width: 0; }
+.draft, .runner { display: grid; gap: 8px; margin: 8px 0; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: transparent; min-width: 0; overflow-wrap: anywhere; }
 .draft__steps { margin: 0; padding-left: 20px; font-size: 12px; display: grid; gap: 5px; }
 .draft__steps li { overflow-wrap: anywhere; }
 .draft__steps code { margin-right: 4px; }
