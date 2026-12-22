@@ -205,7 +205,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     v-if="isCompactDesktop && activeNav !== 'assistant'"
     v-model="assistantPanelOpen"
     class="studio-assistant-drawer"
-    title="项目助手"
+    title="AI 助手"
     :size="assistantDrawerSize"
     direction="rtl"
   >

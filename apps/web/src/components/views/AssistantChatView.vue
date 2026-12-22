@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, ArrowRight, Bot, ChevronDown, Copy, History, Link2, ListChecks, Globe, Maximize2, Minimize2, RefreshCw, SquarePen, X } from '@lucide/vue'
+import { ArrowDown, ArrowUp, ArrowRight, Bot, ChevronDown, Copy, History, Link2, ListChecks, MessageSquare, Globe, Maximize2, Minimize2, RefreshCw, SquarePen, X } from '@lucide/vue'
 import type { AuthUser } from '../../domain/authRepository'
 import { createAssistantWorkspace, type AssistantWorkspace } from '../../ui/useAssistantWorkspace'
 
@@ -206,10 +206,10 @@ const onInputKey = (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <section class="assistant-chat" :class="[`assistant-chat--${variant}`, { wide: variant === 'page' || expanded }]" @keydown.esc="onEscape" aria-label="项目助手">
+  <section class="assistant-chat" :class="[`assistant-chat--${variant}`, { wide: variant === 'page' || expanded }]" @keydown.esc="onEscape" aria-label="AI 助手">
     <header class="chat-header">
       <span class="assistant-avatar"><Bot :size="18" /></span>
-      <h1>项目助手</h1>
+      <h1>AI 助手</h1>
       <div class="project-picker">
         <span aria-hidden="true">{{ workspace.project.value?.name || '请选择项目' }}</span>
         <ChevronDown aria-hidden="true" />
@@ -222,16 +222,21 @@ const onInputKey = (event: KeyboardEvent) => {
       <button title="刷新消息" :disabled="busy || !conversationId" @click="chat.refresh"><RefreshCw /><span class="sr">刷新消息</span></button>
       <button title="新建对话" aria-label="新建对话" :disabled="busy || unresolved || generationLocked || conversationLoading" @click="workspace.newConversation"><SquarePen /></button>
       <button v-if="variant === 'panel'" class="expand" :title="expanded ? '收回侧栏' : '展开助手'" :aria-label="expanded ? '收回侧栏' : '展开助手'" @click="emit('expand')"><Minimize2 v-if="expanded" /><Maximize2 v-else /></button>
-      <button v-if="closable" aria-label="收起项目助手" title="收起项目助手" @click="emit('close')"><X /></button>
+      <button v-if="closable" aria-label="收起AI 助手" title="收起AI 助手" @click="emit('close')"><X /></button>
     </header>
     <aside ref="historyPane" class="history-pane" :class="{ open: historyOpen }">
       <strong>历史对话</strong>
       <input ref="search" v-model="keyword" type="search" aria-label="搜索历史对话" placeholder="搜索历史对话" />
-      <select id="assistant-conversation" v-model="selectedConversationId" size="8" aria-label="历史对话" data-testid="conversation-picker"
-        :disabled="busy || unresolved || conversationLoading || generationLocked" @change="workspace.selectConversation(selectedConversationId); historyOpen = false">
-        <option v-if="!historyItems.length" disabled value="">{{ conversationLoading ? '读取中…' : '暂无对话' }}</option>
-        <option v-for="item in historyItems" :key="item.conversationId" :value="item.conversationId" :title="item.title || undefined">{{ item.title || '未命名对话' }}</option>
-      </select>
+      <div class="history-list" data-testid="conversation-picker" role="group" aria-label="历史对话">
+        <small v-if="!historyItems.length">{{ conversationLoading ? '读取中…' : '暂无对话' }}</small>
+        <button v-for="item in historyItems" :key="item.conversationId" type="button"
+          :value="item.conversationId" :title="item.title || undefined"
+          :aria-current="item.conversationId === selectedConversationId"
+          :disabled="busy || unresolved || conversationLoading || generationLocked"
+          @click="workspace.selectConversation(item.conversationId); historyOpen = false">
+          <MessageSquare aria-hidden="true" /><span>{{ item.title || '未命名对话' }}</span>
+        </button>
+      </div>
     </aside>
     <p v-if="projectError" role="alert" class="error">{{ projectError }}</p>
     <p v-if="conversationError" role="alert" class="error">{{ conversationError }}</p>
@@ -244,7 +249,7 @@ const onInputKey = (event: KeyboardEvent) => {
       </div>
       <button v-if="hasOlder" class="load-older" :disabled="busy" @click="loadOlderMessages">加载更早消息</button>
       <article v-for="message in messages" :key="message.messageId" class="message" :class="{ 'message--user': message.role === 'USER' }">
-        <div class="message__meta"><span v-if="message.role !== 'USER'" class="message__avatar" aria-hidden="true"><Bot /></span><strong>{{ message.role === 'USER' ? '你' : '项目助手' }}</strong></div>
+        <div class="message__meta"><span v-if="message.role !== 'USER'" class="message__avatar" aria-hidden="true"><Bot /></span><strong>{{ message.role === 'USER' ? '你' : 'AI 助手' }}</strong></div>
         <p class="message__body">{{ message.text }}</p>
         <section v-if="message.taskMode === 'QUERY_CASES' && message.toolResultJson" class="tool-result" data-testid="query-cases-result">
           <strong>接口用例查询结果</strong>
@@ -258,7 +263,7 @@ const onInputKey = (event: KeyboardEvent) => {
       </article>
       <article v-if="pendingVisible" data-testid="pending-message" class="message message--user message--pending"><div class="message__meta"><strong>你</strong></div><p class="message__body">{{ pendingText }}</p><small>本地请求 · 等待消息回读核对</small></article>
       <article v-if="streamingVisible" class="message message--assistant message--streaming" data-testid="streaming-message">
-        <div class="message__meta"><span class="message__avatar" aria-hidden="true"><Bot /></span><strong>项目助手</strong></div>
+        <div class="message__meta"><span class="message__avatar" aria-hidden="true"><Bot /></span><strong>AI 助手</strong></div>
         <p class="message__body"><template v-if="streamingText">{{ streamingText }}<span class="streaming-caret" aria-hidden="true"></span></template><span v-else class="streaming-wait">正在生成回复…</span></p>
       </article>
     </div>
@@ -284,7 +289,7 @@ const onInputKey = (event: KeyboardEvent) => {
         </div>
       </div>
       <form v-else @submit.prevent="sendMessage">
-        <textarea id="assistant-input" ref="inputElement" v-model="input" aria-label="发送给项目助手" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" :placeholder="taskMode === 'QUERY_CASES' ? '输入接口用例关键词' : '输入问题，或描述测试目标'" @keydown.enter="onInputKey" />
+        <textarea id="assistant-input" ref="inputElement" v-model="input" aria-label="发送给AI 助手" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" :placeholder="taskMode === 'QUERY_CASES' ? '输入接口用例关键词' : '输入问题，或描述测试目标'" @keydown.enter="onInputKey" />
         <button v-if="reference && !taskMode" type="button" class="reference" aria-label="引用报告" title="将报告统计填入输入框" :disabled="busy || unresolved || input.includes(reference) || input.length + reference.length + 1 > 8000" @click="insertReport"><Link2 /><span>引用报告</span></button>
         <button class="send" type="submit" :disabled="!canSend" title="发送"><ArrowUp /><span class="sr">发送</span></button>
       </form>
@@ -296,6 +301,8 @@ const onInputKey = (event: KeyboardEvent) => {
 .assistant-chat {
   grid-row: 1 / -1;
   position: relative;
+  --chat-line: #e6ebee;
+  --chat-header-height: 58px;
   container: chat / inline-size;
   display: flex;
   flex-direction: column;
@@ -328,13 +335,15 @@ button {
   white-space: nowrap;
   transition: background-color .14s, color .14s, transform .12s;
 }
-button:enabled:hover, .chat-header select:hover, option:hover { background: var(--surface-subtle); color: var(--brand-primary); }
+button:enabled:hover, option:hover { background: var(--surface-subtle); color: var(--brand-primary); }
 button:enabled:active { transform: scale(.96); }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--border-strong); }
 button:disabled, select:disabled { opacity: .45; cursor: default; }
 svg { width: 16px; height: 16px; flex: none; stroke-width: 1.7; }
 .chat-header, .message__meta, .composer-status, .selected-task { display: flex; align-items: center; }
-.chat-header { flex: none; padding: 0 13px; height: 58px; border-bottom: 1px solid var(--border-subtle); }
+/* Match the adjacent business toolbar while docked. */
+.assistant-chat--panel:not(.wide) { --chat-header-height: 75px; }
+.chat-header { flex: none; padding: 0 13px; height: var(--chat-header-height); border-bottom: 1px solid var(--chat-line); }
 .chat-header button { color: var(--text-secondary); flex: none; }
 .project-picker {
   position: relative;
@@ -344,7 +353,7 @@ svg { width: 16px; height: 16px; flex: none; stroke-width: 1.7; }
   margin-right: auto;
   padding: 4px 8px;
   border-radius: 16px;
-  background: var(--surface-subtle);
+  background: #f4f6f7;
   font-size: 12px;
   max-width: 38%;
 }
@@ -357,20 +366,21 @@ svg { width: 16px; height: 16px; flex: none; stroke-width: 1.7; }
 .assistant-avatar, .message__avatar {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 29px;
+  height: 29px;
   flex: none;
-  border-radius: 9px;
-  color: var(--brand-primary);
-  background: var(--brand-primary-subtle);
+  border-radius: 10px;
+  color: #086858;
+  background: #d5f7ed;
 }
-h1 { margin: 0 8px; font-size: 14px; white-space: nowrap; flex: none; }
+.assistant-avatar svg { width: 19px; height: 19px; }
+.assistant-chat .chat-header h1 { margin: 0 7px; font-size: 14px; font-weight: 600; letter-spacing: normal; white-space: nowrap; flex: none; }
 h2 { font-size: 17px; margin: 0 0 14px; }
 .history-pane {
   display: none;
   position: absolute;
   z-index: 4;
-  top: 53px;
+  top: calc(var(--chat-header-height) - 5px);
   right: 12px;
   width: min(300px, 92%);
   max-height: 72%;
@@ -381,11 +391,16 @@ h2 { font-size: 17px; margin: 0 0 14px; }
   box-shadow: 0 10px 34px #13283814;
 }
 .history-pane.open { display: flex; flex-direction: column; }
-.history-pane input { flex: none; width: 100%; margin: 12px 0; padding: 6px 10px; border: 1px solid var(--border-default); }
+.history-pane strong { line-height: 1.6; font-size: 14px; font-weight: 600; }
+.history-pane input { line-height: 1.6; flex: none; width: 100%; margin: 15px 0 6px; padding: 8px 10px; border: 1px solid #dae2e6; }
 .history-pane input:focus { outline: none; border-color: var(--border-strong); }
-.history-pane select { width: 100%; min-height: 0; overflow: auto; }
-.history-pane option { padding: 8px; border-radius: 7px; text-overflow: ellipsis; overflow: hidden; }
-.history-pane option:checked { background: var(--brand-primary-subtle); color: var(--brand-primary); }
+.history-list { overflow: auto; scrollbar-width: thin; }
+.history-list button { width: 100%; justify-content: flex-start; min-height: 32px; gap: 7px; padding: 0 9px; }
+.history-list button + button { margin-top: 6px; }
+.history-list button:enabled:hover { background: #eff3f4; color: #12695f; }
+.history-list button[aria-current="true"] { background: #f0f4f4; }
+.history-list button:focus-visible { outline-offset: -2px; }
+.history-list span { overflow: hidden; text-overflow: ellipsis; }
 .chat-history, .generation-scroll { flex: 1; min-height: 0; overflow: auto; padding: 20px; scrollbar-width: thin; }
 .welcome { margin: clamp(12px, 10vh, 110px) auto 0; max-width: 390px; }
 .shortcuts button { width: 100%; justify-content: space-between; border: 1px solid var(--border-subtle); padding: 12px; border-radius: 11px; margin-bottom: 10px; }
@@ -434,7 +449,7 @@ small, .copy, .composer-status, .tool-result span { color: var(--text-secondary)
   .reference span, .selected-task svg { display: none; }
   .chat-header { padding: 0 9px; }
   .chat-header button { padding: 0 5px; }
-  h1 { margin: 0 5px; font-size: 13px; }
+  .assistant-chat .chat-header h1 { margin: 0 5px; }
   .composer:not(.generating) { margin: 0 9px 9px; padding: 6px; }
 }
 @container chat (min-width: 740px) {
@@ -442,16 +457,17 @@ small, .copy, .composer-status, .tool-result span { color: var(--text-secondary)
   .wide .history-pane {
     display: flex;
     flex-direction: column;
-    inset: 58px auto 0 0;
-    width: 228px;
+    inset: var(--chat-header-height) auto 0 0;
+    width: 236px;
+    padding: 20px;
     max-height: none;
     border: none;
-    border-right: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--chat-line);
     border-radius: 0;
-    background: var(--surface-canvas);
+    background: #fafbfc;
     box-shadow: none;
   }
-  .wide .history-pane select { flex: 1; }
+  .wide .history-list { flex: 1; }
   .wide > :is(.chat-history, .composer, p) {
     margin-inline: max(248px, calc(50% - 246px)) max(20px, calc(50% - 474px));
   }

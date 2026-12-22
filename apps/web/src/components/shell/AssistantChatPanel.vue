@@ -70,13 +70,13 @@ onBeforeUnmount(() => { stopResize(); observer?.disconnect() })
 </script>
 
 <template>
-  <aside ref="panel" class="assistant-panel" :class="{ expanded }" data-testid="assistant-panel" role="complementary" aria-label="项目助手面板">
+  <aside ref="panel" class="assistant-panel" :class="{ expanded }" data-testid="assistant-panel" role="complementary" aria-label="AI 助手面板">
     <div
       v-if="resizable && !expanded"
       class="assistant-panel__resizer"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整项目助手宽度"
+      aria-label="调整AI 助手宽度"
       :aria-valuemin="minWidth"
       :aria-valuemax="maxWidth"
       :aria-valuenow="width"
@@ -95,6 +95,9 @@ onBeforeUnmount(() => { stopResize(); observer?.disconnect() })
 
 <style scoped>
 .assistant-panel {
+  box-sizing: border-box;
+  border-top: 1px solid #e9edf2;
+  border-left: 1px solid #e6ebee;
   position: relative;
   display: flex;
   height: 100%;

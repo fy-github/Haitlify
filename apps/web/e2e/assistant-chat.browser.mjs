@@ -58,7 +58,8 @@ try {
     await page.goto(`${origin}/assistant`)
     await page.locator('#assistant-project').selectOption('8')
     await expect(page.getByTestId('conversation-picker')).toContainText('浏览器历史对话')
-    await page.getByTestId('conversation-picker').selectOption('history')
+    await expect(page.locator('.history-pane')).toHaveCSS('background-color', 'rgb(250, 251, 252)')
+    await page.getByTestId('conversation-picker').getByRole('button', { name: '浏览器历史对话' }).click()
     await expect(page.getByRole('log')).toContainText('浏览器夹具中的未决请求')
     await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
     expect(state.creates, 'history load must not create a conversation').toBe(0)
@@ -78,7 +79,7 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message))
     const state = await installMockApi(page)
     await page.goto(`${origin}/assistant`)
-    await expect(page.getByRole('heading', { name: '项目助手', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'AI 助手', exact: true })).toBeVisible()
     await expect(page.getByTestId('assistant-panel')).toHaveCount(0)
     await page.locator('#assistant-project').selectOption('8')
     await page.getByRole('button', { name: '分析需求', exact: true }).click()
@@ -136,6 +137,9 @@ try {
       })).toBeLessThan(1)
     }
     await checkAlignment()
+    await expect(panel.getByRole('heading', { name: 'AI 助手', exact: true })).toBeVisible()
+    await expect(panel).toHaveCSS('border-left', '1px solid rgb(230, 235, 238)')
+    await expect(panel).toHaveCSS('border-top', '1px solid rgb(233, 237, 242)')
     if (width >= 900) {
       const grip = panel.getByRole('separator')
       await expect(grip).toBeVisible()
@@ -162,7 +166,7 @@ try {
     await expect(page.getByTestId('conversation-status')).toContainText('已提交')
     await expect(page.getByRole('log')).toContainText('需求')
 
-    await page.getByRole('button', { name: '收起项目助手' }).click()
+    await page.getByRole('button', { name: '收起AI 助手' }).click()
     // The docked panel unmounts; the narrow overlay drawer keeps hidden DOM,
     // so assert visibility instead of node count for both modes.
     await expect(page.getByTestId('assistant-panel')).not.toBeVisible()
@@ -197,7 +201,7 @@ try {
       await expect(page.getByRole('log')).toContainText('需求')
     } else {
       // The narrow overlay is modal: close it before using the page behind it.
-      await page.getByRole('button', { name: '收起项目助手' }).click()
+      await page.getByRole('button', { name: '收起AI 助手' }).click()
       await expect(page.getByTestId('assistant-panel')).not.toBeVisible()
       await page.getByRole('button', { name: '质量交付', exact: true }).click()
       await expect.poll(() => new URL(page.url()).pathname).toBe('/reports')

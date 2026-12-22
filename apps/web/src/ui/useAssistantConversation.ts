@@ -41,7 +41,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
   const historyReady = ref(true)
   const historyOffset = ref(0)
   const contextError = computed(() => {
-    if (!context.user?.username?.trim()) return '请先登录后使用项目助手。'
+    if (!context.user?.username?.trim()) return '请先登录后使用AI 助手。'
     if (!Number.isSafeInteger(context.projectId) || (context.projectId ?? 0) <= 0) return '请选择有效项目后发送消息。'
     return ''
   })
