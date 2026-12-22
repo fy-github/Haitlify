@@ -24,6 +24,7 @@ export interface AppRouteViewModel {
   handleHomeNavigate: (target: HomeNavigateTarget) => void
   retryHomeWorkspace: () => void
   currentUser: { id?: number | null | undefined; username: string; displayName: string; avatar?: string | undefined; role: string; mustChangePassword: boolean; } | null
+  overviewProjects: import('../domain/projectOverview').WorkspaceProject[]
   overviewStatus: OverviewStatus
   overviewError: string
   overviewAvailabilityChecked: boolean

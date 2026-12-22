@@ -2,7 +2,7 @@ import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { NavKey } from '../domain/appNavigation'
 import type { OverviewStatus } from '../components/views/OverviewView.vue'
-import { listBackendProjects, PlatformBackendRequestError } from '../domain/platformBackendRepository'
+import { type BackendProject, listBackendProjects, PlatformBackendRequestError } from '../domain/platformBackendRepository'
 import type { OperationLease } from './appPorts'
 
 interface OverviewAccess {
@@ -14,6 +14,7 @@ interface OverviewAccess {
 }
 
 export function useOverviewAvailability(access: OverviewAccess) {
+  const accessibleProjects = ref<BackendProject[]>([])
   const overviewStatus = ref<OverviewStatus>('unavailable')
   const overviewError = ref('')
   const overviewAvailabilityChecked = ref(false)
@@ -22,6 +23,7 @@ export function useOverviewAvailability(access: OverviewAccess) {
     overviewStatus.value = 'unavailable'
     overviewError.value = ''
     overviewAvailabilityChecked.value = false
+    accessibleProjects.value = []
   }
 
   const checkOverviewAvailability = async () => {
@@ -31,9 +33,11 @@ export function useOverviewAvailability(access: OverviewAccess) {
     overviewStatus.value = 'loading'
     overviewError.value = ''
     overviewAvailabilityChecked.value = false
+    accessibleProjects.value = []
     try {
-      await listBackendProjects({ fetchImpl: access.fetch(current), throwOnError: true })
+      const projects = await listBackendProjects({ fetchImpl: access.fetch(current), throwOnError: true })
       if (!current()) return
+      accessibleProjects.value = projects
       overviewAvailabilityChecked.value = true
       overviewStatus.value = 'unavailable'
     } catch (error) {
@@ -54,5 +58,5 @@ export function useOverviewAvailability(access: OverviewAccess) {
     }
   }, { flush: 'post' })
 
-  return { overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, reset }
+  return { accessibleProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, reset }
 }

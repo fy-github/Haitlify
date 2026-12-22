@@ -23,7 +23,7 @@ import type { HomeProject } from '../domain/homeWorkbench'
 import type { HomeRun } from '../domain/homeWorkbench'
 import type { HomeWorkItem } from '../domain/homeWorkbench'
 const props = defineProps<{ model: AppRouteViewModel }>()
-const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace } = toRefs(props.model)
+const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace } = toRefs(props.model)
 const homeViewRef = ref<InstanceType<typeof HomeView>>()
 const apiExecutionPageRef = ref<InstanceType<typeof ApiExecutionPage>>()
 const webAutomationWorkspaceRef = ref<InstanceType<typeof WebExecutionPage>>()
@@ -59,6 +59,8 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
       <template v-else-if="activeNav === 'overview'">
         <OverviewView
           :status="overviewStatus"
+          :projects="overviewProjects"
+          @navigate="handleHomeNavigate"
           :error-message="overviewError"
           :availability-checked="overviewAvailabilityChecked"
           @retry="checkOverviewAvailability"
