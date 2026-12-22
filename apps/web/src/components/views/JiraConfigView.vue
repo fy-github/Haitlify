@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Cable, RefreshCw, Save, Plus, Trash2, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import type { JiraConfig } from '../../domain/jiraConfigRepository'
 import { jiraDraftSnapshot } from '../../domain/jiraConfigDraft'
@@ -47,7 +48,7 @@ const testTitle = computed(() => {
 
 const testBody = computed(() => {
   if (props.testing) return '正在请求 Jira;请稍候。'
-  if (props.testResult.state === 'idle') return '保存配置不会验证连接;点击「连接测试」检查当前 Base URL 与凭据。'
+  if (props.testResult.state === 'idle') return '保存配置不会验证连接。'
   if (props.testResult.state === 'stale') return '请按当前参数重新测试；旧结果不适用于新连接。'
   return props.testResult.message
 })
@@ -58,6 +59,17 @@ const testMessageLevel = computed(() => {
   if (props.testResult.state === 'failed') return 'error'
   if (props.testResult.state === 'stale') return 'warning'
   return 'neutral'
+})
+
+const duplicateProjects = computed(() => {
+  const used = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { key } of props.projectJqlRows) {
+    const name = key.trim()
+    if (name && used.has(name)) duplicates.add(name)
+    used.add(name)
+  }
+  return duplicates
 })
 
 const rowsWithContent = computed(() =>
@@ -75,20 +87,18 @@ const readStatus = computed(() => {
 <template>
   <header class="settings-page-head jira-head">
     <div>
-      <span class="settings-page-kicker">设置中心</span>
       <h1>Jira 配置</h1>
-      <p>为缺陷页配置只读查询；不在这里提交或流转 Jira 问题。</p>
+      <span class="prefs-status" :class="{ 'is-dirty': dirty }">{{ dirty ? '有未保存修改' : '无未保存修改' }}</span>
     </div>
     <div class="toolbar">
-      <el-button :loading="loading" @click="load">重新加载</el-button>
-      <el-button :loading="testing" :disabled="!canEdit" @click="test">连接测试</el-button>
-      <el-button type="primary" :loading="loading" :disabled="!canEdit" @click="save">保存配置</el-button>
+      <el-button :loading="loading" @click="load"><RefreshCw :size="14" />重新加载</el-button>
+      <el-button :loading="testing" :disabled="!canEdit" @click="test"><Cable :size="14" />连接测试</el-button>
+      <el-button type="primary" :loading="loading" :disabled="!canEdit" @click="save"><Save :size="14" />保存配置</el-button>
     </div>
   </header>
 
   <div class="j-state-bar">
     <span data-testid="jira-read-state" :data-state="loading ? 'loading' : readState" role="status" aria-live="polite">{{ readStatus }}</span>
-    <span :class="{ 'is-dirty': dirty }">{{ dirty ? '有未保存修改' : '无未保存修改' }}</span>
     <span v-if="!canEdit" class="j-readonly-note" role="status">只读角色：可查看配置，不能保存、测试或增删映射</span>
   </div>
 
@@ -97,7 +107,6 @@ const readStatus = computed(() => {
       <header class="j-section-head">
         <div>
           <h2>连接设置</h2>
-          <p>开关控制只读查询；保存配置不等于连接验证通过。</p>
         </div>
         <label class="j-toggle">
           <input v-model="form.enabled" type="checkbox" aria-label="启用只读查询" :disabled="!canEdit" />
@@ -116,12 +125,10 @@ const readStatus = computed(() => {
             autocomplete="off"
             placeholder="https://jira.example.test"
           />
-          <small>缺陷页按该地址读取问题;保存后立即生效。</small>
         </div>
         <div>
           <label for="jira-username">账号（用户名）</label>
           <input id="jira-username" v-model="form.username" type="text" :readonly="!canEdit" autocomplete="off" placeholder="jira-reader" />
-          <small>使用服务账号只读查询,不需要 Jira 管理权限。</small>
         </div>
         <div>
           <label for="jira-token">Token / 密码</label>
@@ -133,36 +140,32 @@ const readStatus = computed(() => {
             autocomplete="new-password"
             placeholder="留空则沿用已保存凭证"
           />
-          <small v-if="form.maskedToken">已保存：{{ form.maskedToken }}；留空不会清空。</small>
-          <small v-else>留空则沿用已保存凭证。</small>
+          <small v-if="form.maskedToken">已保存：{{ form.maskedToken }}</small>
         </div>
       </div>
 
       <div class="j-credential">
-        <span>凭据状态：{{ form.credentialConfigured ? '服务端已保存 Token（脱敏显示）' : '尚未保存 Token' }}</span>
-        <span>保存位置：平台后端（加密存储）</span>
+        <span><ShieldCheck :size="14" /> 凭据状态：{{ form.credentialConfigured ? '服务端已保存 Token（脱敏显示）' : '尚未保存 Token' }}</span>
       </div>
+      <section
+        class="j-test-state"
+        :data-state="testing ? 'idle' : testResult.state"
+        :data-message-level="testMessageLevel"
+        role="status"
+        aria-live="polite"
+      >
+        <strong>{{ testTitle }}</strong>
+        <p>{{ testBody }}</p>
+        <small v-if="testResult.target">测试目标：{{ testResult.target }}</small>
+      </section>
     </section>
-
-    <section
-      class="j-test-state"
-      :data-state="testing ? 'idle' : testResult.state"
-      :data-message-level="testMessageLevel"
-      role="status"
-      aria-live="polite"
-    >
-      <strong>{{ testTitle }}</strong>
-      <p>{{ testBody }}</p>
-      <small v-if="testResult.target">测试目标：{{ testResult.target }}</small>
-    </section>
-
     <section class="j-card j-mappings">
       <header class="j-section-head">
         <div>
           <h2>项目 JQL 映射</h2>
-          <p>项目名对应缺陷页中的项目；一项目一条查询，映射不等于查询执行结果。</p>
+          <p>每个项目对应一条查询</p>
         </div>
-        <el-button :disabled="!canEdit" @click="addJqlRow">新增映射</el-button>
+        <el-button :disabled="!canEdit" @click="addJqlRow"><Plus :size="14" />新增映射</el-button>
       </header>
 
       <div class="j-mapping-scroll">
@@ -179,6 +182,7 @@ const readStatus = computed(() => {
               <td>
                 <input
                   v-model="row.key"
+                  :aria-invalid="duplicateProjects.has(row.key.trim()) || (!!validationError && !row.key.trim())"
                   type="text"
                   :readonly="!canEdit"
                   placeholder="如 HAITLIFY_API"
@@ -189,6 +193,7 @@ const readStatus = computed(() => {
               <td>
                 <textarea
                   v-model="row.value"
+                  :aria-invalid="!!validationError && !row.value.trim()"
                   rows="2"
                   :readonly="!canEdit"
                   placeholder="project = HAITLIFY order by created DESC"
@@ -197,7 +202,7 @@ const readStatus = computed(() => {
                 />
               </td>
               <td>
-                <button type="button" class="j-remove" :disabled="!canEdit" @click="removeJqlRow(index)">删除</button>
+                <button type="button" class="j-remove" :disabled="!canEdit" :aria-label="`删除映射 ${index + 1}`" title="删除" @click="removeJqlRow(index)"><Trash2 :size="15" /><span class="studio-visually-hidden">删除</span></button>
               </td>
             </tr>
             <tr v-if="!projectJqlRows.length">
@@ -209,7 +214,7 @@ const readStatus = computed(() => {
 
       <footer>
         <span>{{ rowsWithContent }} 条映射 · 共 {{ projectJqlRows.length }} 行</span>
-        <span>保存前检查 Base URL、空值与重复项目名；不代替服务端 JQL 语法校验。</span>
+        <span v-if="duplicateProjects.size" class="prefs-duplicate" role="status">项目名称重复</span>
       </footer>
     </section>
   </div>

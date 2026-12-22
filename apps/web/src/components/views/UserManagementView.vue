@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { KeyRound, Plus, Upload } from '@lucide/vue'
+import { KeyRound, Plus, Upload, RefreshCw, Search, SquarePen, Trash2, UserPlus, ShieldCheck } from '@lucide/vue'
+import { useViewportMode } from '../../ui/useViewportMode'
 import ResponsiveDrawer from '../shell/ResponsiveDrawer.vue'
 import {
   createUser,
@@ -19,7 +20,11 @@ const props = defineProps<{
 const users = ref<PlatformUserSummary[]>([])
 const loading = ref(false)
 const saving = ref(false)
+const viewport = useViewportMode()
+const narrow = computed(() => viewport.value === 'narrow')
 const keyword = ref('')
+const roleFilter = ref<PlatformRole | ''>('')
+const enabledFilter = ref<'enabled' | 'disabled' | ''>('')
 
 // ---- 特权写的 authority:挂载代 + 当前登录账号 ----
 // 确认框/请求都跨 await;发起时取一次 authority,await 之后再校验同一口径。
@@ -71,20 +76,21 @@ const load = async (): Promise<void> => {
 
 const filteredUsers = computed(() => {
   const key = keyword.value.trim().toLowerCase()
-  if (!key) return users.value
-  return users.value.filter((user) =>
-    user.username.toLowerCase().includes(key)
-    || user.displayName.toLowerCase().includes(key)
-    || roleLabels[user.role].includes(key)
-    || user.role.toLowerCase().includes(key)
-  )
+  return users.value.filter((user) => {
+    if (roleFilter.value && roleFilter.value !== user.role) return false
+    if (enabledFilter.value && user.enabled !== (enabledFilter.value === 'enabled')) return false
+    return !key || user.username.toLowerCase().includes(key)
+      || user.displayName.toLowerCase().includes(key)
+      || roleLabels[user.role].includes(key)
+      || user.role.toLowerCase().includes(key)
+  })
 })
 
 // ---- 列表分页:后端返回全量列表,前端只做展示分页 ----
 const pageSize = 10
 const page = ref(1)
 
-watch(keyword, () => { page.value = 1 })
+watch([keyword, roleFilter, enabledFilter], () => { page.value = 1 })
 watch(users, () => {
   const maxPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize))
   if (page.value > maxPage) page.value = maxPage
@@ -158,6 +164,14 @@ const drawerMode = ref<DrawerMode>('create')
 const drawerBaseline = ref('')
 const drawerError = ref('')
 const editingUser = ref<PlatformUserSummary | null>(null)
+const protectionReason = (user: PlatformUserSummary) => {
+  if (isSelf(user)) return '当前账号不可停用、删除或降级'
+  if (isLastEnabledAdmin(user)) return '至少保留一个可用的管理员账号'
+  return ''
+}
+const editingProtection = computed(() =>
+  drawerMode.value === 'edit' && editingUser.value ? protectionReason(editingUser.value) : ''
+)
 
 const draft = ref<UserDraft>({
   username: '',
@@ -480,6 +494,7 @@ const handleResize = (): void => { syncHorizontal() }
 onMounted(async () => {
   await load()
   await nextTick()
+  if (disposed) return
   syncHorizontal()
   window.addEventListener('resize', handleResize)
 })
@@ -492,7 +507,7 @@ onBeforeUnmount(() => {
 })
 
 // 筛选/分页后表格宽度可能变化,重新计算可滚动范围
-watch([pagedUsers, keyword], async () => {
+watch([pagedUsers, keyword, narrow], async () => {
   await nextTick()
   syncHorizontal()
 })
@@ -501,29 +516,29 @@ watch([pagedUsers, keyword], async () => {
 <template>
   <header class="settings-page-head user-head">
     <div>
-      <span class="settings-page-kicker">设置中心 · 管理员</span>
       <h1>用户管理</h1>
-      <p>管理平台账号、角色和启停状态；不可删除或停用当前账号。</p>
+      <span class="prefs-status">{{ filteredUsers.length }} / {{ users.length }} 个账号</span>
     </div>
     <div class="toolbar">
-      <el-button :loading="loading" @click="load">刷新</el-button>
-      <el-button type="primary" @click="openCreate">新建用户</el-button>
+      <el-button :loading="loading" @click="load"><RefreshCw :size="14" />刷新</el-button>
+      <el-button type="primary" @click="openCreate"><UserPlus :size="15" />新建用户</el-button>
     </div>
   </header>
 
   <section class="library-workspace user-body">
-    <div class="user-summary">
-      <span>{{ filteredUsers.length }} / {{ users.length }} 个账号</span>
-      <span>至少保留一个可用管理员</span>
-      <span class="user-summary__notice" role="status" aria-live="polite"></span>
-    </div>
     <div class="user-panel">
       <div class="user-panel__head">
-        <div>
-          <strong>平台账号</strong>
-          <span>共 {{ users.length }} 个账号 · 当前筛选 {{ filteredUsers.length }} 个</span>
-        </div>
+        <el-select v-model="roleFilter" placeholder="全部角色" aria-label="筛选账号角色" popper-class="prefs-options">
+          <el-option label="全部角色" value="" />
+          <el-option v-for="role in roleOrder" :key="role" :label="roleLabels[role]" :value="role" />
+        </el-select>
+        <el-select v-model="enabledFilter" placeholder="全部状态" aria-label="筛选账号状态" popper-class="prefs-options">
+          <el-option label="全部状态" value="" />
+          <el-option label="已启用" value="enabled" />
+          <el-option label="已停用" value="disabled" />
+        </el-select>
         <el-input
+          :prefix-icon="Search"
           v-model="keyword"
           class="user-search"
           clearable
@@ -532,7 +547,7 @@ watch([pagedUsers, keyword], async () => {
         />
       </div>
 
-      <p class="user-scroll-hint" aria-hidden="true">← 左右滑动查看角色、状态与操作 · 上下滚动查看全部账号 →</p>
+      <p v-show="horizontalMax > 0" class="user-scroll-hint" aria-hidden="true">← 左右滑动查看角色、状态与操作 · 上下滚动查看全部账号 →</p>
       <div ref="tableScrollRef" class="user-table-scroll" role="region" aria-label="用户列表，可滚动" tabindex="0" @scroll="syncHorizontal">
         <el-table
           v-loading="loading"
@@ -541,7 +556,7 @@ watch([pagedUsers, keyword], async () => {
           class="user-management-table"
           empty-text="没有匹配的账号"
         >
-          <el-table-column label="用户" min-width="380">
+          <el-table-column label="用户" :min-width="narrow ? 124 : 220">
             <template #default="{ row }: { row: PlatformUserSummary }">
               <div class="user-cell">
                 <span class="user-avatar">
@@ -549,64 +564,56 @@ watch([pagedUsers, keyword], async () => {
                   <span v-else>{{ (row.displayName || row.username).charAt(0).toUpperCase() }}</span>
                 </span>
                 <span class="user-cell__text">
-                  <span class="user-cell__name">
-                    {{ row.username }}
+                  <span class="user-cell__name" :title="row.displayName || row.username">
+                    {{ row.displayName || row.username }}
                     <span v-if="row.username === currentUsername" class="user-self">当前账号</span>
                   </span>
-                  <small v-if="row.displayName">{{ row.displayName }}</small>
+                  <small v-if="row.displayName" :title="row.username">{{ row.username }}</small>
+                  <small v-if="narrow">{{ roleLabels[row.role] }}{{ row.mustChangePassword ? ' · 待改密' : '' }}</small>
                 </span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="角色" width="180">
+          <el-table-column v-if="!narrow" label="角色" width="125">
             <template #default="{ row }: { row: PlatformUserSummary }">
               <span class="user-role" :class="rolePillClass(row.role)">{{ roleLabels[row.role] }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="150">
+          <el-table-column label="状态" :width="narrow ? 76 : 120">
             <template #default="{ row }: { row: PlatformUserSummary }">
-              <span :class="row.enabled ? 'user-ok' : 'user-off'">{{ row.enabled ? '启用' : '停用' }}</span>
+              <button type="button" class="prefs-account-state" role="switch" :aria-checked="row.enabled"
+                :aria-label="`${row.enabled ? '停用' : '启用'} ${row.username}`" :disabled="!!protectionReason(row)"
+                :title="protectionReason(row) || undefined" @click="toggleEnabled(row)">
+                <i aria-hidden="true" />{{ row.enabled ? '启用' : '停用' }}
+              </button>
             </template>
           </el-table-column>
-          <el-table-column label="首次登录改密" width="210">
+          <el-table-column v-if="!narrow" label="首次登录改密" width="137">
             <template #default="{ row }: { row: PlatformUserSummary }">
-              <span class="user-pending">{{ row.mustChangePassword ? '待修改' : '已完成' }}</span>
+              <span :class="row.mustChangePassword ? 'user-pending' : 'prefs-muted'">{{ row.mustChangePassword ? '待修改' : '已完成' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="190">
+          <el-table-column v-if="!narrow" label="创建时间" width="165">
             <template #default="{ row }: { row: PlatformUserSummary }">
               {{ formatCreatedAt(row.createdAt) }}
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="140">
+          <el-table-column label="操作" :width="narrow ? 76 : 100" fixed="right">
             <template #default="{ row }: { row: PlatformUserSummary }">
               <div class="user-actions">
-                <button type="button" class="user-link" @click="openEdit(row)">编辑</button>
-                <button
-                  type="button"
-                  class="user-link"
-                  :class="row.enabled ? 'user-link--stop' : 'user-link--enable'"
-                  :disabled="row.username === currentUsername || (row.enabled && isLastEnabledAdmin(row))"
-                  :title="row.username === currentUsername ? '不能停用当前登录的账号' : undefined"
-                  @click="toggleEnabled(row)"
-                >
-                  {{ row.enabled ? '停用' : '启用' }}
+                <button type="button" class="user-link" :aria-label="`编辑 ${row.username}`" title="编辑" @click="openEdit(row)">
+                  <SquarePen :size="15" /><span class="studio-visually-hidden">编辑</span>
                 </button>
-                <button
-                  type="button"
-                  class="user-link user-link--danger"
-                  :disabled="row.username === currentUsername || isLastEnabledAdmin(row)"
-                  :title="row.username === currentUsername ? '不能删除当前登录的账号' : undefined"
-                  @click="removeUser(row)"
-                >
-                  删除
+                <button type="button" class="user-link user-link--danger" :aria-label="`删除 ${row.username}`"
+                  :disabled="!!protectionReason(row)" :title="protectionReason(row) || '删除'" @click="removeUser(row)">
+                  <Trash2 :size="15" /><span class="studio-visually-hidden">删除</span>
                 </button>
               </div>
             </template>
           </el-table-column>
         </el-table>
       </div>
-      <div class="user-hscroll">
+      <div v-show="horizontalMax > 0" class="user-hscroll">
         <span aria-hidden="true">横向滚动</span>
         <input
           type="range"
@@ -620,6 +627,7 @@ watch([pagedUsers, keyword], async () => {
         />
       </div>
       <footer class="user-panel__footer">
+        <span class="prefs-protection"><ShieldCheck :size="14" /> 至少保留一个可用管理员</span>
         <span>{{ filteredUsers.length ? `显示 ${rangeStart}–${rangeEnd} 条` : '无匹配账号' }}</span>
         <div class="user-pager">
           <button type="button" :disabled="page <= 1" @click="page -= 1">上一页</button>
@@ -628,21 +636,16 @@ watch([pagedUsers, keyword], async () => {
         </div>
       </footer>
     </div>
-    <footer class="user-footer">
-      <span>账号数据来自平台认证服务;停用与删除立即生效。</span>
-      <span v-if="filteredUsers.length !== users.length">已按关键词筛选</span>
-    </footer>
   </section>
 
   <ResponsiveDrawer
     :model-value="drawerVisible"
     class="user-drawer-shell"
     :title="drawerTitle"
-    :description="drawerMode === 'create' ? '新账号首次登录需要修改密码。' : '角色与启停状态在此统一调整。'"
-    size="min(740px, calc(100vw - 48px))"
+    size="min(488px, 100vw)"
     @update:model-value="handleDrawerModel"
   >
-    <div class="user-drawer">
+    <div class="user-drawer" :class="{ 'is-create': drawerMode === 'create' }">
       <div v-if="drawerMode === 'edit' && editingUser" class="user-drawer__identity">
         <span class="user-avatar user-avatar--large">
           <img v-if="draft.avatar" :src="draft.avatar" alt="头像预览" />
@@ -694,16 +697,19 @@ watch([pagedUsers, keyword], async () => {
               class="user-role-option"
               :class="{ 'user-role-option--active': draft.role === role }"
               :aria-checked="draft.role === role"
+              :disabled="!!editingProtection"
+              :title="editingProtection || roleDescriptions[role]"
               @click="draft.role = role"
             >
               <strong>{{ roleLabels[role] }}</strong>
-              <small>{{ roleDescriptions[role] }}</small>
+
             </button>
           </div>
         </label>
 
+        <p class="studio-form-wide prefs-role-note">{{ editingProtection || roleDescriptions[draft.role] }}</p>
         <label v-if="drawerMode === 'edit'">账号状态
-          <el-switch v-model="draft.enabled" active-text="启用" inactive-text="停用" />
+          <el-switch v-model="draft.enabled" :disabled="!!editingProtection" active-text="启用" inactive-text="停用" />
         </label>
 
         <label v-if="drawerMode === 'create'">初始密码

@@ -76,7 +76,9 @@ const mountView = async (currentUsername: string, fixture = usersFixture()) => {
     await flushPromises()
   }
   const listAction = async (rowIndex: number, label: string) => {
-    const button = wrapper.findAll('.user-actions')[rowIndex]!.findAll('button').find(action => action.text() === label)
+    const button = label === '删除'
+      ? wrapper.findAll('.user-actions')[rowIndex]!.findAll('button').find(action => action.text() === label)
+      : wrapper.findAll('.prefs-account-state')[rowIndex]
     expect(button).toBeDefined()
     await button!.trigger('click')
   }
