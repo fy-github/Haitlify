@@ -115,7 +115,7 @@ input, textarea { min-width: 0; max-width: 100%; width: 100%; font: inherit; pad
 textarea { resize: vertical; }
 button { max-width: 100%; margin: 0 8px 8px 0; font: inherit; padding: 7px 12px; border: 1px solid var(--border-default); border-radius: 18px; background: var(--surface-raised); color: var(--text-regular); cursor: pointer; }
 button:not(:disabled):hover { filter: brightness(.96); }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: none; box-shadow: none; background: var(--surface-subtle); }
+button:focus-visible { outline: none; box-shadow: none; background: var(--surface-subtle); }
 button:focus-visible { filter: brightness(.9); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 .error { color: var(--color-danger); }

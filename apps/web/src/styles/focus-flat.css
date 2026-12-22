@@ -30,69 +30,54 @@
   text-underline-offset: 3px;
 }
 
-:where(input, textarea, select):focus-visible,
-.s-directory input:focus-visible,
-.s-table input[type='text']:focus-visible,
-.j-fields input:focus-visible,
-.j-table input:focus-visible,
-.j-table textarea:focus-visible {
+:where([tabindex]):not(input, textarea, select, [contenteditable]):focus-visible {
   background-color: #edf5f1;
 }
 
-:where([tabindex]):focus-visible {
-  background-color: #edf5f1;
+/* Text controls inherit the surface underneath. The outer control owns focus.
+   Include teleported drawers, standalone fields and Element Plus inner inputs. */
+:is(input:not([type]), input:is([type="text"], [type="search"], [type="number"],
+    [type="password"], [type="email"], [type="tel"], [type="url"]), textarea,
+    [contenteditable="true"]):not(:disabled, [readonly], [aria-readonly="true"], [aria-disabled="true"],
+    .is-disabled *, .is-readonly *) {
+  background-color: transparent !important;
+  background-image: none !important;
 }
 
-/* ---------- 2. Element Plus 输入类:聚焦前后同一个 1px 边,不加光环 ---------- */
-.el-input__wrapper.is-focus,
-.el-input__wrapper:focus-within,
-.el-select__wrapper.is-focused,
-.el-select__wrapper:focus-within,
-.el-textarea__inner:focus {
-  box-shadow: 0 0 0 1px var(--el-input-border-color, #dcdfe6) inset;
+:is(input:not([type]), input:is([type="text"], [type="search"], [type="number"],
+    [type="password"], [type="email"], [type="tel"], [type="url"]), textarea,
+    [contenteditable="true"]):focus:not([readonly], [aria-readonly="true"],
+    [aria-invalid="true"], .is-error *, .el-input__inner, .el-select__input, .el-textarea__inner) {
+  border-color: #99adaa;
+  box-shadow: none;
 }
 
-.el-input__wrapper.is-focus:hover,
-.el-select__wrapper.is-focused:hover {
-  box-shadow: 0 0 0 1px var(--el-input-border-color, #dcdfe6) inset;
+.el-input__wrapper:not(.is-disabled *, .is-error *):has(input:enabled:not([readonly])),
+.el-select__wrapper.is-filterable:not(.is-disabled, .is-error *),
+.el-textarea__inner:enabled:not([readonly], .is-error *) {
+  --el-input-focus-border-color: #99adaa;
+  background-color: transparent;
 }
 
-/* 悬停也不改变边色/加光晕:边保持常态那一根 */
-.el-input__wrapper:hover,
-.el-select__wrapper:hover,
-.el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px var(--el-input-border-color, #dcdfe6) inset;
+:is(.el-input__wrapper, .el-select__wrapper, .el-textarea__inner):hover:not(.is-disabled, .is-disabled *, .is-error *) {
+  box-shadow: inset 0 0 0 1px #bdc9cd;
 }
 
-/* ---------- 3. 页面自定义输入框:聚焦不换边色、不改底色 ---------- */
-.s-directory input:focus,
-.s-table input[type='text']:focus,
-.j-fields input:focus,
-.j-table input:focus,
-.j-table textarea:focus,
-.report-search .el-input__wrapper.is-focus,
-.defect-meta-input .el-input__wrapper.is-focus,
-.defect-table .el-input__wrapper.is-focus,
-.defect-filter-panel .el-input__wrapper.is-focus,
-.defect-filter-panel .el-select__wrapper.is-focused {
-  background: #fff;
+:is(.el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus,
+    .el-input__wrapper:focus-within, .el-select__wrapper:focus-within):not(.is-disabled, .is-disabled *, .is-error *) {
+  outline: none;
+  box-shadow: inset 0 0 0 1px #99adaa;
 }
 
-.s-directory input:focus {
-  border-color: #e2eae4;
+:is(.s-directory, .cv-search, .r-search, .login-field__control):focus-within {
+  border-color: #99adaa;
+  box-shadow: none;
 }
 
-.s-table input[type='text']:focus {
-  border-color: #e0e9e3;
-}
-
-.j-fields input:focus {
-  border-color: #e1ebe4;
-}
-
-.j-table input:focus,
-.j-table textarea:focus {
-  border-color: #e0eae3;
+@media (forced-colors: active) {
+  :is(input, textarea, select, [contenteditable="true"]):focus-visible {
+    outline: 1px solid Highlight;
+  }
 }
 
 /* ---------- 4. 可滚动区域:去掉焦点矩形 ---------- */
@@ -121,16 +106,14 @@
   outline: none;
 }
 
-/* 页内输入框的鼠标焦点保持白底；键盘焦点用底色区分且不加边。 */
-.s-directory input:focus-visible,
-.s-table input[type='text']:focus-visible,
-.j-fields input:focus-visible,
-.j-table input:focus-visible,
-.j-table textarea:focus-visible {
-  background-color: #edf5f1;
-}
-
 /* 侧栏与顶栏的选中/悬停提示保持纯底色 */
 .studio-app-shell .studio-primary-capsule button:focus-visible:not(.is-active) {
   background: #f0f2f4;
+}
+
+/* Keep browser-filled text legible without painting a second inner rectangle. */
+input:-webkit-autofill:not(:disabled, [readonly]) {
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: currentColor;
+  caret-color: currentColor;
 }

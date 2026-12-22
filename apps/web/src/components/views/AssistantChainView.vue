@@ -322,7 +322,7 @@ textarea { resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 button { max-width: 100%; font: inherit; font-size: 12px; padding: 7px 12px; border: 1px solid var(--border-default); border-radius: 18px; background: var(--surface-raised); color: var(--text-regular); cursor: pointer; }
 button:not(:disabled):hover { filter: brightness(.96); }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; box-shadow: none; background: var(--surface-subtle); }
+button:focus-visible, select:focus-visible { outline: none; box-shadow: none; background: var(--surface-subtle); }
 button:focus-visible { filter: brightness(.9); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 10px; font-size: 12px; margin: 0 0 10px; }

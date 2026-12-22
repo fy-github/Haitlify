@@ -128,6 +128,5 @@
 /* Quiet focus within the execution workspace; other modules keep their own theme. */
 :is(.web-automation-workspace, .automation-workspace) :is(.el-input__wrapper.is-focus, .el-select__wrapper.is-focused) {
   outline: none;
-  background: #fcfdfd;
   box-shadow: inset 0 0 0 1px #99aaa9;
 }

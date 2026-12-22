@@ -60,11 +60,11 @@
   transition: border-color .13s, background-color .13s;
 }
 .quality-list.report-page .d-picker select { padding-right: 25px; cursor: pointer; text-overflow: ellipsis; }
-.quality-list.report-page :is(.r-search, .report-search .el-input__wrapper) { background: #fafbfc; }
+.quality-list.report-page :is(.r-search, .report-search .el-input__wrapper) { background: transparent; }
 .quality-list.report-page :is(.r-search input, .report-search .el-input__inner) { font-size: 13px; color: #283642; min-width: 0; outline: 0; }
 .quality-list.report-page :is(.report-filter-panel .el-select__wrapper.is-focused, .report-search .el-input__wrapper.is-focus, .d-picker select:focus, .r-search:focus-within) {
   border-color: #99adaa;
-  background: white;
+  background: transparent;
   box-shadow: none;
   outline: 0;
 }
@@ -189,7 +189,7 @@
 .quality-drawer .d-form label { font-size: 12px; color: #63717f; margin-bottom: 4px; }
 .quality-drawer .d-form :is(input, textarea, .read-value) { font-size: 14px; line-height: 1.6; color: #26343b; }
 .quality-drawer .d-form :is(input, textarea) { border-color: #dfe5e9; padding: 7px 10px; }
-.quality-drawer .d-form :is(input, textarea):focus { border-color: #99adaa; background: #fcfdfd; }
+.quality-drawer .d-form :is(input, textarea):focus { border-color: #99adaa; }
 .quality-drawer .d-form textarea { min-height: 106px; }
 .quality-drawer .xp-shell :is(.report-meta, .d-trace dl) { display: block; margin: 0; }
 .quality-drawer :is(.report-meta, .d-trace dl) > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border-bottom: 1px solid #edf0f3; padding: 11px 0; }
