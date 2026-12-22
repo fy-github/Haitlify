@@ -124,10 +124,10 @@ const openEnvironmentManagement = (kind: 'api' | 'web') => {
 }
 
 /** 环境页内切换 API / Web 类别:只切当前管理类别,不改另一个类别的数据;未保存先确认。 */
-const switchEnvironmentManagementKind = (kind: 'api' | 'web') => {
+const switchEnvironmentManagementKind = (kind: EnvironmentKind, environmentId?: string) => {
   deps.runWithEnvironmentDraftGuard('切换环境类别会丢弃当前未保存的环境修改。', () => {
     deps.environmentEditorTarget.value = kind
-    openEnvironmentEditor(undefined, kind)
+    openEnvironmentEditor(environmentId, kind)
   })
 }
 
@@ -148,8 +148,10 @@ const returnToPreparationFromEnvironments = (kind: 'api' | 'web') => {
 }
 
 const addExecutionEnvironment = (kind: 'api' | 'web' = deps.environmentEditorKind.value) => {
-  const environment = deps.addEnvironment(kind)
-  openEnvironmentEditor(environment.id, kind)
+  deps.runWithEnvironmentDraftGuard('新增环境会丢弃当前未保存的环境修改。', () => {
+    const environment = deps.addEnvironment(kind)
+    openEnvironmentEditor(environment.id, kind)
+  })
 }
 
 const deleteExecutionEnvironment = async (environmentId: string, kind: 'api' | 'web' = deps.environmentEditorKind.value) => {

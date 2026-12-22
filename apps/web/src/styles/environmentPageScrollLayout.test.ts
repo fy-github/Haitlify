@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 const app = readFileSync(new URL('../App.vue', import.meta.url), 'utf8') as string
 const css = readFileSync(new URL('../components/views/EnvironmentManagementView.vue', import.meta.url), 'utf8') as string
 const surface = readFileSync(new URL('../components/automation/EnvironmentEditorSurface.vue', import.meta.url), 'utf8') as string
+const panel = readFileSync(new URL('../components/automation/EnvironmentEditorPanel.vue', import.meta.url), 'utf8') as string
 const studioCanvas = readFileSync(new URL('./studio-canvas.css', import.meta.url), 'utf8') as string
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8') as string
 const block = (text: string, selector: string) => {
@@ -14,18 +15,18 @@ const block = (text: string, selector: string) => {
 }
 
 describe('standalone environment scroll ownership', () => {
-  it('gives the environment route its own full-height outer vertical scrollport', () => {
+  it('keeps the outer workspace fixed while the editor scrolls', () => {
     expect(app).toContain("'is-environment-management': activeNav === 'environments'")
     const workspace = block(css, ':global(.workspace.is-environment-management)')
-    for (const declaration of ['display: block;', 'overflow-y: auto;', 'overflow-x: hidden;']) expect(workspace).toContain(declaration)
+    for (const declaration of ['display: block;', 'overflow: hidden;']) expect(workspace).toContain(declaration)
   })
 
-  it('lets the inline form contribute natural height instead of stranding its footer below a hidden parent', () => {
-    expect(block(surface, '.environment-inline-surface')).toContain('height: auto;')
-    expect(block(surface, '.environment-inline-surface > .environment-drawer')).toContain('height: auto;')
-    const editor = block(surface, '.environment-inline-surface .environment-editor')
-    expect(editor).toContain('max-height: none;')
-    expect(editor).toContain('overflow: visible;')
+  it('gives the inline editor the available height and owns vertical scrolling', () => {
+    expect(block(surface, '.environment-inline-surface')).toContain('height: 100%;')
+    expect(block(surface, '.environment-inline-surface > .environment-drawer')).toContain('height: 100%;')
+    const editor = block(panel, '.environment-inline-surface.environment-control-surface .environment-editor')
+    expect(editor).toContain('overflow: auto;')
+    expect(editor).toContain('min-height: 0;')
   })
 
   it('gives compact Web preparation a real outer scroll owner for a mounted monitor summary', () => {
@@ -49,9 +50,9 @@ describe('standalone environment scroll ownership', () => {
   })
 
   it('keeps an expanded inline Web logout target above the footer instead of overlaying it', () => {
-    expect(surface).toContain('.environment-inline-surface:has(.web-logout-step-row) .environment-drawer-actions')
-    const start = surface.indexOf('.environment-inline-surface:has(.web-logout-step-row) .environment-drawer-actions')
-    const block = surface.slice(start, surface.indexOf('}', start) + 1)
-    expect(block).toContain('position: static;')
+    const footer = block(panel, '.environment-inline-surface .environment-editor .environment-drawer-actions')
+    expect(footer).toContain('position: sticky;')
+    expect(footer).toContain('bottom: 0;')
+    expect(block(panel, '.environment-inline-surface.environment-control-surface .environment-editor')).toContain('scroll-padding-bottom:')
   })
 })

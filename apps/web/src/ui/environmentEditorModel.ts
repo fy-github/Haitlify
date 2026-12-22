@@ -10,6 +10,7 @@ import type { AuthStatus } from './useAppSession'
 export interface EnvironmentEditorPanelModel {
   authStatus: AuthStatus
   environmentVisible: boolean
+  environmentDraftDirty: boolean
   activeNav: NavKey
   environmentEditorKind: EnvironmentKind
   addExecutionEnvironment: (kind?: "api" | "web") => void

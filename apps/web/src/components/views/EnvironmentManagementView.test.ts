@@ -18,9 +18,14 @@ describe('EnvironmentManagementView', () => {
   it('exposes API/Web category switching without implying other categories exist', async () => {
     const wrapper = mountView()
     expect(wrapper.find('h1').text()).toBe('环境配置')
-    const kindButtons = wrapper.findAll('[data-testid="environment-kind-switch"] button')
-    expect(kindButtons.map((button) => button.text())).toEqual(['API 环境', 'Web 环境'])
-    await kindButtons[1].trigger('click')
+    const trigger = wrapper.get('[aria-haspopup="listbox"]')
+    await trigger.trigger('click')
+    expect(wrapper.findAll('[role="option"]').map(item => item.text())).toEqual(['API 测试', 'Web 测试'])
+    expect(wrapper.get('[aria-selected="true"]').text()).toBe('API 测试')
+    await wrapper.get('[aria-label="搜索测试方式"]').setValue('WEB')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
+    await wrapper.get('[role="option"]').trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(wrapper.emitted('update:kind')?.[0]).toEqual(['web'])
   })
 

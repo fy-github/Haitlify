@@ -23,7 +23,7 @@ import type { HomeProject } from '../domain/homeWorkbench'
 import type { HomeRun } from '../domain/homeWorkbench'
 import type { HomeWorkItem } from '../domain/homeWorkbench'
 const props = defineProps<{ model: AppRouteViewModel }>()
-const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace } = toRefs(props.model)
+const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, currentNav, assistantWorkspace } = toRefs(props.model)
 const homeViewRef = ref<InstanceType<typeof HomeView>>()
 const apiExecutionPageRef = ref<InstanceType<typeof ApiExecutionPage>>()
 const webAutomationWorkspaceRef = ref<InstanceType<typeof WebExecutionPage>>()
@@ -120,15 +120,9 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
           @back="returnToPreparationFromEnvironments"
         >
           <template #directory-actions>
-            <div class="environment-page__directory-actions">
-              <el-button type="primary" :disabled="!canEdit" @click="addExecutionEnvironment()">
-                <Plus :size="14" />
-                新增环境
-              </el-button>
-              <el-button :disabled="!canEdit" @click="openEnvironmentEditor(undefined, environmentEditorKind)">
-                打开环境编辑器
-              </el-button>
-            </div>
+            <button class="environment-add" type="button" title="新增环境" aria-label="新增环境" :disabled="!canEdit" @click="addExecutionEnvironment()">
+              <Plus :size="15" />
+            </button>
           </template>
           <div id="environment-inline-editor-host" class="environment-inline-editor-host"></div>
         </EnvironmentManagementView>
@@ -142,5 +136,7 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
 
 </template>
 <style scoped>
-.environment-page__directory-actions { display: flex; flex-direction: column; gap: 8px; }
+.environment-add { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; background: white; border: 1px solid #dce3e8; border-radius: 8px; color: #455565; cursor: pointer; }
+.environment-add:enabled:hover { background: #eff5f4; color: var(--brand-primary); }
+.environment-add:disabled { opacity: .45; cursor: default; }
 </style>

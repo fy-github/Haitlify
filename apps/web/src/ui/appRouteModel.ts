@@ -53,7 +53,7 @@ export interface AppRouteViewModel {
   environmentEditorKind: EnvironmentKind
   currentEnvironmentLibrary: ExecutionEnvironmentLibrary
   editingEnvironment: SavedExecutionEnvironment
-  switchEnvironmentManagementKind: (kind: "api" | "web") => void
+  switchEnvironmentManagementKind: (kind: "api" | "web", environmentId?: string) => void
   selectEnvironmentFromPage: (environmentId: string) => void
   returnToPreparationFromEnvironments: (kind: "api" | "web") => void
   addExecutionEnvironment: (kind?: "api" | "web") => void

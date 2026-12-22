@@ -133,6 +133,11 @@ const beforeUnload = () => {
   return event.defaultPrevented
 }
 
+const switchToWeb = async () => {
+  await clickByText('API 测试')
+  await clickByText('Web 测试')
+}
+
 afterEach(() => {
   mounted.splice(0).forEach((wrapper) => { try { wrapper.unmount() } catch { /* already gone */ } })
   vi.restoreAllMocks()
@@ -149,6 +154,17 @@ describe('环境配置页冷启动绑定', () => {
     expect(nameInput().value).toBe('环境 B（目录所选）')
     expect(baseUrlInput().value).toBe('https://api-b.example.test')
     expect(s.environmentDraftDirty).toBe(false)
+  })
+
+  it('remembers the inspected environment per test mode without changing the execution default', async () => {
+    const { s } = await mountEnvironments()
+    await clickByText('环境 A（默认）')
+    await switchToWeb()
+    expect(s.environmentEditorKind).toBe('web')
+    await clickByText('Web 测试')
+    await clickByText('API 测试')
+    expect(s.editingEnvironment.id).toBe('env-api-a')
+    expect(s.currentEnvironmentLibrary.activeEnvironmentId).toBe('env-api-b')
   })
 
   it('saves over the same environment and stops reporting unsaved changes', async () => {
@@ -173,7 +189,7 @@ describe('环境配置页冷启动绑定', () => {
 describe('环境配置页未保存草稿 guard', () => {
   it.each(['api', 'web'] as const)('footer cancel confirms and restores the saved %s draft without writes', async (kind) => {
     const { calls } = await mountEnvironments()
-    if (kind === 'web') await clickByText('Web环境')
+    if (kind === 'web') await switchToWeb()
     const input = kind === 'web' ? webNameInput : nameInput
     const baseline = input().value
     const raw = JSON.stringify(localStorage)
@@ -200,7 +216,7 @@ describe('环境配置页未保存草稿 guard', () => {
     const confirmBox = controlConfirm()
 
     await setInput(nameInput(), 'UNSAVED-CATEGORY')
-    await clickByText('Web环境')
+    await switchToWeb()
 
     expect(confirmBox.count()).toBe(1)
     expect(confirmBox.texts()[0]).toContain('丢弃')
@@ -210,7 +226,7 @@ describe('环境配置页未保存草稿 guard', () => {
     expect(s.editingEnvironment.name).toBe('UNSAVED-CATEGORY')
     expect(nameInput().value).toBe('UNSAVED-CATEGORY')
 
-    await clickByText('Web环境')
+    await switchToWeb()
     expect(confirmBox.count()).toBe(2)
     const storedBefore = JSON.stringify(localStorage)
     await confirmBox.accept()
