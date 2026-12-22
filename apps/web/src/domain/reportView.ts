@@ -112,3 +112,17 @@ export const selectActiveReportId = (
   currentReportId?: string
 ): string | undefined =>
   reports.some((report) => report.reportId === currentReportId) ? currentReportId : reports[0]?.reportId
+
+export type HistoryKind = 'ALL' | 'api' | 'web'
+export type HistoryOutcome = 'ALL' | 'abnormal' | 'passed'
+
+export const filterReportHistory = (reports: SavedAutomationReport[], kind: HistoryKind, outcome: HistoryOutcome) =>
+  reports.filter(report => {
+    if (kind !== 'ALL' && reportResultKind(report) !== kind) return false
+    if (outcome === 'ALL') return true
+    const totals = countReportResults(report)
+    return outcome === 'abnormal' ? totals.failed + totals.error > 0 : totals.total > 0 && totals.total === totals.passed
+  })
+
+export const reportPassRate = (totals: ReturnType<typeof countReportResults>) =>
+  totals.total ? `${Number((totals.passed * 100 / totals.total).toFixed(1))}%` : '—'

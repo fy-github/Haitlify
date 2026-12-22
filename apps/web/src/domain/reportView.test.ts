@@ -8,6 +8,8 @@ import {
   countReportResults,
   filterReportsForProject,
   filterReportResults,
+  filterReportHistory,
+  reportPassRate,
   reportResultKind,
   selectActiveReportId
 } from './reportView'
@@ -57,6 +59,18 @@ const apiResult = (caseId: string, status: 'passed' | 'failed' | 'error'): Autom
 })
 
 describe('reportView', () => {
+  it('combines type and outcome without treating empty runs as passing', () => {
+    const empty = makeReport('r1', 'A', 'dev')
+    const api = { ...empty, results: [apiResult('a', 'error'), apiResult('b', 'passed')] }
+    const web = { ...empty, results: [{ ...apiResult('c', 'passed'), method: 'WEB' }] }
+    const list = [api, web, empty]
+    expect(filterReportHistory(list, 'ALL', 'passed')).toEqual([web])
+    expect(filterReportHistory(list, 'api', 'abnormal')).toEqual([api])
+    expect(filterReportHistory(list, 'web', 'abnormal')).toEqual([])
+    expect(reportPassRate(countReportResults(empty))).toBe('—')
+    expect(reportPassRate(countReportResults(api))).toBe('50%')
+  })
+
   it('detects whether a report contains api or web execution results', () => {
     const apiReport = makeReport('report-1', 'Haitlify', '测试')
     apiReport.results = [

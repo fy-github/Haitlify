@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 
 const props = defineProps<{ labels: string[] }>()
-const current = ref('')
+const current = defineModel<string>({ default: '' })
 const active = computed(() => props.labels.includes(current.value) ? current.value : props.labels[0])
 </script>
 

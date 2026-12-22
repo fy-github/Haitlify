@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 // View-level integration test: mounts the real DefectsView with ElementPlus and verifies
 // seeded draft defects flow from localStorage into the view's draft count.
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { saveDefectDrafts } from '../../domain/defectRepository'
+
+enableAutoUnmount(afterEach)
 
 const loadView = async () => {
   vi.resetModules()
@@ -13,7 +15,7 @@ const loadView = async () => {
 }
 
 const mountView = (Component: { new (): unknown }) =>
-  mount(Component as never, { global: { plugins: [ElementPlus] } })
+  mount(Component as never, { attachTo: document.body, global: { plugins: [ElementPlus] } })
 
 const makeDraft = (defectId: string) => ({
   defectId,
@@ -42,14 +44,30 @@ describe('DefectsView integration', () => {
     expect(wrapper.find('h1').text()).toContain('缺陷')
   })
 
+  it('keeps assignee matches and the batch operation scope consistent', async () => {
+    localStorage.clear()
+    saveDefectDrafts(localStorage, [makeDraft('def-1'), { ...makeDraft('def-2'), assignee: 'test-owner' }])
+    const wrapper = mountView(await loadView())
+    await wrapper.get('input[aria-label="搜索缺陷"]').setValue('test-owner')
+    expect(wrapper.findAll('.d-table .q-row')).toHaveLength(1)
+    await wrapper.get('[data-action="toggle-scope"]').trigger('click')
+    expect(wrapper.get('[data-action="delete-scope"]').text()).toContain('筛选 1 条')
+    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
+    expect(wrapper.get('[data-action="delete-scope"]').text()).toContain('已选 1 条')
+    await wrapper.get('[data-action="clear-selection"]').trigger('click')
+    expect(wrapper.get('[data-action="delete-scope"]').isVisible()).toBe(false)
+  })
+
   it('renders the seeded draft defect count', async () => {
     localStorage.clear()
     saveDefectDrafts(localStorage, [makeDraft('def-1')])
     const wrapper = mountView(await loadView())
     // 设计稿改为「缺陷列表 + 来源视图切换」，草稿数量体现在「缺陷草稿 N」页签上
     expect(wrapper.text()).toContain('缺陷草稿 1')
-    expect(wrapper.find('[data-action="export-json-scope"]').exists()).toBe(true)
-    expect(wrapper.get('[data-action="export-json-scope"]').text()).toContain('JSON筛选 1 条')
+    expect(wrapper.get('[data-action="export-json-scope"]').isVisible()).toBe(false)
+    await wrapper.get('[data-action="toggle-scope"]').trigger('click')
+    expect(wrapper.get('[data-action="export-json-scope"]').isVisible()).toBe(true)
+    expect(wrapper.get('[data-action="export-json-scope"]').text()).toContain('JSON · 筛选 1 条')
     expect(wrapper.find('[data-action="import-defect-json"]').exists()).toBe(true)
   })
 })

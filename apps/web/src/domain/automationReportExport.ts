@@ -1,3 +1,4 @@
+import type { HistoryKind, HistoryOutcome } from './reportView'
 import type { SavedAutomationReport } from './automationReportRepository'
 
 export type AutomationReportExportFormat = 'json' | 'html' | 'md' | 'pdf' | 'csv'
@@ -10,6 +11,8 @@ export interface AutomationReportExportArtifact {
 }
 
 export interface AutomationReportListExportFilters {
+  kind?: HistoryKind
+  outcome?: HistoryOutcome
   project: string
   environment: string
   keyword: string

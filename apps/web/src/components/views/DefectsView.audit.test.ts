@@ -25,12 +25,12 @@ describe('defect independent detail contract', () => {
     await setup()
     expect(wrapper.findAll('tbody input:not([type="checkbox"])')).toHaveLength(0)
   })
-  it('opens an independent read-only detail instead of a dialog, then stages edit/save', async () => {
+  it('opens a read-only drawer over the list, then stages edit/save', async () => {
     const { state } = await setup()
     await wrapper.find('tbody button').trigger('click')
     expect(wrapper.find('[data-testid="defect-detail"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="defect-list"]').exists()).toBe(false)
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="defect-list"]').exists()).toBe(true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid="defect-detail"] input')).toHaveLength(0)
     await wrapper.find('[data-action="edit-draft"]').trigger('click')
     const before = localStorage.getItem(key)
@@ -46,7 +46,7 @@ describe('defect independent detail contract', () => {
     state.defectPage.value = 2; await nextTick()
     const scroll = wrapper.find('[data-testid="defect-list-scroll"]').element as HTMLElement
     scroll.scrollTop = 80; scroll.scrollLeft = 140; await wrapper.find('[data-testid="defect-list-scroll"]').trigger('scroll')
-    const opener = wrapper.find('button[data-opener="action:d7"]')
+    const opener = wrapper.find('button[data-opener="action:d11"]')
     await opener.trigger('click')
     await wrapper.find('[data-action="edit-draft"]').trigger('click')
     await wrapper.find('input[aria-label="概要"]').setValue('Unsaved')
@@ -60,8 +60,8 @@ describe('defect independent detail contract', () => {
     expect(state.defectPage.value).toBe(2)
     const restored = wrapper.find('[data-testid="defect-list-scroll"]').element as HTMLElement
     expect([restored.scrollTop, restored.scrollLeft]).toEqual([80, 140])
-    expect(document.activeElement?.getAttribute('data-opener')).toBe('action:d7')
-    expect(JSON.parse(localStorage.getItem(key)!)[6].summary).toBe('Draft 7')
+    expect(document.activeElement?.getAttribute('data-opener')).toBe('action:d11')
+    expect(JSON.parse(localStorage.getItem(key)!)[10].summary).toBe('Draft 11')
   })
   it('restores the list scroll offset and exact opener after returning from detail', async () => {
     await setup()
@@ -77,7 +77,7 @@ describe('defect independent detail contract', () => {
     expect(document.activeElement?.getAttribute('data-opener')).toBe('action:d1')
   })
   it('clamps the page after deleting the last draft on a later page', async () => {
-    const { state, confirmDanger } = await setup(7)
+    const { state, confirmDanger } = await setup(11)
     confirmDanger.mockResolvedValue(true)
     state.defectPage.value = 2
     await nextTick()
@@ -86,7 +86,7 @@ describe('defect independent detail contract', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="defect-list"]').exists()).toBe(true)
     expect(wrapper.find('.r-pagination').text()).toContain('1 / 1')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(6)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(10)
   })
   it('Jira detail stays read-only and exposes no draft writes', async () => {
     const { state } = await setup()

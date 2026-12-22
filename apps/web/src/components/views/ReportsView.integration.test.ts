@@ -4,7 +4,7 @@
 // is driven by grabbing the singleton and setting its refs before mounting the view.
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { AUTOMATION_REPORT_STORAGE_KEY, type SavedAutomationReport } from '../../domain/automationReportRepository'
 
@@ -113,6 +113,52 @@ describe('ReportsView integration', () => {
     expect(wrapper.text()).toContain('请先选择项目')
   })
 
+  it('opens just the abnormal rows, keeps totals stable and searches inside that scope', async () => {
+    localStorage.setItem(AUTOMATION_REPORT_STORAGE_KEY, JSON.stringify([makeReport()]))
+    const { Component } = await loadView()
+    const wrapper = mountView(Component)
+    await wrapper.get('[data-testid="abnormal-r-1"]').trigger('click')
+    expect(wrapper.findAll('.result-table .q-row')).toHaveLength(2)
+    await wrapper.get('.report-search input').setValue('API-0003')
+    expect(wrapper.findAll('.result-table .q-row')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="report-stat-total"]').text()).toContain('3')
+    await wrapper.get('[data-testid="result-details-API-0003"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="next-result"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="back-to-report"]').trigger('click')
+    expect(wrapper.get('.report-search input').element).toHaveProperty('value', 'API-0003')
+    wrapper.unmount()
+  })
+
+  it.each(['unique', 'other-project', 'reused-id', 'other-case'])('links a draft only on a unique in-project match: %s', async scenario => {
+    const report = makeReport()
+    const saved = scenario === 'reused-id' ? [report, { ...report, reportId: 'r-2' }] : [report]
+    localStorage.setItem(AUTOMATION_REPORT_STORAGE_KEY, JSON.stringify(saved))
+    localStorage.setItem('ai-test-platform.defect-drafts.v1', JSON.stringify([{
+      defectId: 'd-1', sourceReportCaseId: 'API-0002',
+      sourceCaseId: scenario === 'other-case' ? 'another' : 'API-0002',
+      projectName: scenario === 'other-project' ? 'other' : report.project,
+      issueType: '缺陷', summary: '已关联的测试草稿', priority: 'P1', assignee: '',
+      description: 'sample', blocksIssueKey: '', faultCategory: '功能',
+      status: 'pending_jira_export', jiraIssueKey: '', jiraExportMode: 'csv',
+      createdAt: report.createdAt, updatedAt: report.createdAt, jiraFieldValues: {}
+    }]))
+    const { Component } = await loadView()
+    const wrapper = mountView(Component)
+    await wrapper.get('[data-testid="open-report-r-1"]').trigger('click')
+    const action = wrapper.get('[data-testid="defect-API-0002"]')
+    expect(action.text()).toBe(scenario === 'unique' ? '查看缺陷' : '转缺陷')
+    if (scenario === 'unique') {
+      await action.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="defect-detail"]').text()).toContain('已关联的测试草稿')
+      await wrapper.get('[data-action="back-list"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="report-detail"]').exists()).toBe(true)
+    }
+    wrapper.unmount()
+  })
+
   it('renders the seeded report once a project is selected', async () => {
     localStorage.setItem(AUTOMATION_REPORT_STORAGE_KEY, JSON.stringify([makeReport()]))
     const { Component } = await loadView()
@@ -150,7 +196,7 @@ describe('ReportsView integration', () => {
     expect(packageData.reports[0]!.results).toEqual(second.results)
   })
 
-  it('opens an independent result detail page and restores the exact result opener', async () => {
+  it('opens a result detail drawer and restores the exact result opener', async () => {
     localStorage.setItem(AUTOMATION_REPORT_STORAGE_KEY, JSON.stringify([makeReport()]))
     const { Component } = await loadView()
     const wrapper = mountView(Component)
@@ -161,7 +207,7 @@ describe('ReportsView integration', () => {
     await nextTick()
     expect(wrapper.text()).toContain('单条执行结果详情')
     expect(wrapper.text()).toContain('失败接口')
-    expect(wrapper.find('[data-testid="report-result-drawer"]').exists()).toBe(false)
+    expect(wrapper.find('.quality-drawer').exists()).toBe(true)
     expect(wrapper.find('.report-result-page').exists()).toBe(true)
     await wrapper.get('[data-testid="back-to-report"]').trigger('click')
     await nextTick()
