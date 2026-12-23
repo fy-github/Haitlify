@@ -143,14 +143,15 @@ describe('case library column preferences', () => {
   })
 
   it('keys preferences by the authenticated workspace owner', () => {
-    expect(caseLibraryPreferenceOwner(window.localStorage)).toBe('anonymous')
+    expect(caseLibraryPreferenceOwner(null)).toBeUndefined()
 
     window.localStorage.setItem('ai-test-platform.workspace.user%3A7.template-config', '{}')
-    expect(caseLibraryPreferenceOwner(window.localStorage)).toBe('user:7')
+    expect(caseLibraryPreferenceOwner(7)).toBe('user:7')
+    expect(caseLibraryPreferenceOwner(8)).toBe('user:8')
 
     const columns = createCaseLibraryColumns({
       storage: window.localStorage,
-      userId: caseLibraryPreferenceOwner(window.localStorage),
+      userId: caseLibraryPreferenceOwner(7)!,
       fieldsFor: (kind) => (kind === 'interface' ? interfaceCaseFields : webAutomationCaseFields)
     })
     columns.openDialog('interface')
@@ -158,4 +159,35 @@ describe('case library column preferences', () => {
     columns.applyDraft()
     expect(window.localStorage.getItem(`${CASE_LIBRARY_COLUMN_STORAGE_PREFIX}:user%3A7:interface`)).toBeTruthy()
   })
+
+  it('loads existing preferences, pins the ID and keeps drag order after reload', () => {
+    const key = CASE_LIBRARY_COLUMN_STORAGE_PREFIX + ':user-a:interface'
+    localStorage.setItem(key, JSON.stringify(['project', 'title', 'caseId', 'module', 'title', 'obsolete']))
+    const columns = create()
+    expect(columns.appliedKeys('interface')).toEqual(['caseId', 'project', 'title', 'module'])
+    columns.openDialog('interface')
+    columns.moveDraft('caseId', 2)
+    expect(columns.isDraftDirty.value).toBe(false)
+    columns.moveDraft('title', 0)
+    expect(columns.draftKeys('interface')).toEqual(['caseId', 'title', 'project', 'module'])
+    expect(columns.appliedKeys('interface')[1]).toBe('project')
+    expect(columns.applyDraft()).toBe(true)
+    expect(create().visibleFields('interface').map(f => f.key)).toEqual(['caseId', 'title', 'project', 'module'])
+    expect(create('user-b').visibleFields('interface')[1].key).toBe('project')
+  })
+
+  it('keeps template extensions and ignores hidden fields, including after the template changes', () => {
+    const custom = field('reviewer', '审核人')
+    const columns = createCaseLibraryColumns({
+      userId: 'demo', storage: null, fieldsFor: () => [...interfaceCaseFields, custom]
+    })
+    columns.openDialog('interface')
+    columns.toggleDraft(custom.key, true)
+    columns.moveDraft(custom.key, 1)
+    expect(columns.applyDraft()).toBe(false)
+    expect(columns.visibleFields('interface')[1].key).toBe('reviewer')
+    custom.visible = false
+    expect(columns.visibleFields('interface').some(f => f.key === custom.key)).toBe(false)
+  })
+
 })

@@ -33,7 +33,7 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
 <template>
 <template v-if="isCaseWorkbenchNav">
         <!-- A3-B2：五段式用例设计流程已下线（旧 AI 接口一并拆除），用例库保留只读/维护能力。 -->
-        <CasesView :key="activeNav" />
+        <CasesView :key="`${activeNav}:${currentUser?.id ?? currentUser?.username}`" :user-id="currentUser?.id" />
       </template>
 
       <template v-else-if="activeNav === 'home'">

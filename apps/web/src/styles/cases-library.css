@@ -623,44 +623,6 @@
   font-weight: 500;
 }
 
-/* 显示列偏好(按个人 × 类别) */
-.cv-columns-dialog {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 16px;
-  max-height: 420px;
-  overflow: auto;
-  padding-right: 4px;
-}
-
-.cv-columns-note {
-  grid-column: 1 / -1;
-  margin: 0 0 6px;
-  color: #7b858e;
-  font-size: 10px;
-  line-height: 1.7;
-}
-
-.cv-columns-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  color: #4b5862;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.cv-columns-row small {
-  color: #8d9aa3;
-  font-size: 9px;
-}
-
-.cv-columns-row input:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
 /* 底部说明 */
 .cv-foot {
   display: flex;

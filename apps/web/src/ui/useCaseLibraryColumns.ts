@@ -33,141 +33,90 @@ export const requiredLibraryColumnKeys = (kind: LibraryColumnKind): string[] =>
 const storageKeyFor = (userId: string, kind: LibraryColumnKind): string =>
   `${CASE_LIBRARY_COLUMN_STORAGE_PREFIX}:${encodeURIComponent(userId || 'anonymous')}:${kind}`
 
-const WORKSPACE_KEY_PREFIX = 'ai-test-platform.workspace.'
+// Never infer the signed-in account from other accounts' local storage entries.
+export const caseLibraryPreferenceOwner = (id?: number | null) =>
+  typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? `user:${id}` : undefined
 
-/**
- * 个人偏好的身份:优先复用工作区已激活的账号(工作区键前缀里带着 owner),
- * 未登录/未写入任何工作区数据时退化为 anonymous。只读扫描,不改动工作区存储。
- */
-export const caseLibraryPreferenceOwner = (storage: Storage | null | undefined): string => {
-  try {
-    for (let index = 0; index < (storage?.length ?? 0); index += 1) {
-      const key = storage?.key(index) || ''
-      if (!key.startsWith(WORKSPACE_KEY_PREFIX)) continue
-      const rest = key.slice(WORKSPACE_KEY_PREFIX.length)
-      const separator = rest.indexOf('.')
-      if (separator <= 0) continue
-      const owner = decodeURIComponent(rest.slice(0, separator))
-      if (owner) return owner
-    }
-  } catch {
-    // 扫描失败按匿名处理,不影响页面。
+export function createCaseLibraryColumns(deps: CaseLibraryColumnsDeps) {
+  const selectableFields = (kind: LibraryColumnKind) => deps.fieldsFor(kind).filter(f => f.visible)
+  const isRequired = (kind: LibraryColumnKind, key: string) => REQUIRED_COLUMN_KEYS[kind].includes(key)
+  const normalize = (kind: LibraryColumnKind, keys: string[]) => {
+    const known = new Set(selectableFields(kind).map(f => f.key))
+    return [...new Set(['caseId', ...keys, ...requiredLibraryColumnKeys(kind)])].filter(key => known.has(key))
   }
-  return 'anonymous'
-}
-
-export const createCaseLibraryColumns = (deps: CaseLibraryColumnsDeps) => {
-  const fieldsFor = (kind: LibraryColumnKind): CaseField[] => deps.fieldsFor(kind).filter((item) => item.visible)
-  const defaultKeys = (kind: LibraryColumnKind): string[] =>
-    normalize(kind, [...DEFAULT_COLUMN_KEYS[kind], ...requiredLibraryColumnKeys(kind)])
-  const knownKeys = (kind: LibraryColumnKind): Set<string> => new Set(fieldsFor(kind).map((item) => item.key))
-
-  /** 只接受模板里真实存在、当前可见的字段;必需列永远补齐。 */
-  const normalize = (kind: LibraryColumnKind, keys: string[] | null | undefined): string[] => {
-    const known = knownKeys(kind)
-    const required = new Set(requiredLibraryColumnKeys(kind))
-    const accepted = new Set((keys || []).filter((key) => known.has(key)))
-    for (const key of required) accepted.add(key)
-    return fieldsFor(kind).map((item) => item.key).filter((key) => accepted.has(key))
-  }
-
-  const read = (kind: LibraryColumnKind): string[] => {
+  // Preserve the original template order on first use. Stored v1 arrays already
+  // contain ordered field names and can be read without a storage migration.
+  const defaultKeys = (kind: LibraryColumnKind) => normalize(kind, selectableFields(kind)
+    .filter(f => DEFAULT_COLUMN_KEYS[kind].includes(f.key)).map(f => f.key))
+  function read(kind: LibraryColumnKind): string[] | null {
     try {
       const raw = deps.storage?.getItem(storageKeyFor(deps.userId, kind))
-      if (!raw) return defaultKeys(kind)
+      if (!raw) return null
       const parsed: unknown = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return defaultKeys(kind)
-      return normalize(kind, parsed.filter((item): item is string => typeof item === 'string'))
-    } catch {
-      return defaultKeys(kind)
-    }
+      return Array.isArray(parsed) && parsed.every(v => typeof v === 'string') ? parsed : null
+    } catch { return null }
   }
-
-  const write = (kind: LibraryColumnKind, keys: string[]): void => {
-    try {
-      deps.storage?.setItem(storageKeyFor(deps.userId, kind), JSON.stringify(keys))
-    } catch {
-      // 存储不可用时只在内存里生效,不阻塞界面。
-    }
-  }
-
-  const applied = reactive<Record<LibraryColumnKind, string[]>>({
-    interface: read('interface'),
-    web_automation: read('web_automation')
-  })
-  const draft = ref<Record<LibraryColumnKind, string[]>>({
-    interface: [...applied.interface],
-    web_automation: [...applied.web_automation]
-  })
+  const preferences = reactive({ interface: read('interface'), web_automation: read('web_automation') })
   const activeKind = ref<LibraryColumnKind>('interface')
   const dialogVisible = ref(false)
-
-  const appliedKeys = (kind: LibraryColumnKind): string[] => [...applied[kind]]
-  const draftKeys = (kind: LibraryColumnKind): string[] => [...draft.value[kind]]
-  const isRequired = (kind: LibraryColumnKind, key: string): boolean =>
-    requiredLibraryColumnKeys(kind).includes(key)
-  const isDraftVisible = (key: string): boolean => draft.value[activeKind.value].includes(key)
+  const draft = ref<string[]>([])
+  const appliedKeys = (kind: LibraryColumnKind) => normalize(kind, preferences[kind] ?? defaultKeys(kind))
+  const draftKeys = (kind: LibraryColumnKind) =>
+    dialogVisible.value && activeKind.value === kind ? normalize(kind, draft.value) : appliedKeys(kind)
+  const isDraftVisible = (key: string) => draftKeys(activeKind.value).includes(key)
   const isDraftDirty = computed(() => {
-    const current = draft.value[activeKind.value]
-    const base = applied[activeKind.value]
-    return current.length !== base.length || current.some((key, index) => key !== base[index])
+    const keys = draftKeys(activeKind.value)
+    const base = appliedKeys(activeKind.value)
+    return keys.length !== base.length || keys.some((key, index) => key !== base[index])
   })
-
-  /** 可选的全部可见字段(显示列对话框用),不是表格当前列。 */
-  const selectableFields = (kind: LibraryColumnKind): CaseField[] => fieldsFor(kind)
-
-  /** 已生效的字段,保持模板顺序;表格列从这一份派生。 */
-  const visibleFields = (kind: LibraryColumnKind): CaseField[] => {
-    const keys = new Set(applied[kind])
-    return fieldsFor(kind).filter((item) => keys.has(item.key))
+  function orderedFields(kind: LibraryColumnKind, keys: string[]) {
+    const fields = new Map(selectableFields(kind).map(field => [field.key, field]))
+    return keys.flatMap(key => fields.get(key) || [])
   }
+  const visibleFields = (kind: LibraryColumnKind) => orderedFields(kind, appliedKeys(kind))
+  const draftFields = (kind: LibraryColumnKind) => orderedFields(kind, draftKeys(kind))
 
-  const openDialog = (kind: LibraryColumnKind): void => {
+  function openDialog(kind: LibraryColumnKind) {
     activeKind.value = kind
-    draft.value = { ...draft.value, [kind]: [...applied[kind]] }
+    draft.value = appliedKeys(kind)
     dialogVisible.value = true
   }
-
-  const cancelDraft = (): void => {
-    draft.value = { ...draft.value, [activeKind.value]: [...applied[activeKind.value]] }
+  function cancelDraft() {
     dialogVisible.value = false
+    draft.value = []
   }
-
-  const toggleDraft = (key: string, visible: boolean): void => {
+  function toggleDraft(key: string, visible: boolean) {
     const kind = activeKind.value
-    if (isRequired(kind, key) || !knownKeys(kind).has(key)) return
-    const current = new Set(draft.value[kind])
-    if (visible) current.add(key)
-    else current.delete(key)
-    draft.value = { ...draft.value, [kind]: normalize(kind, [...current]) }
+    if (isRequired(kind, key)) return
+    const keys = new Set(draftKeys(kind))
+    if (visible) keys.add(key)
+    else keys.delete(key)
+    draft.value = normalize(kind, [...keys])
   }
-
-  const restoreDefaultDraft = (): void => {
-    draft.value = { ...draft.value, [activeKind.value]: defaultKeys(activeKind.value) }
+  function moveDraft(key: string, to: number) {
+    const keys = draftKeys(activeKind.value)
+    const from = keys.indexOf(key)
+    if (from < 0 || key === 'caseId' || !Number.isInteger(to)) return
+    keys.splice(from, 1)
+    keys.splice(Math.max(keys[0] === 'caseId' ? 1 : 0, to), 0, key)
+    draft.value = keys
   }
-
-  /** 只落当前类别的草稿;另一类别的偏好保持不变。 */
-  const applyDraft = (): void => {
+  function restoreDefaultDraft() { draft.value = defaultKeys(activeKind.value) }
+  function applyDraft() {
     const kind = activeKind.value
-    applied[kind] = normalize(kind, draft.value[kind])
-    write(kind, applied[kind])
-    dialogVisible.value = false
+    const keys = draftKeys(kind)
+    preferences[kind] = keys
+    cancelDraft()
+    try {
+      if (!deps.storage) return false
+      deps.storage.setItem(storageKeyFor(deps.userId, kind), JSON.stringify(keys))
+      return true
+    } catch { return false }
   }
-
   return {
-    dialogVisible,
-    activeKind,
-    isDraftDirty,
-    openDialog,
-    cancelDraft,
-    toggleDraft,
-    restoreDefaultDraft,
-    applyDraft,
-    draftKeys,
-    appliedKeys,
-    visibleFields,
-    selectableFields,
-    isRequired,
-    isDraftVisible
+    dialogVisible, activeKind, isDraftDirty, openDialog, cancelDraft, toggleDraft, moveDraft,
+    restoreDefaultDraft, applyDraft, defaultKeys, draftKeys, appliedKeys, visibleFields,
+    draftFields, selectableFields, isRequired, isDraftVisible
   }
 }
+export type CaseColumns = ReturnType<typeof createCaseLibraryColumns>

@@ -19,6 +19,7 @@ import {
   caseLibraryPreferenceOwner,
   createCaseLibraryColumns
 } from '../../ui/useCaseLibraryColumns'
+import CaseColumnsDialog from '../cases/CaseColumnsDialog.vue'
 import CaseBatchDialog from '../cases/CaseBatchDialog.vue'
 import DataPagination from '../ui/DataPagination.vue'
 
@@ -75,13 +76,11 @@ const isInterface = computed(() => libraryCaseKind.value === 'interface')
 const columnKind = computed<'interface' | 'web_automation'>(() => (isInterface.value ? 'interface' : 'web_automation'))
 const sourceCases = computed(() => (isInterface.value ? savedCases.value : savedWebCases.value))
 
-/**
- * 个人 × 类别的可见列偏好(保持模板顺序):ID/标题强制可见,
- * 其余字段全部按偏好铺开,不再用常用列白名单截断;隐藏字段仍在详情里。
- */
+const props = defineProps<{ userId?: number | null }>()
+const owner = caseLibraryPreferenceOwner(props.userId)
 const columns = createCaseLibraryColumns({
-  storage: window.localStorage,
-  userId: caseLibraryPreferenceOwner(window.localStorage),
+  storage: owner ? window.localStorage : null,
+  userId: owner || 'anonymous',
   fieldsFor: (kind) => (kind === 'interface' ? interfaceFields.value : webAutomationFields.value)
 })
 
@@ -198,11 +197,7 @@ const webCellText = (row: Record<string, unknown>, key: string): string => {
   return value === undefined || value === null ? '' : String(value)
 }
 
-// 组合式对象的 ref 不在 setup 顶层,模板里不会自动解包,这里显式桥接
-const columnsDialogVisible = computed({
-  get: () => columns.dialogVisible.value,
-  set: (value: boolean) => { columns.dialogVisible.value = value }
-})
+watch(columnKind, () => columns.cancelDraft())
 </script>
 
 <template>
@@ -527,34 +522,6 @@ const columnsDialogVisible = computed({
     </div>
   </section>
 
-  <el-dialog v-model="columnsDialogVisible" class="case-columns-dialog" :title="`显示列 · ${isInterface ? '接口用例' : 'Web 用例'}`" width="520px">
-    <div class="cv-columns-dialog">
-      <p class="cv-columns-note">按个人偏好保存，接口与 Web 各自独立；已隐藏的字段仍可在详情里查看。</p>
-      <label
-        v-for="field in columns.selectableFields(columnKind)"
-        :key="field.key"
-        class="cv-columns-row"
-      >
-        <input
-          type="checkbox"
-          class="cv-checkbox"
-          :data-column="field.key"
-          :checked="columns.isDraftVisible(field.key)"
-          :disabled="columns.isRequired(columnKind, field.key)"
-          @change="columns.toggleDraft(field.key, ($event.target as HTMLInputElement).checked)"
-        />
-        <span>{{ field.label }}</span>
-        <small v-if="columns.isRequired(columnKind, field.key)">必显示</small>
-      </label>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-columns-actions">
-        <button type="button" class="cv-btn" data-action="restore" @click="columns.restoreDefaultDraft()">恢复默认</button>
-        <button type="button" class="cv-btn" data-action="cancel" @click="columns.cancelDraft()">取消</button>
-        <button type="button" class="cv-btn is-primary" data-action="apply" @click="columns.applyDraft()">应用</button>
-      </div>
-    </template>
-  </el-dialog>
-
+  <CaseColumnsDialog v-if="columns.dialogVisible.value" :columns="columns" :kind="columnKind" :rows="pageRows" />
   <CaseBatchDialog v-if="isInterface && (bulkEditVisible || fieldAssignmentVisible)" />
 </template>
