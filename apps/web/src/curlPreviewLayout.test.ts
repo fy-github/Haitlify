@@ -9,10 +9,12 @@ const source = readFileSync(`${process.cwd()}/src/components/automation/CurlPrev
 const template = parse(source).descriptor.template!.content
 
 describe('cURL preview drawer responsive width', () => {
-  it('caps only its 650px desktop surface at the viewport width', () => {
-    const owners = template.match(/<el-drawer\b[^>]*class="curl-preview-drawer xp-drawer"[^>]*>/g)
-    expect(owners).toHaveLength(1)
-    expect(owners![0]).toContain('size="min(650px, 100vw)"')
-    expect(owners![0]).toContain('v-model="curlVisible"')
+  it('keeps a single viewport-bounded dialog, keyboard resizer and mobile full width', () => {
+    expect(template.match(/class="curl-preview-drawer"/g)).toHaveLength(1)
+    expect(template).toContain('v-if="model.curlVisible"')
+    expect(template).toContain('role="separator"')
+    expect(template).toContain('@keydown.left.prevent')
+    expect(source).toContain('max-width: 100vw')
+    expect(source).toMatch(/@media \(max-width:720px\)[\s\S]*width: 100vw/)
   })
 })

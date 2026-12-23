@@ -491,6 +491,7 @@ const caseEditor = createCaseEditor({
 const { selectedCase, selectedLibraryId, editVisible, editRow, webEditRow, openEdit, openWebEdit, applySelectedWebEnvironmentToEditRow, saveEdit, isWebEditableCase, emptyEditRow, emptyWebEditRow } = caseEditor
 
 const executionEvidence = createExecutionEvidence({
+  getApiEnvironment: () => activeApiExecutionEnvironment.value,
   get webAutomationCases() { return webAutomationCases },
   get automationRunReport() { return automationRunReport },
   get webAutomationRunReport() { return webAutomationRunReport },
@@ -503,7 +504,7 @@ const executionEvidence = createExecutionEvidence({
   get automationFilter() { return automationFilter },
 })
 
-const { curlVisible, automationLogVisible, curlText, executableRequest, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase, hasFilteredDesignOriginAutomationCases, failedDesignOriginResults, failedDesignOriginSummary, designOriginFailureExpanded, automationResultMap, webAutomationResultMap, automationRunSummary, activeAutomationRunSummary, activeWebRunResultById, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, transferAutomationResultToDefect, transferWebAutomationResultToDefect, transferFilteredDesignAutomationResultsToDefects, openAutomationCurlPreview, openAutomationLog, openWebAutomationLog, openCurlPreview, copyCurl } = executionEvidence
+const { curlVisible, curlContext, automationLogVisible, curlText, executableRequest, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase, hasFilteredDesignOriginAutomationCases, failedDesignOriginResults, failedDesignOriginSummary, designOriginFailureExpanded, automationResultMap, webAutomationResultMap, automationRunSummary, activeAutomationRunSummary, activeWebRunResultById, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, transferAutomationResultToDefect, transferWebAutomationResultToDefect, transferFilteredDesignAutomationResultsToDefects, openAutomationCurlPreview, openAutomationLog, openWebAutomationLog, openCurlPreview, copyCurl } = executionEvidence
 
 const environmentEditor = createEnvironmentEditor({
   get activeApiExecutionEnvironment() { return activeApiExecutionEnvironment },
@@ -990,7 +991,7 @@ const automationConversionModel = reactive({ automationGenerateVisible, canEdit,
 
 const changePasswordModel = reactive({ changePasswordDialogVisible, currentUser, changePasswordForm, submitChangePassword })
 
-const curlPreviewModel = reactive({ curlVisible, copyCurl, executableRequest, curlText })
+const curlPreviewModel = reactive({ curlVisible, curlContext, copyCurl, executableRequest, curlText })
 
 const executionLogModel = reactive({ automationLogVisible, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase })
 

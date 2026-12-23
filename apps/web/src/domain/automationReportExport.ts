@@ -40,7 +40,7 @@ const normalizeKey = (key: string): string => key
   .replace(/[^a-z0-9]+/gi, '_')
   .replace(/^_+|_+$/g, '')
   .toLowerCase()
-const isSensitiveKey = (key: string): boolean => {
+export const isSensitiveKey = (key: string): boolean => {
   const normalized = normalizeKey(key)
   return /(?:^|_)(?:authorization|proxy_authorization|cookie|set_cookie|api_key|apikey|client_key|clientkey|access_key|accesskey|auth|authentication|session|session_id|access_token|refresh_token|token|jwt|client_secret|signature|sig|password|passwd|pwd|pass|passcode|secret|credential|key|code|aws|aws_access_key_id|awsaccess_key_id|x_amz_credential|x_amz_security_token|awsaccesskeyid)$/.test(normalized)
 }
@@ -123,7 +123,7 @@ const looseDecode = (value: string): string =>
     }
   })
 
-const decodeRepeated = (value: string): string => {
+export const decodeRepeated = (value: string): string => {
   let current = value
   for (let attempt = 0; attempt < 16; attempt += 1) {
     const decoded = looseDecode(current)
@@ -136,7 +136,7 @@ const decodeRepeated = (value: string): string => {
 
 const hasMalformedPercentEncoding = (value: string): boolean => /%(?![0-9a-f]{2})/i.test(value)
 
-const redactInlineSecrets = (value: string): string => {
+export const redactInlineSecrets = (value: string): string => {
   if (!CREDENTIAL_MARKER.test(value) && !/[=:?&;%]/.test(value)) return value
   const decoded = decodeRepeated(value)
   if (hasStructuredSensitiveAssignment(decoded)) return '[REDACTED]'

@@ -1,4 +1,6 @@
-import { computed, ref } from 'vue'
+import { containsCredentialPath, type CurlContext } from '../domain/curlPreview'
+import type { SavedExecutionEnvironment } from '../domain/executionEnvironmentRepository'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { buildCurlCommand, buildExecutableRequest, type ExecutableRequest, type ExecutionEnvironment } from '../domain/apiExecution'
 import { type SavedAutomationCase } from '../domain/automationRepository'
@@ -28,6 +30,7 @@ interface Dependencies {
   filteredWebAutomationCases: { value: { automationLibraryId: string; savedAt: string; id: string; sourceCaseId: string; project: string; module: string; pageName: string; name: string; startUrl: string; environmentId?: string | undefined; browser: WebAutomationBrowser; viewport: string; authenticationMode: WebAutomationAuthenticationMode; steps: { id: string; name: string; action: WebAutomationAction; targetType: "url" | "locator" | "elementRef"; target: string; value?: string | undefined; timeoutMs?: number | undefined; screenshot?: "none" | "on_failure" | "always" | undefined; }[]; actions?: { [x: string]: unknown; id: string; type: string; target?: (Record<string, unknown> | string) | undefined; assertion?: (Record<string, unknown> | string) | undefined; value?: (Record<string, unknown> | string) | undefined; safety: string; evidenceId?: string | undefined; resolvedTarget?: (Record<string, unknown> | string) | undefined; }[] | undefined; runOrder: number; mockOutcome: WebAutomationMockOutcome; agentRunId?: string | undefined; agentSourcePointId?: string | undefined; agentEnvironmentId?: string | undefined; agentBaseUrl?: string | undefined; agentAuthenticationMode?: string | undefined; agentEvidenceIds?: string[] | undefined; agentPageKey?: string | undefined; agentPageFingerprint?: string | undefined; agentStepTraces?: { stepIndex: number; naturalStep: string; intent: string; dsl: string[]; evidenceIds: string[]; pageFingerprint: string; sourcePointId: string; }[] | undefined; agentExpectedResultEvidenceIds?: string[] | undefined; artifactId?: string | undefined; artifactRevision?: number | undefined; artifactResultOrigin?: string | undefined; artifactAcceptanceState?: string | undefined; artifactModelProfileVersion?: string | undefined; artifactFieldOrigins?: string[] | undefined; artifactEvidenceIds?: string[] | undefined; artifactParentArtifactId?: string | undefined; artifactIdempotencyKey?: string | undefined; }[] }
   jiraProjectName: Ref<string, string>
   resolveRunnableEnvironment: () => ExecutionEnvironment | undefined
+  getApiEnvironment: () => SavedExecutionEnvironment | undefined
   automationFilter: { project: string; module: string; method: string; source: "ALL" | "design" | "default"; keyword: string; }
 }
 
@@ -40,6 +43,22 @@ const automationLogVisible = ref(false)
 const curlText = ref('')
 
 const executableRequest = ref<ExecutableRequest>()
+const curlContext = ref<CurlContext>()
+
+function captureContext(source: Pick<CurlContext, 'caseId' | 'title' | 'project' | 'module'>, pathParams: Record<string, string>) {
+  const environment = deps.getApiEnvironment()
+  curlContext.value = {
+    ...source, environment: environment?.name || '',
+    authHeader: environment?.auth.type === 'custom' ? environment.auth.headerName : undefined,
+    hidePath: containsCredentialPath(pathParams)
+  }
+}
+watch(curlVisible, visible => {
+  if (visible) return
+  curlContext.value = undefined
+  curlText.value = ''
+  executableRequest.value = undefined
+}, { flush: 'sync' })
 
 const selectedAutomationResult = ref<AutomationRunResult>()
 
@@ -151,6 +170,7 @@ const transferFilteredDesignAutomationResultsToDefects = () => {
 const openAutomationCurlPreview = (testCase: ApiAutomationCaseDraft) => {
   const environment = deps.resolveRunnableEnvironment()
   if (!environment) return
+  captureContext({ caseId: testCase.sourceCaseId, title: testCase.name, project: testCase.project, module: testCase.module }, testCase.pathParams)
   executableRequest.value = buildAutomationExecutableRequest(testCase, environment)
   curlText.value = buildAutomationCurlCommand(testCase, environment)
   curlVisible.value = true
@@ -179,15 +199,15 @@ const openWebAutomationLog = (testCase: SavedWebAutomationRunCase) => {
 const openCurlPreview = (testCase: SavedInterfaceCase) => {
   const environment = deps.resolveRunnableEnvironment()
   if (!environment) return
+  const { caseId, title, project, module } = testCase.row
+  captureContext({ caseId, title, project, module }, testCase.metadata.pathParams)
   executableRequest.value = buildExecutableRequest(testCase, environment)
   curlText.value = buildCurlCommand(executableRequest.value)
   curlVisible.value = true
 }
 
-const copyCurl = async () => {
-  if (!curlText.value) return
-  await navigator.clipboard.writeText(curlText.value)
-  ElMessage.success('已复制 cURL')
+const copyCurl = async (text: string) => {
+  await navigator.clipboard.writeText(text)
 }
 
 const reset = () => {
@@ -200,6 +220,7 @@ const reset = () => {
 }
 return {
   reset,
+  curlContext,
   curlVisible,
   automationLogVisible,
   curlText,
