@@ -4,9 +4,10 @@ import type { GeneratedWebAutomationCase } from '../domain/webAutomationCase'
 import type { SavedWebAutomationCase } from '../domain/webAutomationCase'
 import type { SavedInterfaceCase } from '../domain/caseRepository'
 import type { ExecutionEnvironmentLibrary } from '../domain/executionEnvironmentRepository'
-import type { FieldType } from '../domain/caseTemplates'
+import type { CaseTypeDefinition, FieldType } from '../domain/caseTemplates'
 
 export interface CaseEditorDrawerModel {
+  caseTypes: CaseTypeDefinition[]
   editVisible: boolean
   selectedCase: GeneratedInterfaceCase | GeneratedWebAutomationCase | SavedInterfaceCase | SavedWebAutomationCase | undefined
   visibleEditableFields: { key: string; label: string; type: FieldType; required: boolean; visible: boolean; exportable: boolean; aiGenerated: boolean; defaultValue?: string | undefined; }[]
