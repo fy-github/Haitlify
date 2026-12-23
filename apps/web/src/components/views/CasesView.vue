@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   Archive,
   ArrowDown,
@@ -20,6 +20,8 @@ import {
   createCaseLibraryColumns
 } from '../../ui/useCaseLibraryColumns'
 import CaseColumnsDialog from '../cases/CaseColumnsDialog.vue'
+import CaseBackupDialog from '../cases/CaseBackupDialog.vue'
+import { ElMessage } from 'element-plus'
 import CaseBatchDialog from '../cases/CaseBatchDialog.vue'
 import DataPagination from '../ui/DataPagination.vue'
 
@@ -44,8 +46,7 @@ const {
   batchSaving,
   fieldAssignmentVisible,
   refreshSavedCases,
-  backupProjectData,
-  onProjectDataSelected,
+  beginCaseBackup,
   exportSavedCsv,
   exportDesignOriginSummary,
   openAutomationGenerateDialog,
@@ -197,7 +198,24 @@ const webCellText = (row: Record<string, unknown>, key: string): string => {
   return value === undefined || value === null ? '' : String(value)
 }
 
-watch(columnKind, () => columns.cancelDraft())
+const transfer = ref<'backup' | 'restore'>()
+const session = shallowRef<ReturnType<typeof beginCaseBackup>>()
+function startTransfer(mode: 'backup' | 'restore') {
+  try {
+    session.value = beginCaseBackup()
+    transfer.value = mode
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '无法读取本地用例库')
+  }
+}
+function endTransfer() {
+  transfer.value = undefined
+  session.value = undefined
+}
+watch(columnKind, () => {
+  columns.cancelDraft()
+  endTransfer()
+})
 </script>
 
 <template>
@@ -210,21 +228,14 @@ watch(columnKind, () => columns.cancelDraft())
         <Archive :size="14" />
         刷新
       </el-button>
-      <el-button @click="backupProjectData">
+      <el-button @click="startTransfer('backup')">
         <Download :size="14" />
         备份数据
       </el-button>
-      <label class="cases-upload">
+      <el-button @click="startTransfer('restore')">
         <Upload :size="14" />
-        <span>恢复数据</span>
-        <input
-          class="native-file-input"
-          type="file"
-          accept=".json,application/json"
-          aria-label="恢复数据"
-          @change="onProjectDataSelected"
-        />
-      </label>
+        恢复数据
+      </el-button>
       <el-button type="primary" @click="exportSavedCsv">
         <Download :size="14" />
         导出
@@ -522,6 +533,7 @@ watch(columnKind, () => columns.cancelDraft())
     </div>
   </section>
 
+  <CaseBackupDialog v-if="transfer && session" :mode="transfer" :kind="columnKind" :session="session" @close="endTransfer" />
   <CaseColumnsDialog v-if="columns.dialogVisible.value" :columns="columns" :kind="columnKind" :rows="pageRows" />
   <CaseBatchDialog v-if="isInterface && (bulkEditVisible || fieldAssignmentVisible)" />
 </template>

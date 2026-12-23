@@ -458,8 +458,17 @@ const casesModule = useCases({
   openCurlPreview: (testCase) => openCurlPreview(testCase),
   openAutomationGenerateDialog: () => openAutomationGenerateDialog(),
   openWebCaseConversion: item => openAutomationGenerateDialog('web_automation', item),
-  backupProjectData: () => backupProjectData(),
-  onProjectDataSelected: (event) => onProjectDataSelected(event)
+  captureCaseBackup: () => {
+    const authority = workspaceStorage.captureStrict(() => authStatus.value === 'authenticated')
+    if (!authority) return
+    return {
+      storage: authority.storage,
+      current: () => authority.state() === 'usable' && authStatus.value === 'authenticated',
+      writable: () => canEdit.value,
+      syncing: () => workspaceSyncLoading.value || !!workspaceSyncConflict.value,
+      download: downloadTextFile
+    }
+  }
 })
 
 provideCases(casesModule)
@@ -751,7 +760,7 @@ const projectPortability = createProjectPortability({
   get syncSelectedCaseTypes() { return syncSelectedCaseTypes },
 })
 
-const { backupProjectData, onProjectDataSelected } = projectPortability
+const { onProjectDataSelected } = projectPortability
 
 const enterWebRunMonitor = () => {
   if (!activeWebRunId.value) return

@@ -1,3 +1,4 @@
+import { openCaseBackup, type CaseBackupSession } from '../domain/caseLibraryBackup'
 import { computed, inject, provide, reactive, ref, watch } from 'vue'
 import type { InjectionKey } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -75,8 +76,7 @@ export interface CasesDeps {
   openCurlPreview?: (testCase: SavedInterfaceCase) => void
   openAutomationGenerateDialog?: () => void
   openWebCaseConversion?: (item: SavedWebAutomationCase) => void
-  backupProjectData?: () => void
-  onProjectDataSelected?: (event: Event) => void
+  captureCaseBackup?: () => Omit<CaseBackupSession, 'refresh'> | undefined
 }
 
 function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
@@ -101,8 +101,6 @@ export function createCasesState(deps: CasesDeps) {
   const openWebEdit = deps.openWebEdit ?? (() => missingDep('useCases', 'openWebEdit'))
   const openCurlPreview = deps.openCurlPreview ?? (() => missingDep('useCases', 'openCurlPreview'))
   const openAutomationGenerateDialog = deps.openAutomationGenerateDialog ?? (() => missingDep('useCases', 'openAutomationGenerateDialog'))
-  const backupProjectData = deps.backupProjectData ?? (() => missingDep('useCases', 'backupProjectData'))
-  const onProjectDataSelected = deps.onProjectDataSelected ?? (() => missingDep('useCases', 'onProjectDataSelected'))
   const { interfaceFields, webAutomationFields, fieldCellLabel } = useTemplateConfig()
 
   const librarySelection = ref<SavedInterfaceCase[]>([])
@@ -254,6 +252,23 @@ export function createCasesState(deps: CasesDeps) {
   const refreshSavedCases = () => {
     savedCases.value = listSavedCases(localStorage)
     savedWebCases.value = listSavedWebAutomationCases(localStorage)
+  }
+
+  const beginCaseBackup = () => {
+    const visit = libraryVisit
+    const kind = libraryCaseKind.value
+    const access = deps.captureCaseBackup?.()
+    if (!access) throw new Error('无法确认当前工作区，请重新登录')
+    return openCaseBackup(kind, {
+      ...access,
+      current: () => visit === libraryVisit && kind === libraryCaseKind.value && access.current(),
+      refresh: () => {
+        if (kind === 'interface') savedCases.value = listSavedCases(localStorage)
+        else savedWebCases.value = listSavedWebAutomationCases(localStorage)
+        clearLibrarySelection()
+        libraryPage.value = 1
+      }
+    })
   }
 
   const syncDeleteLibraryCases = async (cases: SavedInterfaceCase[]) => {
@@ -635,8 +650,7 @@ export function createCasesState(deps: CasesDeps) {
     openWebEdit,
     openCurlPreview,
     openAutomationGenerateDialog,
-    backupProjectData,
-    onProjectDataSelected
+    beginCaseBackup
   }
 }
 
