@@ -227,14 +227,9 @@ const executionCatalog = createExecutionCatalog({
   get webAutomationStatusFilter() { return webAutomationStatusFilter },
   get webAutomationResultStatus() { return webAutomationResultStatus },
   get webAutomationSelectedIds() { return webAutomationSelectedIds },
-  get libraryCaseKind() { return libraryCaseKind },
-  get filteredLibraryCases() { return filteredLibraryCases },
-  get filteredWebLibraryCases() { return filteredWebLibraryCases },
-  get automationGenerateProject() { return automationGenerateProject },
-  get automationGenerateModule() { return automationGenerateModule },
 })
 
-const { automationCases, webAutomationCases, automationFilter, automationCaseIndex, automationProjects, webAutomationProjects, automationProjectRecords, webAutomationProjectCases, automationModules, automationMethods, filteredAutomationRecords, filteredAutomationCases, filteredWebAutomationCases, effectiveWebAutomationScope, automationGenerationScope, refreshAutomationCases, resetAutomationFilters, collectWebAutomationProjects } = executionCatalog
+const { automationCases, webAutomationCases, automationFilter, automationCaseIndex, automationProjects, webAutomationProjects, automationProjectRecords, webAutomationProjectCases, automationModules, automationMethods, filteredAutomationRecords, filteredAutomationCases, filteredWebAutomationCases, effectiveWebAutomationScope, refreshAutomationCases, resetAutomationFilters, collectWebAutomationProjects } = executionCatalog
 
 const apiExecutionController = createApiExecutionController({
   getAvailableCaseCount: () => filteredAutomationCases.value.length,
@@ -370,7 +365,11 @@ const returnApiRunPreparation = async () => {
 const executionAssets = createExecutionAssets({
   get libraryCaseKind() { return libraryCaseKind },
   get convertWebLibraryCasesToAutomation() { return convertWebLibraryCasesToAutomation },
-  get automationGenerationScope() { return automationGenerationScope },
+  canConvert: () => canEdit.value,
+  conversionCases: kind => ({
+    filtered: kind === 'web_automation' ? filteredWebLibraryCases.value : filteredLibraryCases.value,
+    checked: kind === libraryCaseKind.value ? casesModule.librarySelection.value : []
+  }),
   get localStorage() { return localStorage },
   get refreshAutomationCases() { return refreshAutomationCases },
   get resetAutomationFilters() { return resetAutomationFilters },
@@ -394,7 +393,7 @@ const executionAssets = createExecutionAssets({
   get apiExecutionController() { return apiExecutionController },
 })
 
-const { automationGenerateVisible, automationGenerateProject, automationGenerateModule, openAutomationGenerateDialog, confirmGenerateAutomationFromLibrary, exportApiAutomationJson, exportWebAutomationJson, exportAutomationJson, executeAllAutomationCases, deleteWebAutomationCase, clearAutomationExecutionState, pruneAutomationExecutionState, deleteAutomationCase, deleteAutomationByScope } = executionAssets
+const { automationGenerateVisible, conversionPlan, openAutomationGenerateDialog, confirmGenerateAutomationFromLibrary, exportApiAutomationJson, exportWebAutomationJson, exportAutomationJson, executeAllAutomationCases, deleteWebAutomationCase, clearAutomationExecutionState, pruneAutomationExecutionState, deleteAutomationCase, deleteAutomationByScope } = executionAssets
 
 const webAutomationWorkspaceRef = computed(() => appRouteRef.value?.webAutomationWorkspaceRef)
 
@@ -458,6 +457,7 @@ const casesModule = useCases({
   openWebEdit: (testCase) => openWebEdit(testCase),
   openCurlPreview: (testCase) => openCurlPreview(testCase),
   openAutomationGenerateDialog: () => openAutomationGenerateDialog(),
+  openWebCaseConversion: item => openAutomationGenerateDialog('web_automation', item),
   backupProjectData: () => backupProjectData(),
   onProjectDataSelected: (event) => onProjectDataSelected(event)
 })
@@ -986,7 +986,7 @@ const webLoginDiscoveryModel = reactive({ webLoginDiscoveryDialogVisible, closeW
 
 const webLoginVerificationModel = reactive({ webLoginVerificationVisible, closeWebLoginVerification, webLoginVerificationRunning, webLoginVerificationSnapshot })
 
-const automationConversionModel = reactive({ automationGenerateVisible, canEdit, confirmGenerateAutomationFromLibrary, automationGenerateProject, automationGenerationScope, automationGenerateModule })
+const automationConversionModel = reactive({ automationGenerateVisible, canEdit, confirmGenerateAutomationFromLibrary, conversionPlan })
 
 const changePasswordModel = reactive({ changePasswordDialogVisible, currentUser, changePasswordForm, submitChangePassword })
 
@@ -994,7 +994,7 @@ const curlPreviewModel = reactive({ curlVisible, copyCurl, executableRequest, cu
 
 const executionLogModel = reactive({ automationLogVisible, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase })
 
-const webExecutionPageModel = reactive({ webAutomationWorkspaceMode, isCompactDesktop, webAutomationWorkspaceHeader, webAutomationWorkspacePreparation, webAutomationWorkspaceScope, webAutomationWorkspaceTable, webAutomationPreflight, webRunStatusMessage, activeWebAutomationWorkspaceRun, webRunSuites, webAutomationRunning, webRunRetryFailedCount, openReportsModule, openAutomationGenerateDialog, exportAutomationJson, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, openEnvironmentEditor, startVisualWebAutomationRun, switchAutomationProject, switchWebAutomationModule, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, clearWebAutomationFilters, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, deleteWebAutomationCase, loadWebRunCapabilities, enterWebRunMonitor, returnWebRunWorkbench, pauseActiveWebRun, resumeActiveWebRun, stopActiveWebRun, openActiveWebRunReport, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases })
+const webExecutionPageModel = reactive({ webAutomationWorkspaceMode, isCompactDesktop, webAutomationWorkspaceHeader, webAutomationWorkspacePreparation, webAutomationWorkspaceScope, webAutomationWorkspaceTable, webAutomationPreflight, webRunStatusMessage, activeWebAutomationWorkspaceRun, webRunSuites, webAutomationRunning, webRunRetryFailedCount, openReportsModule, openAutomationGenerateDialog: () => openAutomationGenerateDialog('web_automation'), exportAutomationJson, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, openEnvironmentEditor, startVisualWebAutomationRun, switchAutomationProject, switchWebAutomationModule, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, clearWebAutomationFilters, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, deleteWebAutomationCase, loadWebRunCapabilities, enterWebRunMonitor, returnWebRunWorkbench, pauseActiveWebRun, resumeActiveWebRun, stopActiveWebRun, openActiveWebRunReport, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases })
 
 const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace: markRaw(assistantWorkspace) })
   const testAccess = import.meta.env.MODE === 'test'

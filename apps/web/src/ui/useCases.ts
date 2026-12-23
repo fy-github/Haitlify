@@ -74,6 +74,7 @@ export interface CasesDeps {
   openWebEdit?: (testCase: GeneratedWebAutomationCase | SavedWebAutomationCase) => void
   openCurlPreview?: (testCase: SavedInterfaceCase) => void
   openAutomationGenerateDialog?: () => void
+  openWebCaseConversion?: (item: SavedWebAutomationCase) => void
   backupProjectData?: () => void
   onProjectDataSelected?: (event: Event) => void
 }
@@ -316,7 +317,8 @@ export function createCasesState(deps: CasesDeps) {
   }
 
   const convertWebLibraryCaseToAutomation = (testCase: SavedWebAutomationCase) => {
-    convertWebLibraryCasesToAutomation([testCase], false)
+    if (!deps.openWebCaseConversion) return missingDep('useCases', 'openWebCaseConversion')
+    deps.openWebCaseConversion(testCase)
   }
 
   /**

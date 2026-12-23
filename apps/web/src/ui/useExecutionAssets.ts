@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { type ExecutionEnvironment } from '../domain/apiExecution'
 import { deleteAutomationCases, deleteSavedAutomationCase, saveAutomationCases, type SavedAutomationCase } from '../domain/automationRepository'
@@ -18,14 +18,15 @@ import type { WebAutomationAuthenticationMode } from '../domain/webAutomation'
 import type { WebAutomationEffectiveScope } from '../domain/webAutomationWorkspaceView'
 import type { CaseDesignNavKind } from '../domain/appNavigation'
 import type { AutomationRunReport } from '../domain/apiAutomation'
-import type { AutomationGenerationScope } from '../domain/automationGenerationScope'
+import { createConversionReview, type ConversionSource, type ConversionPlan } from '../domain/automationConversion'
 
 type NavHistoryMode = 'push' | 'replace' | 'skip'
 
 interface Dependencies {
   libraryCaseKind: Ref<CaseDesignNavKind, CaseDesignNavKind>
   convertWebLibraryCasesToAutomation: (cases: SavedWebAutomationCase[], closeDialog: boolean) => void
-  automationGenerationScope: ComputedRef<AutomationGenerationScope<SavedInterfaceCase | SavedWebAutomationCase>>
+  canConvert: () => boolean
+  conversionCases: (kind: CaseDesignNavKind) => { filtered: ConversionSource[]; checked: ConversionSource[] }
   localStorage: Storage
   refreshAutomationCases: () => void
   resetAutomationFilters: () => void
@@ -53,29 +54,42 @@ export function createExecutionAssets(deps: Dependencies) {
 
 const automationGenerateVisible = ref(false)
 
-const automationGenerateProject = ref('ALL')
+const conversionPlan = shallowRef<ConversionPlan>()
+let review: ReturnType<typeof createConversionReview> | undefined
+watch(automationGenerateVisible, visible => {
+  if (!visible) {
+    review = undefined
+    conversionPlan.value = undefined
+  }
+}, { flush: 'sync' })
 
-const automationGenerateModule = ref('ALL')
-
-const openAutomationGenerateDialog = () => {
-  automationGenerateProject.value = 'ALL'
-  automationGenerateModule.value = 'ALL'
-  automationGenerateVisible.value = true
+const openAutomationGenerateDialog = (kind = deps.libraryCaseKind.value, single?: SavedWebAutomationCase) => {
+  const scope = single ? { filtered: [single], checked: [single] } : deps.conversionCases(kind)
+  try {
+    review = createConversionReview(deps.localStorage, kind, scope.filtered, scope.checked, !!single)
+    conversionPlan.value = review.plan
+    automationGenerateVisible.value = true
+  } catch {
+    ElMessage.error('无法读取转换清单，请刷新并核对用例库及自动化库')
+  }
 }
 
-const confirmGenerateAutomationFromLibrary = () => {
-  if (deps.libraryCaseKind.value === 'web_automation') {
-    deps.convertWebLibraryCasesToAutomation(deps.automationGenerationScope.value.cases as SavedWebAutomationCase[], true)
+const confirmGenerateAutomationFromLibrary = (ids: string[]) => {
+  if (!review || !automationGenerateVisible.value || !deps.canConvert()) return
+  const selected = review.resolve(ids)
+  if (review.plan.kind === 'web_automation') {
+    deps.convertWebLibraryCasesToAutomation(selected as SavedWebAutomationCase[], true)
     return
   }
 
-  const interfaceCases = deps.automationGenerationScope.value.cases as SavedInterfaceCase[]
+  const interfaceCases = selected as SavedInterfaceCase[]
   if (interfaceCases.length === 0) {
     ElMessage.warning('没有可转换的已保存用例')
     return
   }
   const result = saveAutomationCases(deps.localStorage, generateAutomationCasesFromInterfaceCases(interfaceCases))
   clearAutomationExecutionState('api')
+  deps.automationKind.value = 'api'
   deps.refreshAutomationCases()
   deps.resetAutomationFilters()
   automationGenerateVisible.value = false
@@ -219,8 +233,7 @@ const reset = () => { automationGenerateVisible.value = false }
 return {
   reset,
   automationGenerateVisible,
-  automationGenerateProject,
-  automationGenerateModule,
+  conversionPlan,
   openAutomationGenerateDialog,
   confirmGenerateAutomationFromLibrary,
   exportApiAutomationJson,
