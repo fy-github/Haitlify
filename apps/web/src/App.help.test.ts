@@ -32,6 +32,10 @@ describe('App local help entry', () => {
       await wrapper.get('.studio-sidebar__tools button[aria-label="帮助文档"]').trigger('click')
       await vi.waitFor(() => expect(document.querySelector('[data-testid="local-help-content"]')).not.toBeNull())
       const content = document.querySelector('[data-testid="local-help-content"]')!
+      expect(content.textContent).toContain('为什么概览和项目记录数量不同？')
+      const local = content.querySelector<HTMLButtonElement>('[data-topic="local"]')!
+      local.click()
+      await flushPromises()
       expect(content.textContent).toContain('本地使用说明')
       expect(content.textContent).toContain('不代表真实后端、认证或 Runner 已通过验收')
       expect(content.querySelectorAll('a')).toHaveLength(0)

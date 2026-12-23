@@ -57,6 +57,7 @@ const compactContextVisible = ref(false)
 const compactInspectorVisible = ref(false)
 
 const assistantPanelOpen = ref(false)
+watch(helpVisible, open => { if (open) assistantPanelOpen.value = false }, { flush: 'sync' })
 
 const globalSearch = ref('')
 
@@ -224,7 +225,10 @@ const openAssistantPage = () => {
 
 /** The docked assistant never replaces the current business workspace. */
 const openAssistantPanel = () => {
-  if (deps.activeNav.value !== 'assistant') assistantPanelOpen.value = true
+  if (deps.activeNav.value !== 'assistant') {
+    helpVisible.value = false
+    assistantPanelOpen.value = true
+  }
 }
 
 const closeAssistantPanel = () => {
@@ -233,6 +237,7 @@ const closeAssistantPanel = () => {
 
 const toggleAssistantPanel = () => {
   if (deps.activeNav.value === 'assistant') return
+  helpVisible.value = false
   assistantPanelOpen.value = !assistantPanelOpen.value
 }
 

@@ -385,7 +385,7 @@ watch(selectedReportId, (id, previous) => {
         <button class="r-back report-action-button report-action-button--back" data-testid="back-to-history" aria-label="返回报告列表" title="返回报告列表" @click="backToHistory"><ArrowLeft :size="16" /></button>
         <h1 :title="selectedAutomationReport?.name">{{ selectedAutomationReport?.name }}</h1>
       </div>
-      <div class="toolbar"><el-select v-model="reportExportFormat" class="report-format-select"><el-option label="JSON" value="json" /><el-option label="HTML" value="html" /><el-option label="Markdown" value="md" /><el-option label="PDF" value="pdf" /><el-option label="CSV" value="csv" /></el-select><el-button class="report-action-button report-action-button--secondary" :disabled="!selectedAutomationReport" @click="selectedAutomationReport && exportAutomationReport(selectedAutomationReport, reportExportFormat)"><Download :size="14" />导出报告</el-button><el-button class="report-action-button report-action-button--danger" type="danger" plain :disabled="!selectedAutomationReport" @click="selectedAutomationReport && removeAutomationReport(selectedAutomationReport.reportId)">删除</el-button></div>
+      <div class="toolbar"><el-select v-model="reportExportFormat" class="report-format-select" data-help="format"><el-option label="JSON" value="json" /><el-option label="HTML" value="html" /><el-option label="Markdown" value="md" /><el-option label="PDF" value="pdf" /><el-option label="CSV" value="csv" /></el-select><el-button class="report-action-button report-action-button--secondary" data-help="export" :disabled="!selectedAutomationReport" @click="selectedAutomationReport && exportAutomationReport(selectedAutomationReport, reportExportFormat)"><Download :size="14" />导出报告</el-button><el-button class="report-action-button report-action-button--danger" type="danger" plain :disabled="!selectedAutomationReport" @click="selectedAutomationReport && removeAutomationReport(selectedAutomationReport.reportId)">删除</el-button></div>
     </header>
     <div v-if="selectedAutomationReport" class="q-meta">
       <span>{{ selectedAutomationReport.reportId }}</span><span>{{ selectedAutomationReport.project }}</span>
@@ -407,7 +407,7 @@ watch(selectedReportId, (id, previous) => {
         <label class="report-search"><el-input v-model="resultKeyword" :prefix-icon="Search" clearable placeholder="搜索用例、编号或模块" aria-label="搜索用例结果" /></label>
         <div class="result-filter" role="group" aria-label="结果快捷筛选">
           <button v-for="entry in resultFilters" :key="entry.key" class="report-action-button report-action-button--filter"
-            :data-testid="`result-filter-${entry.key.toLowerCase()}`" :aria-pressed="reportStatusFilter === entry.key" @click="changeResultFilter(entry.key)">{{ entry.label }}</button>
+            :data-help="entry.key === 'ABNORMAL' ? 'filter' : undefined" :data-testid="`result-filter-${entry.key.toLowerCase()}`" :aria-pressed="reportStatusFilter === entry.key" @click="changeResultFilter(entry.key)">{{ entry.label }}</button>
         </div>
       </header>
       <div ref="resultsScrollEl" class="r-scroll" data-testid="results-scroll" tabindex="0" role="region" aria-label="报告结果表，可滚动" @scroll="rememberResultScroll">
@@ -422,9 +422,9 @@ watch(selectedReportId, (id, previous) => {
               <td v-else :title="row.path">{{ row.path }}</td>
               <td>{{ row.durationMs }} ms</td>
               <td><div class="r-mini-actions">
-                <button class="r-link" :data-testid="`result-open-${row.caseId}`" @click.stop="openResult(row, `result-open-${row.caseId}`)">查看详情</button>
-                <button class="r-link" :data-testid="`result-log-${row.caseId}`" @click.stop="openReportResultLog(row.caseId)">日志</button>
-                <button v-if="row.status !== 'passed'" class="r-link" :data-testid="`defect-${row.caseId}`"
+                <button class="r-link" data-help="inspect" :data-testid="`result-open-${row.caseId}`" @click.stop="openResult(row, `result-open-${row.caseId}`)">查看详情</button>
+                <button class="r-link" data-help="log" :data-testid="`result-log-${row.caseId}`" @click.stop="openReportResultLog(row.caseId)">日志</button>
+                <button v-if="row.status !== 'passed'" class="r-link" :data-help="links.get(row.caseId) ? undefined : 'defect'" :data-testid="`defect-${row.caseId}`"
                   @click.stop="detailOpenerId = `defect-${row.caseId}`; transferDefect(row)">{{ links.get(row.caseId) ? '查看缺陷' : '转缺陷' }}</button>
               </div></td>
             </tr>

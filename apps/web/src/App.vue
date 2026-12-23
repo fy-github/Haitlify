@@ -71,7 +71,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     :style="{ '--assistant-panel-width': `${dockedAssistantPanelWidth}px` }"
     :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
     :sidebar-visible="!isNarrowViewport"
-    :inspector-visible="!isCompactDesktop && assistantPanelOpen && activeNav !== 'assistant'"
+    :inspector-visible="!isCompactDesktop && (helpVisible || (assistantPanelOpen && activeNav !== 'assistant'))"
   >
     <template #sidebar>
       <PrimarySidebar
@@ -83,7 +83,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
         :settings-entry="!isSettingsCenterNav"
         @select="selectSidebarItem"
         @request-expand="expandStudioNavigation"
-        @help="helpVisible = true"
+        @help="helpVisible = !helpVisible"
       />
     </template>
 
@@ -113,7 +113,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     </template>
 
     <template #inspector>
-      <AssistantChatPanel
+      <div v-if="helpVisible" id="help-dock" />
+      <AssistantChatPanel v-else
         :user="currentUser"
         :workspace="assistantWorkspace"
         :width="dockedAssistantPanelWidth"
@@ -202,7 +203,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     />
   </ResponsiveDrawer>
 
-  <HelpDrawer v-if="authStatus === 'authenticated'" v-model="helpVisible" />
+  <HelpDrawer v-if="authStatus === 'authenticated'" v-model="helpVisible" :nav="activeNav" :compact="isCompactDesktop" :key="currentUser?.id ?? currentUser?.username" />
 
   <ResponsiveDrawer
     v-if="isCompactDesktop && activeNav !== 'assistant'"
