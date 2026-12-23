@@ -1,3 +1,5 @@
+import { listBackendProjects } from '../domain/platformBackendRepository'
+import { searchIndex, type SearchSource } from '../domain/workspaceSearch'
 import { installAppLifecycle } from './appLifecycle'
 import { projectOverview } from '../domain/projectOverview'
 import { useOverviewAvailability } from './useOverviewAvailability'
@@ -883,6 +885,26 @@ const overviewProjects = computed(() => {
     defects.defectReadBlocked.value ? undefined : defects.defectDrafts.value)
 })
 
+const searchSource: SearchSource = {
+  get status() { return homeWorkspaceStatus.value },
+  get defectsBlocked() { return defects.defectReadBlocked.value },
+  async projects() {
+    const current = beginWorkspaceOperation('globalSearch')
+    const projects = await listBackendProjects({ fetchImpl: workspaceFetch(current), throwOnError: true })
+    return current() && authStatus.value === 'authenticated' ? projects : []
+  },
+  records(projects) {
+    if (authStatus.value !== 'authenticated' || !['ready', 'empty'].includes(homeWorkspaceStatus.value)) return []
+    return searchIndex(projects, {
+      items: homeWorkItems.value, runs: homeRuns.value, cases: savedCases.value, webCases: savedWebCases.value,
+      api: automationCases.value, web: webAutomationCases.value, reports: automationReports.value,
+      defects: defects.defectReadBlocked.value ? [] : defects.defectDrafts.value,
+      defectsBlocked: defects.defectReadBlocked.value
+    })
+  },
+  navigate: handleHomeNavigate
+}
+
 const accountSettings = createAccountSettings({
   get currentUser() { return currentUser },
   get authDisposed() { return authDisposed },
@@ -963,6 +985,6 @@ const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWo
 
 return {
   testAccess,
-  presentation: { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
+  presentation: { searchSource, authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
 }
 }
