@@ -19,6 +19,7 @@ import {
   caseLibraryPreferenceOwner,
   createCaseLibraryColumns
 } from '../../ui/useCaseLibraryColumns'
+import CaseBatchDialog from '../cases/CaseBatchDialog.vue'
 import DataPagination from '../ui/DataPagination.vue'
 
 const {
@@ -37,15 +38,10 @@ const {
   designLocatorProgress,
   pagedLibraryCases,
   pagedWebLibraryCases,
-  bulkEditableFields,
   hasFilteredDesignOriginWebLibraryCases,
   bulkEditVisible,
-  bulkEditForm,
-  bulkTargetCases,
+  batchSaving,
   fieldAssignmentVisible,
-  fieldAssignmentForm,
-  jsonFieldAssignments,
-  fieldCellLabel,
   refreshSavedCases,
   backupProjectData,
   onProjectDataSelected,
@@ -65,9 +61,6 @@ const {
   convertWebLibraryCaseToAutomation,
   deleteLibraryCase,
   deleteWebLibraryCase,
-  confirmBulkEdit,
-  selectFieldAssignment,
-  confirmFieldAssignment,
   fieldCellText,
   isLibraryRowSelected,
   toggleLibraryRow,
@@ -300,11 +293,11 @@ const columnsDialogVisible = computed({
         </div>
         <!-- 批量操作紧贴「显示列」左侧,选中为空时收起,不另起通栏 -->
         <div class="cv-list-tools">
-          <button v-if="isInterface" type="button" class="cv-btn" @click="openBulkEditDialog">
+          <button v-if="isInterface" type="button" class="cv-btn" :disabled="batchSaving" @click="openBulkEditDialog">
             <SlidersHorizontal :size="13" aria-hidden="true" />
             批量修改字段
           </button>
-          <button v-if="isInterface" type="button" class="cv-btn" @click="openFieldAssignmentDialog">
+          <button v-if="isInterface" type="button" class="cv-btn" :disabled="batchSaving" @click="openFieldAssignmentDialog">
             <Settings :size="13" aria-hidden="true" />
             字段赋值
           </button>
@@ -563,109 +556,5 @@ const columnsDialogVisible = computed({
     </template>
   </el-dialog>
 
-  <el-dialog v-model="bulkEditVisible" class="case-bulk-dialog" title="批量修改字段" width="620px">
-    <div class="studio-dialog-body">
-      <div class="studio-scope-line">
-        <el-tag type="info">范围 {{ bulkTargetCases.length }} 条</el-tag>
-        <span>优先处理已勾选用例；未勾选时处理当前筛选结果。</span>
-      </div>
-      <div class="studio-form-grid">
-        <label>
-          <span>匹配字段</span>
-          <el-select v-model="bulkEditForm.matchField">
-            <el-option
-              v-for="field in bulkEditableFields"
-              :key="field.key"
-              :label="field.label"
-              :value="field.key"
-            />
-          </el-select>
-        </label>
-        <label>
-          <span>匹配方式</span>
-          <el-segmented
-            v-model="bulkEditForm.matchMode"
-            :options="[
-              { label: '包含', value: 'contains' },
-              { label: '等于', value: 'equals' }
-            ]"
-          />
-        </label>
-        <label>
-          <span>匹配值</span>
-          <el-input v-model="bulkEditForm.matchValue" placeholder="只修改匹配到的用例" />
-        </label>
-        <label>
-          <span>修改字段</span>
-          <el-select v-model="bulkEditForm.targetField">
-            <el-option
-              v-for="field in bulkEditableFields"
-              :key="field.key"
-              :label="field.label"
-              :value="field.key"
-            />
-          </el-select>
-        </label>
-        <label class="studio-form-wide">
-          <span>修改为</span>
-          <el-input v-model="bulkEditForm.targetValue" type="textarea" :rows="3" placeholder="新的字段值" />
-        </label>
-      </div>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-bulk-actions">
-        <el-button @click="bulkEditVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmBulkEdit">确认修改</el-button>
-      </div>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="fieldAssignmentVisible" class="case-assignment-dialog" title="字段赋值" width="680px">
-    <div class="studio-dialog-body">
-      <div class="studio-scope-line">
-        <el-tag type="info">范围 {{ bulkTargetCases.length }} 条</el-tag>
-        <span>自动识别路径参数、查询参数、请求体中的 JSON 字段。</span>
-      </div>
-      <div class="studio-form-grid">
-        <label class="studio-form-wide">
-          <span>字段路径</span>
-          <el-select
-            :model-value="`${fieldAssignmentForm.fieldKey}:${fieldAssignmentForm.path}`"
-            filterable
-            placeholder="选择可赋值字段"
-            @change="selectFieldAssignment"
-          >
-            <el-option
-              v-for="item in jsonFieldAssignments"
-              :key="`${item.fieldKey}:${item.path}`"
-              :label="`${fieldCellLabel(item.fieldKey)} / ${item.path}（${item.count}）`"
-              :value="`${item.fieldKey}:${item.path}`"
-            />
-          </el-select>
-        </label>
-        <label>
-          <span>字段来源</span>
-          <el-select v-model="fieldAssignmentForm.fieldKey">
-            <el-option label="路径参数" value="pathParams" />
-            <el-option label="查询参数" value="queryParams" />
-            <el-option label="请求体" value="body" />
-          </el-select>
-        </label>
-        <label>
-          <span>字段名</span>
-          <el-input v-model="fieldAssignmentForm.path" placeholder="例如 filter.owner.id" />
-        </label>
-        <label class="studio-form-wide">
-          <span>赋值为</span>
-          <el-input v-model="fieldAssignmentForm.value" type="textarea" :rows="3" placeholder="新的字段值" />
-        </label>
-      </div>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-assignment-actions">
-        <el-button @click="fieldAssignmentVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmFieldAssignment">确认赋值</el-button>
-      </div>
-    </template>
-  </el-dialog>
+  <CaseBatchDialog v-if="isInterface && (bulkEditVisible || fieldAssignmentVisible)" />
 </template>

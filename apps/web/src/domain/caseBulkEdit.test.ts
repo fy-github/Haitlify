@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { SavedInterfaceCase } from './caseRepository'
+import { CASE_LIBRARY_STORAGE_KEY, replaceReviewedCases, type SavedInterfaceCase } from './caseRepository'
 import {
   applyBulkCaseFieldUpdate,
   applyJsonFieldAssignment,
-  collectJsonFieldAssignments
+  collectJsonFieldAssignments, prepareBatch, previewBatch, type BatchRule
 } from './caseBulkEdit'
 
 describe('caseBulkEdit', () => {
@@ -121,3 +121,72 @@ function makeCase(caseId: string, module: string): SavedInterfaceCase {
     }
   }
 }
+
+describe('reviewed batch updates', () => {
+  const rule: BatchRule = {
+    mode: 'field', all: false, clear: false,
+    fields: { matchField: 'module', matchMode: 'contains', matchValue: '消息', targetField: 'priority', targetValue: 'P0' }
+  }
+  function fixture(cases: SavedInterfaceCase[]) {
+    let raw = JSON.stringify(cases)
+    let writes = 0
+    const storage = {
+      getItem: () => raw,
+      setItem(key: string, value: string) {
+        expect(key).toBe(CASE_LIBRARY_STORAGE_KEY)
+        raw = value
+        writes++
+      }
+    }
+    return { storage, read: () => JSON.parse(raw) as SavedInterfaceCase[], writes: () => writes }
+  }
+  it('excludes unchanged, unmatched and deselected rows across pages, and writes once', () => {
+    const cases = Array.from({ length: 56 }, (_, i) => makeCase(String(i), i === 1 ? '其他' : '消息中心'))
+    cases[3].row.priority = 'P0'
+    const scope = [cases[0], cases[1], cases[3], cases[51], cases[55]]
+    const preview = previewBatch(scope, rule)
+    expect(preview.map(x => x.reason)).toEqual(['', '未匹配', '值相同', '', ''])
+    const chosen = preview.filter(r => !r.reason && r.item !== cases[51]).map(r => r.item)
+    const store = fixture(cases)
+    replaceReviewedCases(store.storage, prepareBatch(chosen, rule))
+    expect(store.writes()).toBe(1)
+    store.read().forEach((item, i) => {
+      if (i !== 0 && i !== 55) expect(item).toEqual(cases[i])
+      else {
+        expect(item.row.priority).toBe('P0')
+        expect(item.metadata).toEqual(cases[i].metadata)
+      }
+    })
+  })
+  it('requires explicit all and explicit clear, and keeps equals distinct from contains', () => {
+    const cases = [makeCase('1', '消息中心')]
+    const empty = { ...rule, fields: { ...rule.fields, matchValue: '', targetValue: '' } }
+    expect(previewBatch(cases, empty)[0].reason).toBe('未匹配')
+    expect(previewBatch(cases, { ...empty, all: true })[0].reason).toBe('待填写')
+    expect(previewBatch(cases, { ...rule, fields: { ...rule.fields, matchMode: 'equals' } })[0].reason).toBe('未匹配')
+    expect(prepareBatch(cases, { ...empty, all: true, clear: true })[0].replacement.row.priority).toBe('')
+  })
+  it('updates only existing nested paths, including metadata, and treats missing and null differently', () => {
+    const cases = [makeCase('1', '消息'), makeCase('2', '消息'), makeCase('3', '消息')]
+    cases[1].row.body = '{}'
+    cases[2].row.body = '{"filter":{"owner":{"id":null}}}'
+    const json: BatchRule = { mode: 'json', clear: false, assignment: { fieldKey: 'body', path: 'filter.owner.id', value: 'u-2' } }
+    expect(previewBatch(cases, json).map(r => [r.before, r.reason])).toEqual([['u-1', ''], ['', '路径不存在'], ['null', '']])
+    expect(prepareBatch([cases[0]], json)[0].replacement.metadata.body).toMatchObject({ filter: { owner: { id: 'u-2' } } })
+    expect(previewBatch(cases, { ...json, assignment: { ...json.assignment, path: 'constructor' } }).every(r => !!r.reason)).toBe(true)
+  })
+  it('rejects stale or conflicting writes before replacing any records', () => {
+    const first = makeCase('1', '消息')
+    const second = makeCase('2', '消息')
+    const old = fixture([first, second])
+    const changes = prepareBatch([first], rule)
+    changes[0].original.row.title = '已变更'
+    expect(() => replaceReviewedCases(old.storage, changes)).toThrow('已变化')
+    expect(old.writes()).toBe(0)
+    const pathRule: BatchRule = { ...rule, fields: { ...rule.fields, targetField: 'path', targetValue: '/new' } }
+    second.libraryId = 'openapi.json:1:/new:正向'
+    const collision = fixture([first, second])
+    expect(() => replaceReviewedCases(collision.storage, prepareBatch([first], pathRule))).toThrow('标识冲突')
+    expect(collision.writes()).toBe(0)
+  })
+})

@@ -76,7 +76,7 @@ type ViewDeps = {
 const loadView = async (deps: ViewDeps = {}) => {
   vi.resetModules()
   const { provideCases, useCases } = await import('../../ui/useCases')
-  const controller = useCases({ storage: window.localStorage, ...deps } as never)
+  const controller = useCases({ storage: window.localStorage, getEmptyEditRow: () => makeSavedCase('', '').row, ...deps } as never)
   const { default: CasesView } = await import('./CasesView.vue')
   return defineComponent({
     setup() {
@@ -92,6 +92,46 @@ describe('CasesView integration', () => {
   beforeEach(() => {
     localStorage.clear()
     document.body.innerHTML = ''
+  })
+
+  it('previews the selected scope, keeps manual exclusions, and never writes before confirmation', async () => {
+    const records = ['A', 'B', 'C'].map(id => makeSavedCase(id, '用例 ' + id))
+    const original = JSON.stringify(records)
+    localStorage.setItem(CASE_LIBRARY_STORAGE_KEY, original)
+    const wrapper = mountView(await loadView())
+    try {
+      const boxes = wrapper.findAll('tbody .cv-checkbox')
+      await boxes[0].setValue(true)
+      await boxes[1].setValue(true)
+      await wrapper.findAll('button').find(b => b.text() === '批量修改字段')!.trigger('click')
+      await nextFrame()
+      const dialog = document.querySelector<HTMLDialogElement>('.case-batch')!
+      const get = (css: string) => dialog.querySelector<HTMLElement>(css)!
+      const set = async (css: string, value: string, event: string) => {
+        const el = get(css) as HTMLInputElement | HTMLSelectElement
+        el.value = value
+        el.dispatchEvent(new Event(event, { bubbles: true }))
+        await nextTick()
+      }
+      expect(get('.scopeBtn').textContent).toContain('已勾选 2 条')
+      await set('.mode select:last-child', 'P0', 'change')
+      expect((get('.primary') as HTMLButtonElement).disabled).toBe(true)
+      await set('.matchval input', '项目', 'input')
+      expect(get('.count').textContent).toContain('2 条')
+      get('.tr:not(.head) input').click()
+      await nextTick()
+      await set('.mode select:last-child', 'P2', 'change')
+      expect(get('.count').textContent).toContain('1 条')
+      get('.bar .primary').click()
+      await nextTick()
+      expect(dialog.querySelectorAll('.confirmed')).toHaveLength(1)
+      expect(get('.summary').textContent).toContain('P2')
+      get('.bar .undo').click()
+      await nextTick()
+      get('header .icon').click()
+      await nextTick()
+      expect(localStorage.getItem(CASE_LIBRARY_STORAGE_KEY)).toBe(original)
+    } finally { wrapper.unmount() }
   })
 
   it('mounts with an empty library and names the active case category', async () => {

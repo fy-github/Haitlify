@@ -14,8 +14,11 @@ describe('non-runtime drawer/footer archived button variants', () => {
     const cases = source('components/views/CasesView.vue')
     expect(cases).toContain('class="case-columns-dialog"')
     expect(cases).toContain('class="drawer-actions case-columns-actions"')
-    expect(cases).toContain('class="drawer-actions case-bulk-actions"')
-    expect(cases).toContain('class="drawer-actions case-assignment-actions"')
+    expect(cases).toContain('<CaseBatchDialog')
+    const batch = source('components/cases/CaseBatchDialog.vue')
+    expect(batch).toContain('class="bar"')
+    expect(batch).toContain('class="primary"')
+    expect(batch).toContain('background: #54d9b5')
   })
 
   it('small footer tokens include the quiet restore variant, rather than repainting every primary', () => {
