@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import WorkspaceNotifications from './WorkspaceNotifications.vue'
+import type { NotificationSource } from '../../domain/workspaceNotifications'
 import WorkspaceSearch from './WorkspaceSearch.vue'
 import type { SearchSource } from '../../domain/workspaceSearch'
 import { Bell, Bot, Menu, Search } from '@lucide/vue'
@@ -17,6 +19,7 @@ const props = withDefaults(defineProps<{
   projectLabel: string
   sectionLabel: string
   searchSource?: SearchSource
+  notificationSource?: NotificationSource
   searchValue: string
   searchPlaceholder?: string
   syncState?: SyncState
@@ -62,7 +65,7 @@ const searchRoot = ref<HTMLElement | null>(null)
 const searchToggle = ref<HTMLButtonElement | null>(null)
 const notificationsOpen = ref(false)
 const notificationRoot = ref<HTMLElement | null>(null)
-const notificationPanel = ref<HTMLElement | null>(null)
+const hasUnread = ref(false)
 const notificationToggle = ref<HTMLButtonElement | null>(null)
 const openSearch = (): void => {
   notificationsOpen.value = false
@@ -72,11 +75,9 @@ const closeSearch = (restoreFocus = false): void => {
   searchOpen.value = false
   if (restoreFocus) void nextTick(() => searchToggle.value?.focus())
 }
-const openNotifications = async (): Promise<void> => {
+const openNotifications = (): void => {
   searchOpen.value = false
   notificationsOpen.value = true
-  await nextTick()
-  notificationPanel.value?.focus()
 }
 const closeNotifications = (restoreFocus = false): void => {
   notificationsOpen.value = false
@@ -180,24 +181,11 @@ onBeforeUnmount(() => {
           aria-controls="studio-global-notifications-panel"
           @click="toggleNotifications"
         >
-        <Bell :size="18" aria-hidden="true" />
+          <Bell :size="18" aria-hidden="true" />
+          <span v-if="hasUnread" class="notification-dot" aria-hidden="true" />
         </button>
-        <section
-          v-if="notificationsOpen"
-          id="studio-global-notifications-panel"
-          ref="notificationPanel"
-          class="studio-global-topbar__notifications-panel"
-          role="dialog"
-          aria-labelledby="studio-global-notifications-title"
-          tabindex="-1"
-          @keydown.esc.prevent.stop="closeNotifications(true)"
-        >
-          <div class="studio-global-topbar__notifications-heading">
-            <h2 id="studio-global-notifications-title">通知</h2>
-            <button type="button" aria-label="关闭通知面板" title="关闭通知面板" @click="closeNotifications(true)">×</button>
-          </div>
-          <p>通知数据源尚未接入，暂不展示通知</p>
-        </section>
+        <WorkspaceNotifications :open="notificationsOpen" :source="notificationSource"
+          @unread="hasUnread = $event" @close="closeNotifications(true)" />
       </div>
 
       <el-dropdown
@@ -244,60 +232,15 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.studio-global-topbar__notifications-panel {
+.notification-dot {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 40;
-  width: min(280px, calc(100vw - 24px));
-  padding: 14px 16px;
-  color: #44515a;
-  background: #fff;
-  border: 1px solid #dbe3e5;
-  border-radius: 12px;
-  box-shadow: 0 8px 20px rgb(25 42 47 / 10%);
-}
-
-.studio-global-topbar__notifications-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.studio-global-topbar__notifications-heading h2 {
-  margin: 0;
-  color: #273238;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.studio-global-topbar__notifications-heading button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  color: #626973;
-  background: transparent;
-  border: 0;
+  top: 5px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  background: #13ad89;
   border-radius: 50%;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.studio-global-topbar__notifications-heading button:hover {
-  background: #f0f3f4;
-}
-
-.studio-global-topbar__notifications-panel p {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-@media (max-width: 640px) {
-  .studio-global-topbar__notifications-panel {
-    right: -4px;
-  }
+  box-shadow: 0 0 0 2px var(--surface-page);
+  pointer-events: none;
 }
 </style>

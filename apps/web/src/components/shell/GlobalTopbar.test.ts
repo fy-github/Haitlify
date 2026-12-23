@@ -128,7 +128,7 @@ describe('GlobalTopbar', () => {
     expect(document.activeElement).toBe(searchToggle.element)
   })
 
-  it('opens a local notification notice with close, Escape, outside-click, and mutual exclusion behavior', async () => {
+  it('opens the notification panel with close, Escape, outside-click, and mutual exclusion behavior', async () => {
     const wrapper = mount(GlobalTopbar, {
       attachTo: document.body,
       props: {
@@ -151,9 +151,8 @@ describe('GlobalTopbar', () => {
     await nextTick()
     expect(notificationToggle.attributes('aria-expanded')).toBe('true')
     expect(panel.attributes('role')).toBe('dialog')
-    expect(panel.text()).toContain('通知数据源尚未接入，暂不展示通知')
-    expect(panel.text()).not.toContain('0')
-    expect(panel.text()).not.toContain('已读')
+    expect(panel.text()).toContain('暂无通知')
+    expect(panel.get('header .quiet').attributes('disabled')).toBeDefined()
     expect(panel.attributes('tabindex')).toBe('-1')
     expect(panel.find('button[aria-label="关闭通知面板"]').exists()).toBe(true)
     expect(document.activeElement).toBe(panel.element)

@@ -91,6 +91,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
       <GlobalTopbar
         :key="currentUser?.id ?? currentUser?.username"
         :search-source="presentation.searchSource"
+        :notification-source="presentation.notificationSource"
         v-model:search-value="globalSearch"
         :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
         :project-label="studioProjectLabel"

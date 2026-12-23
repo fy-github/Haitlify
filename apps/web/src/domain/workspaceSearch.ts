@@ -1,3 +1,4 @@
+import { uniqueWorkspaceProjects } from './workspaceProjects'
 import type { HomeNavigateTarget, HomeRun, HomeWorkItem, HomeWorkKind } from './homeWorkbench'
 import type { BackendProject } from './platformBackendRepository'
 
@@ -44,13 +45,7 @@ const normalize = (s: string) => String(s ?? '').toLowerCase().replace(/[\s-]/g,
 const key = (...parts: unknown[]) => JSON.stringify(parts)
 
 export function searchIndex(projects: BackendProject[], sources: Sources): SearchRecord[] {
-  // Local records only carry names. A duplicate name cannot establish ownership.
-  const unique = new Map<string, BackendProject | null>()
-  for (const project of projects) {
-    if (typeof project.name !== 'string' || !project.name.trim()) continue
-    const valid = Number.isSafeInteger(project.id) && project.id > 0
-    unique.set(project.name, !valid || unique.has(project.name) ? null : project)
-  }
+  const unique = uniqueWorkspaceProjects(projects)
   const rows: SearchRecord[] = []
   function add(project: string, kind: HomeWorkKind, id: string, title: string, context: string,
     facts: SearchRecord['facts'], target?: HomeNavigateTarget, sourceCaseId?: string) {
