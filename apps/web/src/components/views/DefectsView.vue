@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, watchEffect } from 'vue'
-import { Search, Settings, Plus } from '@lucide/vue'
+import { Search, Settings, Plus, Bug, ArrowUpRight, ChevronDown } from '@lucide/vue'
+import ExecutionPanel from '../automation/ExecutionPanel.vue'
+import './quality.css'
 import DefectFailureBanner from '../defects/DefectFailureBanner.vue'
 import type { DefectIssueRecord } from '../../domain/defectView'
 import { useDefects } from '../../ui/useDefects'
 import { resolveDefectScreenshotPreview } from '../../domain/defectEvidencePreview'
 import { copyDefectEvidence } from '../../domain/defectEvidence'
+
+defineProps<{ detailOnly?: boolean }>()
 
 const {
   defectReadBlocked,
@@ -74,9 +78,18 @@ const onImportFile = async (event: Event) => {
   catch { if (authority.isCurrent()) importError.value = '导入文件读取失败。' }
 }
 
+const showScopeActions = ref(false)
+watch([defectSource, defectFilter], () => { showScopeActions.value = false })
 const isDraftView = computed(() => defectSource.value === 'draft')
 const pageRows = computed(() => pagedDefectIssues.value)
+watch([defectPage, defectSource], ([, source], [, previous]) => {
+  if (listScroll.value && source === previous) listScroll.value.scrollTop = 0
+})
 const selectedIds = computed(() => new Set(defectSelection.value.map((draft) => draft.defectId)))
+// Clearing a selection must never silently expand a pending action to all filtered drafts.
+watch(() => selectedIds.value.size, count => {
+  if (count) showScopeActions.value = false
+})
 const pageSelectedCount = computed(() => pageRows.value.filter((row) => selectedIds.value.has(row.draft.defectId)).length)
 const scopeCount = computed(() => activeDefectScope.value.length)
 const firstRow = computed(() => filteredDefectIssues.value.length === 0 ? 0 : (defectPage.value - 1) * defectPageSize + 1)
@@ -147,7 +160,7 @@ const changeSource = async (source: 'draft' | 'jira') => {
 }
 
 const persistListScroll = () => {
-  // 列表卸载时浏览器会把滚动位置重置为 0,不能把这个事件写回来源上下文
+  // 详情打开后保留列表的双轴滚动位置。
   if (!listScroll.value || detailDefect.value) return
   const context = defectListContexts[defectSource.value]
   context.scrollTop = listScroll.value.scrollTop
@@ -166,7 +179,7 @@ const openDetail = async (row: DefectIssueRecord, opener?: HTMLElement) => {
   detailOpener.value = opener
   openDefectDetail(row)
   await nextTick()
-  document.querySelector<HTMLElement>('[data-action="back-list"]')?.focus({ preventScroll: true })
+  document.querySelector<HTMLElement>('.quality-drawer .xp-close')?.focus({ preventScroll: true })
 }
 
 const backToList = async () => {
@@ -176,7 +189,7 @@ const backToList = async () => {
   restoreListScroll()
   const target = opener?.isConnected
     ? opener
-    : document.querySelector<HTMLElement>(`[data-opener="${opener?.dataset.opener || ''}"]`)
+    : Array.from(document.querySelectorAll<HTMLElement>('[data-opener]')).find(item => item.dataset.opener === opener?.dataset.opener)
   target?.focus({ preventScroll: true })
 }
 
@@ -237,14 +250,13 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
 </script>
 
 <template>
-  <div class="defect-page">
-    <DefectFailureBanner />
-    <template v-if="!detailDefect">
-      <section class="defect-page__list report-page" data-testid="defect-list" aria-label="缺陷列表">
+  <div class="defect-page" :class="{ 'q-embedded': detailOnly }">
+    <DefectFailureBanner v-if="!detailDefect && !detailOnly" />
+    <template v-if="!detailOnly">
+      <section class="defect-page__list report-page quality-list" data-testid="defect-list" aria-label="缺陷列表">
         <header class="page-head">
           <div>
             <h1>缺陷管理</h1>
-            <p>整理执行异常，核对缺陷草稿；已导出不等于已建单。</p>
           </div>
           <div class="head-actions">
             <button v-if="isDraftView" type="button" class="btn light" data-action="open-template" :disabled="defectReadBlocked" @click="openTemplate">
@@ -265,7 +277,11 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
               Jira 问题 <span>{{ jiraIssues.length }}</span>
             </button>
           </div>
-          <span class="d-origin">{{ isDraftView ? '本地草稿阶段 ≠ Jira 处理状态' : '未连接真实 Jira · 只读示例' }}</span>
+          <button v-if="isDraftView && !selectedIds.size" class="q-reset" data-action="toggle-scope"
+            :aria-expanded="showScopeActions" aria-controls="draft-operations" @click="showScopeActions = !showScopeActions">
+            批量操作 <ChevronDown :size="14" />
+          </button>
+          <span v-if="!isDraftView" class="d-origin">未连接真实 Jira · 只读示例</span>
         </div>
 
         <div id="defect-source-panel" class="d-source-panel" role="tabpanel" :aria-labelledby="activeTabId">
@@ -289,7 +305,7 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
           </label>
           <label class="r-search">
             <Search :size="15" aria-hidden="true" />
-            <input v-model="defectFilter.keyword" type="search" aria-label="搜索缺陷" placeholder="搜索概要或编号" />
+            <input v-model="defectFilter.keyword" type="search" aria-label="搜索缺陷" placeholder="搜索概要、编号、用例或经办人" />
           </label>
           <button type="button" class="api-clear" data-action="more-filters" :aria-expanded="moreFiltersOpen" aria-controls="defect-extra-filters" @click="moreFiltersOpen = !moreFiltersOpen">更多筛选</button>
           <button type="button" class="api-clear" data-action="reset-filters" @click="resetFilters">重置</button>
@@ -311,33 +327,6 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
         </div>
 
         <section class="report-table-box">
-          <header class="r-panel-head d-table-top">
-            <div class="d-table-heading">
-              <h2>{{ isDraftView ? '缺陷草稿' : 'Jira 问题 · 只读' }}</h2>
-              <span>{{ filteredDefectIssues.length }} 条</span>
-              <span class="d-scroll-hint d-list-hint">左右滑动表格查看更多列</span>
-            </div>
-            <div v-if="!isDraftView" class="d-table-actions">
-              <button type="button" disabled title="Jira 视图不提供草稿导出或删除">导出选中/筛选</button>
-              <button type="button" disabled class="d-danger-link" title="Jira 视图不提供草稿导出或删除">删除选中/筛选</button>
-            </div>
-            <div v-else class="d-table-actions">
-              <div v-if="selectedIds.size" class="d-selection-note">
-                <span>已选 {{ selectedIds.size }} 条</span>
-                <button type="button" data-action="clear-selection" @click="clearSelection">取消选择</button>
-              </div>
-              <button type="button" data-action="export-scope" :disabled="defectReadBlocked || !scopeCount" @click="exportSelectedDefectsToJiraCsv">
-                导出{{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
-              </button>
-              <button type="button" data-action="export-json-scope" :disabled="defectReadBlocked || !scopeCount" @click="exportDefectListJson">
-                JSON{{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
-              </button>
-              <button type="button" data-action="delete-scope" class="d-danger-link" :disabled="defectReadBlocked || !scopeCount" @click="removeScopedDefects">
-                删除{{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
-              </button>
-            </div>
-          </header>
-
           <div ref="listScroll" class="r-scroll" data-testid="defect-list-scroll" role="region" tabindex="0" aria-label="缺陷表格，可横向和纵向滚动" @scroll.passive="persistListScroll">
             <table class="r-table d-table">
               <thead>
@@ -364,8 +353,9 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in pageRows" :key="row.id" :class="{ selected: selectedIds.has(row.draft.defectId), 'is-recently-transferred': recentlyTransferredDefectIds.includes(row.draft.defectId) }">
-                  <td class="d-check-cell">
+                <tr v-for="row in pageRows" :key="row.id" class="q-row"
+                  @click.stop="openDetail(row, ($event.currentTarget as HTMLElement).querySelector<HTMLElement>('button.r-name') ?? undefined)" :class="{ selected: selectedIds.has(row.draft.defectId), 'is-recently-transferred': recentlyTransferredDefectIds.includes(row.draft.defectId) }">
+                  <td class="d-check-cell" @click.stop>
                     <input
                       v-if="row.sourceKind === 'draft'"
                       type="checkbox"
@@ -376,21 +366,21 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
                     <span v-else class="d-jira-check">只读</span>
                   </td>
                   <td>
-                    <button type="button" class="r-name" :data-opener="rowOpenerId(row)" :title="row.summary" @click="openDetail(row, $event.currentTarget as HTMLElement)">
+                    <button type="button" class="r-name" :data-opener="`name:${row.id}`" :title="row.summary" @click.stop="openDetail(row, $event.currentTarget as HTMLElement)">
                       {{ row.summary }}
                     </button>
                     <small>{{ row.sourceKind === 'draft' ? row.draft.defectId : row.issueKey }}</small>
                   </td>
                   <td><span class="d-tag" :class="statusTone(row)">{{ row.displayStatus }}</span></td>
                   <td>{{ row.projectName }}<small>{{ row.issueType }}</small></td>
-                  <td>{{ row.priority || '—' }}</td>
+                  <td><span class="q-priority" :data-priority="row.priority">{{ row.priority || '—' }}</span></td>
                   <td>{{ row.assignee || '—' }}</td>
                   <td>
                     <template v-if="row.sourceKind === 'draft'">{{ row.draft.sourceCaseId || '—' }}<small>{{ row.draft.sourceReportCaseId || '—' }}</small></template>
                     <template v-else>{{ row.issueKey }}</template>
                   </td>
                   <td>
-                    <button type="button" class="r-link" :data-opener="rowOpenerId(row)" @click="openDetail(row, $event.currentTarget as HTMLElement)">查看详情 ↗</button>
+                    <button type="button" class="r-link" :data-opener="rowOpenerId(row)" @click.stop="openDetail(row, $event.currentTarget as HTMLElement)">查看详情 <ArrowUpRight :size="14" /></button>
                   </td>
                 </tr>
                 <tr v-if="pageRows.length === 0">
@@ -404,6 +394,27 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
             </table>
           </div>
 
+          <div role="group" aria-label="草稿批量操作" v-if="isDraftView" v-show="selectedIds.size || showScopeActions" id="draft-operations" class="r-panel-head d-table-top" :class="{ 'has-selection': selectedIds.size }">
+            <div class="d-table-heading">
+              <span v-if="!selectedIds.size">筛选结果 {{ filteredDefectIssues.length }} 条</span>
+            </div>
+            <div class="d-table-actions">
+              <div v-if="selectedIds.size" class="d-selection-note">
+                <span>已选 {{ selectedIds.size }} 条</span>
+                <button type="button" data-action="clear-selection" @click="clearSelection">取消选择</button>
+              </div>
+              <button type="button" data-action="export-scope" :disabled="defectReadBlocked || !scopeCount" @click="exportSelectedDefectsToJiraCsv">
+                CSV · {{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
+              </button>
+              <button type="button" data-action="export-json-scope" :disabled="defectReadBlocked || !scopeCount" @click="exportDefectListJson">
+                JSON · {{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
+              </button>
+              <button type="button" data-action="delete-scope" class="d-danger-link" :disabled="defectReadBlocked || !scopeCount" @click="removeScopedDefects">
+                删除 · {{ selectedIds.size ? '已选' : '筛选' }} {{ scopeCount }} 条
+              </button>
+            </div>
+          </div>
+
           <footer class="r-pagination">
             <span>共 {{ filteredDefectIssues.length }} 条{{ filteredDefectIssues.length ? ` · ${firstRow}–${lastRow} 条` : '' }}</span>
             <div>
@@ -414,10 +425,7 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
           </footer>
         </section>
 
-        <footer class="r-footer">
-          <span>{{ isDraftView ? '不勾选时针对当前筛选的全部草稿，不只当前页。' : 'Jira 记录只读；不能在此编辑、删除或导出为草稿。' }}</span>
-          <span class="d-notice">{{ isDraftView ? '导出为 CSV 不会自动建 Jira 单' : '此视图不发起 Jira 写入' }}</span>
-        </footer>
+        <div v-if="isDraftView && (selectedIds.size || showScopeActions)" class="q-scope-note">导出 CSV 不会自动建单 · {{ selectedIds.size ? '仅操作已选草稿' : '未勾选时操作全部筛选结果，含其他页' }}</div>
         <section v-if="defectImportPreview" class="d-import-preview" data-testid="defect-import-preview" role="dialog" aria-label="导入缺陷预览">
           <h2>导入预览</h2>
           <p>待导入 {{ defectImportPreview.drafts.length }} 条；不会覆盖已有同标识草稿。</p>
@@ -432,36 +440,25 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
       </section>
     </template>
 
-    <section v-else class="defect-page__detail report-page" data-testid="defect-detail" aria-label="缺陷详情">
-      <header class="page-head">
-        <div>
-          <button type="button" class="r-back" data-action="back-list" @click="backToList">‹ 返回缺陷列表</button>
-          <h1>{{ detailDefect.summary }}</h1>
-          <p>{{ detailDefect.sourceKind === 'draft' ? detailDefect.draft.defectId : detailDefect.issueKey }} · {{ detailDefect.sourceKind === 'draft' ? '本地草稿' : 'Jira 只读记录' }}</p>
+    <el-drawer v-if="detailDefect" :model-value="true" title="缺陷详情" :with-header="false" size="min(625px, 100vw)"
+      class="xp-drawer quality-drawer" :before-close="backToList">
+      <ExecutionPanel :title="defectEditVisible ? '编辑缺陷草稿' : '缺陷详情'" :icon="Bug"
+        class="defect-page__detail" data-testid="defect-detail" @close="backToList">
+        <DefectFailureBanner />
+        <div class="xp-meta">
+          <span>{{ detailDefect.sourceKind === 'draft' ? detailDefect.draft.defectId : detailDefect.issueKey }}</span>
+          <span class="d-tag" :class="statusTone(detailDefect)">{{ detailDefect.displayStatus }}</span>
+          <span>{{ detailDefect.sourceKind === 'draft' ? '本地草稿' : 'Jira 问题只读' }}</span>
         </div>
-        <div class="head-actions">
-          <template v-if="detailDefect.sourceKind === 'draft' && !defectEditVisible">
-            <button type="button" class="btn light" data-action="edit-draft" @click="beginEdit">编辑草稿</button>
-            <button type="button" class="btn light" data-action="delete-one" @click="deleteDetailDraft">删除草稿</button>
-          </template>
-        </div>
-      </header>
-
-      <div class="result-summary">
-        <span class="d-tag" :class="statusTone(detailDefect)">{{ detailDefect.displayStatus }}</span>
-        <span>{{ detailDefect.projectName }} · {{ detailDefect.issueKey || '未关联 Jira Key' }}</span>
-        <span>{{ detailDefect.sourceKind === 'draft' ? '草稿仅保存在本地' : 'Jira 问题只读' }}</span>
-      </div>
-
-      <div class="r-scroll d-detail-scroll" data-testid="defect-detail-scroll" tabindex="0" role="region" aria-label="缺陷详情与编辑表单">
+        <h3 v-if="!defectEditVisible" class="xp-name">{{ detailDefect.summary }}</h3>
+      <div class="d-detail-scroll" data-testid="defect-detail-scroll" tabindex="0" role="region" aria-label="缺陷详情与编辑表单">
         <div class="d-detail-grid">
           <section class="d-detail-main">
             <h2>缺陷信息</h2>
             <div class="d-form">
-              <div class="wide">
+              <div v-if="defectEditVisible" class="wide">
                 <label for="detail-summary">概要</label>
-                <input v-if="defectEditVisible" id="detail-summary" v-model="defectEditForm.summary" aria-label="概要" required>
-                <p v-else class="read-value">{{ detailDefect.summary || '—' }}</p>
+                <input id="detail-summary" v-model="defectEditForm.summary" aria-label="概要" required>
               </div>
               <div>
                 <label for="detail-project">项目名称</label>
@@ -582,23 +579,28 @@ const evidenceLabel = (item: { stepId?: string; actionId?: string }): string => 
             <dl>
               <div><dt>来源</dt><dd>{{ detailDefect.sourceKind === 'draft' ? '执行结果转草稿' : 'Jira 同步 · 只读' }}</dd></div>
               <div><dt>来源用例</dt><dd>{{ detailDefect.draft.sourceCaseId || '—' }}</dd></div>
-              <div><dt>执行报告</dt><dd>{{ detailDefect.draft.sourceReportCaseId || '—' }}</dd></div>
+              <div><dt>执行记录</dt><dd>{{ detailDefect.draft.sourceReportCaseId || '—' }}</dd></div>
               <div><dt>关联 Jira</dt><dd>{{ detailDefect.issueKey || '尚无关联' }}</dd></div>
               <div><dt>导出状态</dt><dd>{{ detailDefect.sourceKind === 'draft' ? defectStatusText(detailDefect.draft) : '不适用于 Jira 记录' }}</dd></div>
             </dl>
-            <p>此处只展示本地关联，不伪造报告证据或 Jira 建单结果。</p>
           </aside>
         </div>
       </div>
 
-      <footer class="d-edit-footer">
-        <span :class="{ 'd-dirty': defectEditDirty }">{{ defectEditVisible ? (defectEditDirty ? '有未保存修改' : '编辑中') : '只读预览 · 草稿需要进入编辑后保存' }}</span>
-        <div v-if="defectEditVisible">
-          <button type="button" class="btn light" data-action="cancel-edit" @click="cancelDefectEdit">取消修改</button>
-          <button type="button" class="btn primary" data-action="save-draft" @click="saveEdit">保存草稿</button>
-        </div>
-      </footer>
-    </section>
+        <template #footer>
+          <button type="button" class="xp-button" data-action="back-list" @click="backToList">{{ detailOnly ? '返回报告' : '返回列表' }}</button>
+          <template v-if="defectEditVisible">
+            <span v-if="defectEditDirty" class="xp-hint">未保存</span>
+            <button type="button" class="xp-button" data-action="cancel-edit" @click="cancelDefectEdit">取消修改</button>
+            <button type="button" class="xp-button primary" data-action="save-draft" @click="saveEdit">保存草稿</button>
+          </template>
+          <template v-else-if="detailDefect.sourceKind === 'draft'">
+            <button type="button" class="xp-button q-danger" data-action="delete-one" @click="deleteDetailDraft">删除草稿</button>
+            <button type="button" class="xp-button primary" data-action="edit-draft" @click="beginEdit">编辑草稿</button>
+          </template>
+        </template>
+      </ExecutionPanel>
+    </el-drawer>
 
     <el-drawer v-if="jiraTemplateVisible" v-model="jiraTemplateVisible" class="defect-template-drawer" size="740px" title="Jira 导出字段配置">
       <div class="d-template-body">

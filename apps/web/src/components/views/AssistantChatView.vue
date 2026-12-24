@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, ArrowDown, Check, Clock3, Plus, RefreshCw, Send, Sparkles, X } from '@lucide/vue'
+import { inject, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ArrowDown, ArrowUp, ArrowRight, Bot, ChevronDown, Copy, History, Link2, ListChecks, MessageSquare, Globe, Maximize2, Minimize2, RefreshCw, SquarePen, X } from '@lucide/vue'
 import type { AuthUser } from '../../domain/authRepository'
 import { createAssistantWorkspace, type AssistantWorkspace } from '../../ui/useAssistantWorkspace'
 
+import { assistantReportKey } from '../../ui/assistantReport'
 import GenerationRequestForm from '../assistant/GenerationRequestForm.vue'
 
 const props = withDefaults(defineProps<{
@@ -11,8 +12,9 @@ const props = withDefaults(defineProps<{
   workspace?: AssistantWorkspace
   variant?: 'page' | 'panel'
   closable?: boolean
+  expanded?: boolean
 }>(), { variant: 'page', closable: false })
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; expand: [] }>()
 
 // The panel and the /assistant page share one workspace instance. A standalone
 // mount (tests, storybook-like isolation) still gets its own internal state.
@@ -60,21 +62,13 @@ const parseToolResult = (value: string): ParsedToolResult | null => {
   } catch { return null }
 }
 const status = computed(() => busy.value ? '正在请求，请稍候…' : following.value ? '已提交，正在接收回复…' : (state.value === 'idle' && contextError.value) ? contextError.value : ({
-  idle: '选择项目，开始一段对话。',
+  idle: selectedProjectId.value ? '' : '请选择项目',
   SUBMITTED: '已提交，助手处理中，回复会自动显示。',
   UNKNOWN: '结果未确认（UNKNOWN）。请先刷新核对，不要重复发送新消息。',
   FAILED: '助手本轮处理失败。请核对消息后再继续。',
   REJECTED: '本次请求被拒绝，请修正输入或检查服务后再发送。',
   COMPLETED: '助手回复已完成；这不代表测试通过，请以业务执行记录为准。'
 }[state.value] ?? '结果未确认'))
-const statusLabel = computed(() => busy.value ? '处理中' : following.value ? '接收中' : ({
-  idle: '准备就绪',
-  SUBMITTED: '等待回复',
-  UNKNOWN: '结果待核对',
-  FAILED: '处理失败',
-  REJECTED: '请求被拒绝',
-  COMPLETED: '已完成'
-}[state.value] ?? '待核对'))
 const statusTone = computed(() => working.value ? 'working' : ({
   idle: 'idle',
   SUBMITTED: 'working',
@@ -159,48 +153,103 @@ const cancelQueryTask = async () => {
   await nextTick()
   inputElement.value?.focus()
 }
+const historyOpen = ref(false)
+const keyword = ref('')
+const search = ref<HTMLInputElement>()
+const historyButton = ref<HTMLButtonElement>()
+const historyPane = ref<HTMLElement>()
+const historyItems = computed(() => conversations.value.filter(item =>
+  (item.title || '未命名对话').toLowerCase().includes(keyword.value.trim().toLowerCase())))
+const toggleHistory = async () => {
+  historyOpen.value = !historyOpen.value
+  await nextTick()
+  if (historyOpen.value) search.value?.focus()
+  else historyButton.value?.focus()
+}
+const onEscape = (event: KeyboardEvent) => {
+  if (historyOpen.value) {
+    event.stopPropagation()
+    void toggleHistory()
+  } else if (showGeneration.value) {
+    event.stopPropagation()
+    toggleGeneration()
+  }
+}
+const dismissHistory = (event: Event) => {
+  const target = event.target as Node
+  if (!historyPane.value?.contains(target) && !historyButton.value?.contains(target)) historyOpen.value = false
+}
+onMounted(() => document.addEventListener('pointerdown', dismissHistory))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissHistory))
+watch(selectedProjectId, () => { keyword.value = ''; historyOpen.value = false })
+const report = inject(assistantReportKey, null)
+const reference = computed(() => report?.value && report.value.project === workspace.project.value?.name ? report.value.text : '')
+const insertReport = () => {
+  if (!reference.value) return
+  input.value = [input.value, reference.value].filter(Boolean).join('\n')
+  inputElement.value?.focus()
+}
+const copyStatus = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(copyTimer))
+const copyText = async (text: string, id: string) => {
+  try { await navigator.clipboard.writeText(text); copyStatus.value = id }
+  catch { copyStatus.value = 'error' }
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => { copyStatus.value = '' }, 1800)
+}
+const onInputKey = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey) return
+  event.preventDefault()
+  if (canSend.value) void sendMessage()
+}
 </script>
 
 <template>
-  <section class="assistant-chat" :class="`assistant-chat--${variant}`" aria-label="项目助手">
+  <section class="assistant-chat" :class="[`assistant-chat--${variant}`, { wide: variant === 'page' || expanded }]" @keydown.esc="onEscape" aria-label="AI 助手">
     <header class="chat-header">
-      <div class="chat-title">
-        <span class="assistant-avatar" aria-hidden="true"><Sparkles :size="variant === 'panel' ? 15 : 18" /></span>
-        <div v-if="variant === 'page'" class="chat-title-copy"><span class="eyebrow">HAITLIFY · ASSISTANT</span><h1>项目助手</h1><p>围绕当前项目，把问题说清楚，一起推进下一步。</p></div>
-        <div v-else class="chat-title-copy"><strong class="chat-panel-title">项目助手</strong></div>
+      <span class="assistant-avatar"><Bot :size="18" /></span>
+      <h1>AI 助手</h1>
+      <div class="project-picker">
+        <span aria-hidden="true">{{ workspace.project.value?.name || '请选择项目' }}</span>
+        <ChevronDown aria-hidden="true" />
+        <select id="assistant-project" v-model="selectedProjectId" aria-label="当前项目" :title="workspace.project.value?.name" :disabled="busy || unresolved || projectLoading || generationLocked">
+          <option value="">请选择项目</option>
+          <option v-for="item in projects" :key="item.id" :value="String(item.id)">{{ item.name }}</option>
+        </select>
       </div>
-      <div class="chat-header-actions">
-        <span class="status-pill" :class="`status-pill--${statusTone}`" role="status"><Clock3 v-if="statusTone === 'working' || statusTone === 'unknown'" :size="13" /><Check v-else-if="statusTone === 'success'" :size="13" /><AlertCircle v-else-if="statusTone === 'danger'" :size="13" /><span>{{ statusLabel }}</span></span>
-        <button class="new-conversation" :disabled="busy || unresolved || generationLocked || conversationLoading" @click="workspace.newConversation"><Plus :size="15" aria-hidden="true" />新建对话</button>
-        <button v-if="variant === 'panel' && closable" type="button" class="panel-close" aria-label="收起项目助手" title="收起项目助手（仅隐藏界面，不取消已提交处理）" @click="emit('close')"><X :size="16" aria-hidden="true" /></button>
-      </div>
+      <button ref="historyButton" class="history-toggle" title="历史对话" aria-label="历史对话" :aria-expanded="historyOpen" @click="toggleHistory"><History /></button>
+      <button title="刷新消息" :disabled="busy || !conversationId" @click="chat.refresh"><RefreshCw /><span class="sr">刷新消息</span></button>
+      <button title="新建对话" aria-label="新建对话" :disabled="busy || unresolved || generationLocked || conversationLoading" @click="workspace.newConversation"><SquarePen /></button>
+      <button v-if="variant === 'panel'" class="expand" :title="expanded ? '收回侧栏' : '展开助手'" :aria-label="expanded ? '收回侧栏' : '展开助手'" @click="emit('expand')"><Minimize2 v-if="expanded" /><Maximize2 v-else /></button>
+      <button v-if="closable" aria-label="收起AI 助手" title="收起AI 助手" @click="emit('close')"><X /></button>
     </header>
-    <section class="context-bar" aria-label="对话上下文">
-      <div class="context-bar__head">
-        <span class="context-kicker">工作上下文</span>
-        <button class="refresh-button" :disabled="busy || !conversationId" @click="chat.refresh"><RefreshCw :size="14" aria-hidden="true" />刷新消息</button>
+    <aside ref="historyPane" class="history-pane" :class="{ open: historyOpen }">
+      <strong>历史对话</strong>
+      <input ref="search" v-model="keyword" type="search" aria-label="搜索历史对话" placeholder="搜索历史对话" />
+      <div class="history-list" data-testid="conversation-picker" role="group" aria-label="历史对话">
+        <small v-if="!historyItems.length">{{ conversationLoading ? '读取中…' : '暂无对话' }}</small>
+        <button v-for="item in historyItems" :key="item.conversationId" type="button"
+          :value="item.conversationId" :title="item.title || undefined"
+          :aria-current="item.conversationId === selectedConversationId"
+          :disabled="busy || unresolved || conversationLoading || generationLocked"
+          @click="workspace.selectConversation(item.conversationId); historyOpen = false">
+          <MessageSquare aria-hidden="true" /><span>{{ item.title || '未命名对话' }}</span>
+        </button>
       </div>
-      <div class="context-fields">
-        <div class="context-field"><label for="assistant-project">当前项目</label><select id="assistant-project" v-model="selectedProjectId" :disabled="busy || unresolved || projectLoading || generationLocked"><option value="">请选择项目</option><option v-for="item in projects" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select></div>
-        <div class="context-field"><label for="assistant-conversation">历史对话</label><select id="assistant-conversation" data-testid="conversation-picker" v-model="selectedConversationId" :disabled="busy || unresolved || conversationLoading || generationLocked" @change="workspace.selectConversation(selectedConversationId)">
-          <option value="">{{ conversationLoading ? '正在读取历史…' : '选择历史对话' }}</option>
-          <option v-for="item in conversations" :key="item.conversationId" :value="item.conversationId">{{ item.title || '未命名对话' }}</option>
-        </select></div>
-      </div>
-    </section>
+    </aside>
     <p v-if="projectError" role="alert" class="error">{{ projectError }}</p>
     <p v-if="conversationError" role="alert" class="error">{{ conversationError }}</p>
     <button v-if="projectError" @click="workspace.reloadProjects()">重新加载项目</button>
     <p v-if="projectLoading" role="status">正在读取项目…</p>
-    <div ref="logElement" class="chat-history" role="log" aria-label="对话消息" aria-live="polite" :aria-busy="working" @scroll="onHistoryScroll">
+    <div v-show="!showGeneration" ref="logElement" class="chat-history" role="log" aria-label="对话消息" aria-live="polite" :aria-busy="working" @scroll="onHistoryScroll">
       <div v-if="!messages.length && !pendingText" class="welcome">
-        <span class="assistant-mark" aria-hidden="true"><Sparkles :size="22" /></span><span class="welcome-kicker">你的项目工作台</span><h2>从一个问题开始</h2>
-        <p>描述你的目标、需求或遇到的问题。业务工具尚未全部接通，快捷任务只填入问题，不会直接执行操作。</p>
-        <div v-if="!showGeneration" class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="chat.selectPrompt(item.text)">{{ item.label }}</button></div>
+        <h2 title="快捷任务只填入问题，不会直接执行操作">想从哪里开始？<span class="sr">业务工具尚未全部接通，快捷任务只填入问题，不会直接执行操作。</span></h2>
+        <div v-if="!showGeneration" class="shortcuts"><button v-for="item in shortcuts" :key="item.label" :disabled="busy || unresolved" @click="chat.selectPrompt(item.text); inputElement?.focus()">{{ item.label }}<ArrowRight /></button></div>
       </div>
       <button v-if="hasOlder" class="load-older" :disabled="busy" @click="loadOlderMessages">加载更早消息</button>
       <article v-for="message in messages" :key="message.messageId" class="message" :class="{ 'message--user': message.role === 'USER' }">
-        <div class="message__meta"><span v-if="message.role !== 'USER'" class="message__avatar" aria-hidden="true">H</span><strong>{{ message.role === 'USER' ? '你' : '项目助手' }}</strong></div>
+        <div class="message__meta"><span v-if="message.role !== 'USER'" class="message__avatar" aria-hidden="true"><Bot /></span><strong>{{ message.role === 'USER' ? '你' : 'AI 助手' }}</strong></div>
         <p class="message__body">{{ message.text }}</p>
         <section v-if="message.taskMode === 'QUERY_CASES' && message.toolResultJson" class="tool-result" data-testid="query-cases-result">
           <strong>接口用例查询结果</strong>
@@ -209,37 +258,40 @@ const cancelQueryTask = async () => {
             <ul><li v-for="item in parseToolResult(message.toolResultJson)?.items" :key="item.libraryId"><b>{{ item.title || item.caseId }}</b><small>{{ item.module || '未分组' }} · {{ item.caseType || '未分类' }} · {{ item.caseId }}</small></li></ul>
           </template><p v-else class="tool-result-unavailable">查询结果不可用，未展示未验证的数据。</p>
         </section>
+        <button v-if="message.role !== 'USER' && message.text" class="copy" @click="copyText(message.text, message.messageId)"><Copy />{{ copyStatus === message.messageId ? '已复制' : '复制' }}</button>
         <small v-if="message.state === 'SUBMITTED'">处理中</small><small v-else-if="message.state === 'UNKNOWN'">结果未确认</small><small v-else-if="message.state === 'FAILED'">本轮处理失败</small>
       </article>
       <article v-if="pendingVisible" data-testid="pending-message" class="message message--user message--pending"><div class="message__meta"><strong>你</strong></div><p class="message__body">{{ pendingText }}</p><small>本地请求 · 等待消息回读核对</small></article>
       <article v-if="streamingVisible" class="message message--assistant message--streaming" data-testid="streaming-message">
-        <div class="message__meta"><span class="message__avatar" aria-hidden="true">H</span><strong>项目助手</strong></div>
+        <div class="message__meta"><span class="message__avatar" aria-hidden="true"><Bot /></span><strong>AI 助手</strong></div>
         <p class="message__body"><template v-if="streamingText">{{ streamingText }}<span class="streaming-caret" aria-hidden="true"></span></template><span v-else class="streaming-wait">正在生成回复…</span></p>
       </article>
     </div>
-    <footer class="composer">
-      <div class="composer-status"><span class="composer-status__dot" :class="`composer-status__dot--${statusTone}`" aria-hidden="true"></span><p id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p><button v-if="!stickToBottom" type="button" class="jump-latest" data-testid="jump-latest" @click="returnToLatest"><ArrowDown :size="13" aria-hidden="true" />回到底部</button></div>
+    <footer class="composer" :class="{ generating: showGeneration }">
+      <p v-if="copyStatus === 'error'" role="alert">复制失败，请手动选择文本</p>
+      <div class="composer-status" :class="{ sr: stickToBottom && (!status || statusTone === 'success') }"><span class="composer-status__dot" :class="`composer-status__dot--${statusTone}`" aria-hidden="true"></span><p id="conversation-status" data-testid="conversation-status" role="status" aria-live="polite">{{ status }}</p><button v-if="!stickToBottom" type="button" class="jump-latest" data-testid="jump-latest" @click="returnToLatest"><ArrowDown :size="13" aria-hidden="true" />回到底部</button></div>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button v-if="canRetry" class="retry-button" :disabled="busy" @click="chat.retry">重试原请求</button>
 
       <div class="selected-task" data-testid="selected-task" role="status" aria-live="polite">
         <template v-if="!showGeneration">
           <template v-if="taskMode === 'QUERY_CASES'">查询接口用例 <button type="button" :disabled="busy || unresolved" @click="cancelQueryTask">取消任务</button></template>
-          <button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask">查询接口用例</button>
+          <button v-else type="button" :disabled="busy || unresolved" @click="selectQueryTask"><ListChecks />查询接口用例</button>
         </template>
         <button type="button" data-testid="generation-toggle" :aria-expanded="showGeneration" :disabled="!showGeneration && !generationLocked && !generation.receipt.value && (busy || unresolved || !chat.historyReady.value || !!contextError)" @click="toggleGeneration">
-          {{ showGeneration ? '返回对话' : generationLocked || generation.receipt.value ? '查看生成请求' : '生成 Web 用例' }}
+          <Globe v-if="!showGeneration" />{{ showGeneration ? '返回对话' : generationLocked || generation.receipt.value ? '查看生成请求' : '生成 Web 用例' }}
         </button>
       </div>
       <div v-if="showGeneration" class="generation-panel" data-testid="generation-panel">
         <div class="generation-scroll">
+          <h2>生成 Web 用例</h2>
           <GenerationRequestForm :form="generation" />
         </div>
       </div>
       <form v-else @submit.prevent="sendMessage">
-        <label class="input-label" for="assistant-input">发送给项目助手</label>
-        <textarea id="assistant-input" ref="inputElement" v-model="input" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" placeholder="描述你的问题或希望达成的目标（最多 8000 字符）…" />
-        <div class="composer-actions"><span>操作结果以业务记录为准</span><button class="send" type="submit" :disabled="!canSend"><Send :size="15" aria-hidden="true" />发送</button></div>
+        <textarea id="assistant-input" ref="inputElement" v-model="input" aria-label="发送给AI 助手" rows="3" maxlength="8000" :disabled="busy || unresolved" aria-describedby="conversation-status" :placeholder="taskMode === 'QUERY_CASES' ? '输入接口用例关键词' : '输入问题，或描述测试目标'" @keydown.enter="onInputKey" />
+        <button v-if="reference && !taskMode" type="button" class="reference" aria-label="引用报告" title="将报告统计填入输入框" :disabled="busy || unresolved || input.includes(reference) || input.length + reference.length + 1 > 8000" @click="insertReport"><Link2 /><span>引用报告</span></button>
+        <button class="send" type="submit" :disabled="!canSend" title="发送"><ArrowUp /><span class="sr">发送</span></button>
       </form>
     </footer>
   </section>
@@ -248,236 +300,201 @@ const cancelQueryTask = async () => {
 <style scoped>
 .assistant-chat {
   grid-row: 1 / -1;
+  position: relative;
+  --chat-line: #e6ebee;
+  --chat-header-height: 58px;
+  container: chat / inline-size;
   display: flex;
+  flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  flex-direction: column;
-  padding: 24px clamp(16px, 4vw, 56px);
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
+  background: var(--surface-raised);
   color: var(--text-primary);
-  background: radial-gradient(circle at 12% 0%, rgba(226,243,240,.7), transparent 34%);
+  font-size: 13px;
+  line-height: 1.65;
 }
-.assistant-chat *, .assistant-chat *::before { box-sizing: border-box; }
-.chat-header, .chat-title, .chat-header-actions, .message__meta, .composer-status,
-.send, .refresh-button, .new-conversation { display: flex; align-items: center; }
-.chat-header { justify-content: space-between; gap: 14px; width: 100%; max-width: 960px; margin: 0 auto 14px; flex: 0 0 auto; }
-.chat-title { min-width: 0; gap: 12px; }
-.chat-title-copy { min-width: 0; }
-.assistant-avatar, .assistant-mark {
-  display: inline-grid; flex: 0 0 auto; place-items: center;
-  color: var(--brand-primary-contrast); background: var(--gradient-primary);
-  box-shadow: 0 8px 20px var(--brand-primary-shadow);
+.assistant-chat * { box-sizing: border-box; min-width: 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+button, select, input, textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
 }
-.assistant-avatar { width: 40px; height: 40px; border-radius: 13px; }
-.chat-panel-title { font-size: 14px; font-weight: var(--font-weight-semibold); white-space: nowrap; }
-.eyebrow, .context-kicker, .welcome-kicker {
-  color: var(--brand-primary); font-size: 10px; font-weight: var(--font-weight-bold);
-  letter-spacing: .12em; text-transform: uppercase;
-}
-h1 { margin: 4px 0; font-size: clamp(22px, 2vw, 28px); letter-spacing: -.02em; }
-h2 { margin: 9px 0 8px; font-size: 22px; letter-spacing: -.02em; }
-.chat-header p, .welcome p { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.7; }
-.chat-header-actions { flex: 0 0 auto; gap: 8px; }
-button, select, textarea {
-  font: inherit; color: inherit; border: 1px solid var(--border-default);
-  border-radius: var(--radius-control); background: var(--surface-raised);
-}
+button, select { cursor: pointer; }
 button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 9px 13px; cursor: pointer; font-size: 13px;
-  transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 7px;
+  white-space: nowrap;
+  transition: background-color .14s, color .14s, transform .12s;
 }
-button:not(:disabled):hover { border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); }
-button:not(:disabled):active { transform: translateY(1px); }
-button:disabled { opacity: .5; cursor: not-allowed; }
-button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }
-.new-conversation { color: var(--brand-primary-active); border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); white-space: nowrap; }
-.panel-close {
-  display: inline-grid; width: 30px; height: 30px; flex: 0 0 30px; padding: 0; place-items: center;
-  color: var(--text-secondary); background: transparent; border: 1px solid var(--border-default); border-radius: 50%;
+button:enabled:hover, option:hover { background: var(--surface-subtle); color: var(--brand-primary); }
+button:enabled:active { transform: scale(.96); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--border-strong); }
+button:disabled, select:disabled { opacity: .45; cursor: default; }
+svg { width: 16px; height: 16px; flex: none; stroke-width: 1.7; }
+.chat-header, .message__meta, .composer-status, .selected-task { display: flex; align-items: center; }
+/* Match the adjacent business toolbar while docked. */
+.assistant-chat--panel:not(.wide) { --chat-header-height: 75px; }
+.chat-header { flex: none; padding: 0 13px; height: var(--chat-header-height); border-bottom: 1px solid var(--chat-line); }
+.chat-header button { color: var(--text-secondary); flex: none; }
+.project-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+  padding: 4px 8px;
+  border-radius: 16px;
+  background: #f4f6f7;
+  font-size: 12px;
+  max-width: 38%;
 }
-.panel-close:hover { color: var(--brand-primary); background: var(--surface-subtle); }
-.status-pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px;
-  border: 1px solid var(--border-default); border-radius: 999px;
-  color: var(--text-secondary); background: var(--surface-raised); font-size: 11px; white-space: nowrap;
+.project-picker span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-picker svg { width: 13px; }
+.project-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.project-picker:has(select:focus-visible) { outline: 2px solid var(--border-strong); }
+.project-picker:has(select:enabled:hover) { color: var(--brand-primary); background: var(--surface-hover); }
+.project-picker:has(select:disabled) { opacity: .6; }
+.assistant-avatar, .message__avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex: none;
+  border-radius: 10px;
+  color: #086858;
+  background: #d5f7ed;
 }
-.status-pill--working { color: var(--brand-primary-active); border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); }
-.status-pill--success { color: var(--status-success-text); border-color: var(--color-success-border); background: var(--color-success-soft); }
-.status-pill--unknown { color: var(--status-warning-text); border-color: var(--color-warning-border); background: var(--color-warning-soft); }
-.status-pill--danger { color: var(--status-danger-text); border-color: var(--color-danger-border); background: var(--color-danger-soft); }
-
-/* Context selection: compact header row plus two aligned selectors, no duplicate helper copy. */
-.context-bar {
-  display: grid; flex: 0 0 auto; gap: 9px; width: 100%; max-width: 960px;
-  margin: 0 auto 10px; padding: 11px 14px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-xl);
-  background: rgba(255,255,255,.78); box-shadow: var(--shadow-xs); font-size: 13px;
+.assistant-avatar svg { width: 19px; height: 19px; }
+.assistant-chat .chat-header h1 { margin: 0 7px; font-size: 14px; font-weight: 600; letter-spacing: normal; white-space: nowrap; flex: none; }
+h2 { font-size: 17px; margin: 0 0 14px; }
+.history-pane {
+  display: none;
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--chat-header-height) - 5px);
+  right: 12px;
+  width: min(300px, 92%);
+  max-height: 72%;
+  padding: 15px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: 13px;
+  box-shadow: 0 10px 34px #13283814;
 }
-.context-bar__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.context-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.context-field { display: grid; min-width: 0; gap: 4px; }
-.context-field label { color: var(--text-secondary); font-size: 11px; font-weight: var(--font-weight-semibold); }
-select { width: 100%; min-width: 0; max-width: 100%; padding: 8px 9px; text-overflow: ellipsis; }
-.refresh-button { flex: 0 0 auto; padding: 5px 9px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
-.assistant-chat > .error, .assistant-chat > [role="status"] {
-  width: 100%; max-width: 960px; margin: 0 auto 8px; font-size: 12px;
-}
-.error { color: var(--color-danger, #bd3947); overflow-wrap: anywhere; }
-.retry-button { display: flex; margin: 6px 0 0; color: var(--status-danger-text); border-color: var(--color-danger-border); background: var(--color-danger-soft); }
-
-.selected-task { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 13px; }
-.selected-task > button { padding: 5px 9px; font-size: 12px; }
-.chat-history {
-  flex: 1 1 auto; min-height: clamp(64px, 10vh, 120px); width: 100%; max-width: 960px;
-  margin: 0 auto; padding: 10px 4px 20px; overflow-y: auto;
-  overscroll-behavior: contain; scrollbar-gutter: stable;
-}
-.load-older { display: flex; margin: 0 auto 12px; }
-.welcome { max-width: 580px; margin: 28px auto; padding: 0 8px; text-align: center; }
-.assistant-mark { width: 56px; height: 56px; margin-bottom: 14px; border-radius: 18px; }
-.welcome .assistant-mark { display: grid; margin-inline: auto; }
-.shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
-.shortcuts button { color: var(--brand-primary-active); border-color: var(--brand-primary-border); background: var(--brand-primary-subtle); }
-.message {
-  width: fit-content; max-width: 84%; margin: 0 0 16px; padding: 13px 16px;
-  border: 1px solid var(--border-default); border-radius: 4px 16px 16px 16px;
-  background: var(--surface-raised); box-shadow: var(--shadow-xs);
-  font-size: 14px; overflow-wrap: anywhere;
-}
-.message--user { margin-left: auto; border-color: var(--brand-primary-border); border-radius: 16px 4px 16px 16px; background: var(--brand-primary-subtle); }
-.message--streaming { border-color: var(--brand-primary-border); background: linear-gradient(180deg, rgba(255,255,255,.96), var(--brand-primary-subtle)); }
-.message__meta { gap: 7px; color: var(--text-secondary); }
-.message__meta strong { font-size: 12px; font-weight: var(--font-weight-semibold); }
-.message__avatar {
-  display: inline-grid; width: 22px; height: 22px; place-items: center; border-radius: 7px;
-  color: var(--brand-primary-active); background: var(--brand-primary-soft);
-  font-size: 10px; font-weight: var(--font-weight-bold);
-}
-.message--user .message__avatar { color: var(--text-regular); background: rgba(255,255,255,.72); }
-.message__body { margin: 9px 0 0; white-space: pre-wrap; line-height: 1.7; }
-.message small { display: block; margin-top: 8px; color: var(--text-secondary); }
-.streaming-caret {
-  display: inline-block; width: 2px; height: 1.05em; margin-left: 3px;
-  vertical-align: -.16em; background: var(--brand-primary); animation: caret-blink 1s steps(2, start) infinite;
-}
-.streaming-wait { color: var(--text-secondary); }
-@keyframes caret-blink { to { visibility: hidden; } }
-.tool-result {
-  display: grid; gap: 6px; margin-top: 10px; padding: 11px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
-  background: var(--surface-subtle); font-size: 12px;
-}
-.tool-result ul { margin: 4px 0 0; padding-left: 18px; }
-.tool-result li { margin: 5px 0; }
-.tool-result li small { margin-top: 2px; color: var(--text-secondary); }
-
+.history-pane.open { display: flex; flex-direction: column; }
+.history-pane strong { line-height: 1.6; font-size: 14px; font-weight: 600; }
+.history-pane input { line-height: 1.6; flex: none; width: 100%; margin: 15px 0 6px; padding: 8px 10px; border: 1px solid #dae2e6; }
+.history-pane input:focus { outline: none; border-color: var(--border-strong); }
+.history-list { overflow: auto; scrollbar-width: thin; }
+.history-list button { width: 100%; justify-content: flex-start; min-height: 32px; gap: 7px; padding: 0 9px; }
+.history-list button + button { margin-top: 6px; }
+.history-list button:enabled:hover { background: #eff3f4; color: #12695f; }
+.history-list button[aria-current="true"] { background: #f0f4f4; }
+.history-list button:focus-visible { outline-offset: -2px; }
+.history-list span { overflow: hidden; text-overflow: ellipsis; }
+.chat-history, .generation-scroll { flex: 1; min-height: 0; overflow: auto; padding: 20px; scrollbar-width: thin; }
+.welcome { margin: clamp(12px, 10vh, 110px) auto 0; max-width: 390px; }
+.shortcuts button { width: 100%; justify-content: space-between; border: 1px solid var(--border-subtle); padding: 12px; border-radius: 11px; margin-bottom: 10px; }
+.message { margin: 0 0 18px; overflow-wrap: anywhere; }
+.message__meta { gap: 7px; }
+.message__body { white-space: pre-wrap; line-height: 1.8; margin: 8px 0; }
+.message--user { width: fit-content; max-width: 90%; margin-left: auto; padding: 9px 14px; background: var(--brand-primary-subtle); border-radius: 15px 15px 4px 15px; }
+.message--user .message__meta { display: none; }
+.message--user p, .composer-status p { margin: 0; }
+small, .copy, .composer-status, .tool-result span { color: var(--text-secondary); font-size: 12px; }
+.tool-result { border-radius: 12px; border: 1px solid var(--border-subtle); padding: 12px; }
+.tool-result span { margin-left: 6px; }
+.tool-result ul { list-style: none; padding: 0; margin: 0; }
+.tool-result li { padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border-subtle); }
+.tool-result b { font-weight: 500; }
+.tool-result small { display: block; }
 .composer {
-  flex: 0 0 auto; width: 100%; max-width: 960px; margin: 0 auto; padding: 12px 14px 14px;
-  border: 1px solid var(--border-default); border-radius: var(--radius-xl);
-  background: rgba(255,255,255,.94); box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+  margin: 0 14px 14px;
+  padding: 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 15px;
+  font-size: 12px;
+  overflow: auto;
+  max-height: 65%;
 }
-.composer-status { gap: 7px; min-height: 20px; }
-.composer-status p { flex: 1 1 auto; margin: 0; font-size: 12px; line-height: 1.55; }
-.composer-status__dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--text-tertiary); }
-.composer-status__dot--working { background: var(--brand-primary); box-shadow: 0 0 0 4px var(--brand-primary-soft); }
-.composer-status__dot--success { background: var(--color-success); }
-.composer-status__dot--unknown { background: var(--color-warning); }
-.composer-status__dot--danger { background: var(--color-danger); }
-.jump-latest {
-  flex: 0 0 auto; padding: 4px 8px; font-size: 11px; border-radius: 999px;
-  color: var(--brand-primary-active); border-color: var(--brand-primary-border); background: var(--brand-primary-subtle);
+.composer:focus-within { border-color: var(--border-strong); }
+.composer form { display: contents; }
+.composer textarea { flex: 0 0 100%; resize: none; padding: 5px; font-size: 13px; outline: none; box-shadow: none; background: transparent; }
+.composer-status, .error { flex-basis: 100%; padding: 4px; overflow-wrap: anywhere; }
+.error { color: var(--color-danger); margin: 0; }
+.selected-task { order: 2; flex-wrap: wrap; }
+.composer button { padding: 0 5px; }
+.reference { order: 1; }
+.send { order: 3; margin-left: auto; width: 31px; height: 31px; border-radius: 50%; color: var(--brand-primary-contrast); background: var(--brand-primary); }
+.send:enabled:hover { color: var(--brand-primary-contrast); background: var(--text-primary); }
+.generating { flex: 1; min-height: 0; max-height: none; flex-direction: column; align-items: stretch; flex-wrap: nowrap; margin: 0; padding: 0; border: none; border-radius: 0; font-size: 13px; }
+.generating .selected-task { order: 0; padding: 10px 15px 0; }
+.generating .composer-status, .generating .error { flex-basis: auto; }
+.generation-panel { display: flex; flex: 1; min-height: 0; }
+.generation-scroll { padding-top: 12px; }
+@container chat (max-width: 390px) {
+  .reference span, .selected-task svg { display: none; }
+  .chat-header { padding: 0 9px; }
+  .chat-header button { padding: 0 5px; }
+  .assistant-chat .chat-header h1 { margin: 0 5px; }
+  .composer:not(.generating) { margin: 0 9px 9px; padding: 6px; }
 }
-.context-hint, .composer-actions span { color: var(--text-secondary); font-size: 12px; }
-.composer > .error { margin: 6px 0 0; font-size: 12px; }
-.generation-panel { min-width: 0; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
-.generation-scroll {
-  max-height: clamp(120px, 30vh, 260px);
-  overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
-}
-.input-label { display: block; margin: 10px 0 6px; color: var(--text-regular); font-size: 12px; font-weight: var(--font-weight-semibold); }
-textarea { width: 100%; min-height: 76px; padding: 10px 12px; resize: vertical; border-color: var(--border-strong); line-height: 1.6; }
-textarea::placeholder { color: var(--text-placeholder); }
-.composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
-.send {
-  min-width: 78px; color: var(--brand-primary-contrast); background: var(--gradient-primary);
-  border-color: transparent; box-shadow: 0 4px 12px var(--brand-primary-shadow);
-}
-.send:not(:disabled):hover { color: var(--brand-primary-contrast); background: var(--brand-primary-hover); transform: translateY(-1px); }
-
-/* Docked panel: single compact header, its own scroll history and a pinned composer. */
-.assistant-chat--panel {
-  flex: 1 1 auto; min-height: 0; height: auto; padding: 0; overflow-x: hidden; overflow-y: auto;
-  background: var(--surface-panel);
-}
-.assistant-chat--panel .chat-header {
-  max-width: none; gap: 8px; margin: 0; padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.assistant-chat--panel .chat-title { gap: 8px; }
-.assistant-chat--panel .assistant-avatar { width: 28px; height: 28px; border-radius: 9px; box-shadow: 0 4px 10px var(--brand-primary-shadow); }
-.assistant-chat--panel .chat-header-actions { gap: 6px; }
-.assistant-chat--panel .status-pill { padding: 4px 7px; font-size: 10px; }
-.assistant-chat--panel .new-conversation { gap: 4px; padding: 6px 8px; font-size: 12px; }
-.assistant-chat--panel .panel-close { width: 28px; height: 28px; flex-basis: 28px; }
-.assistant-chat--panel .context-bar {
-  width: auto; max-width: none; gap: 8px; margin: 10px 12px 0; padding: 9px 10px;
-  border-radius: var(--radius-lg); background: var(--surface-subtle); box-shadow: none;
-}
-.assistant-chat--panel .context-bar__head { min-height: 24px; }
-.assistant-chat--panel .refresh-button { padding: 4px 8px; font-size: 11px; }
-.assistant-chat--panel .context-fields { gap: 8px; }
-.assistant-chat--panel .context-field label { font-size: 10px; }
-.assistant-chat--panel select { padding: 7px 8px; font-size: 12px; }
-.assistant-chat--panel .chat-history { width: auto; max-width: none; margin: 0 12px; padding: 12px 0 16px; }
-.assistant-chat--panel .welcome { margin: 8px auto; }
-.assistant-chat--panel .welcome p { font-size: 12px; }
-.assistant-chat--panel .welcome h2 { font-size: 18px; }
-.assistant-chat--panel .assistant-mark { width: 44px; height: 44px; margin-bottom: 10px; border-radius: 14px; }
-.assistant-chat--panel .shortcuts { gap: 6px; margin-top: 14px; }
-.assistant-chat--panel .shortcuts button { padding: 6px 9px; font-size: 12px; }
-.assistant-chat--panel .message { max-width: 94%; margin-bottom: 12px; padding: 10px 12px; font-size: 13px; }
-.assistant-chat--panel .composer {
-  width: auto; max-width: none; margin: 0 12px 12px; padding: 10px;
-  border-radius: var(--radius-lg);
-}
-.assistant-chat--panel .composer-status p { font-size: 11px; }
-.assistant-chat--panel .selected-task { gap: 6px; margin-bottom: 6px; font-size: 12px; }
-.assistant-chat--panel .selected-task > button { padding: 4px 8px; font-size: 11px; }
-.assistant-chat--panel .generation-scroll { max-height: clamp(120px, 28vh, 240px); }
-.assistant-chat--panel .input-label { margin: 8px 0 5px; font-size: 11px; }
-.assistant-chat--panel textarea { min-height: 64px; padding: 9px 10px; font-size: 13px; }
-.assistant-chat--panel .composer-actions { gap: 8px; margin-top: 7px; }
-.assistant-chat--panel .composer-actions span { font-size: 11px; }
-.assistant-chat--panel .send { min-width: 68px; padding: 7px 11px; }
-.assistant-chat--panel > .error, .assistant-chat--panel > [role="status"] { width: auto; max-width: none; margin: 8px 12px 0; font-size: 11px; }
-.assistant-chat--panel .composer > .error, .assistant-chat--panel .context-hint { margin: 6px 0 0; font-size: 11px; }
-
-@media (max-width: 600px) {
-  .assistant-chat { padding: 12px 10px; }
-  .chat-header { align-items: flex-start; }
-  .assistant-chat--page .chat-header { margin-bottom: 8px; }
-  .assistant-chat--page .eyebrow,
-  .assistant-chat--page .chat-header p { display: none; }
-  .assistant-chat--page h1 { margin: 0; font-size: 20px; }
-  .assistant-chat--page .context-bar { gap: 6px; margin-bottom: 8px; padding: 8px 10px; }
-  .assistant-chat--page .context-bar__head { min-height: 22px; }
-  .refresh-button { padding: 4px 8px; font-size: 11px; }
-  .assistant-chat--page .composer { padding: 8px 10px; }
-  .assistant-chat--page .selected-task { gap: 6px; margin-bottom: 4px; }
-  .assistant-chat--page .generation-scroll { max-height: clamp(96px, 16vh, 140px); }
-  .chat-header-actions { align-items: flex-end; flex-direction: column; }
-  .chat-header-actions .status-pill { display: none; }
-  .message { max-width: 94%; }
-  .composer-actions { align-items: flex-end; }
-  .composer-actions span { max-width: 65%; }
-  .assistant-chat--panel .chat-header-actions { flex-direction: row; align-items: center; }
-  .assistant-chat--panel .context-fields { grid-template-columns: minmax(0, 1fr); }
-  .assistant-chat--panel .generation-scroll { max-height: clamp(110px, 24vh, 180px); }
+@container chat (min-width: 740px) {
+  .wide .history-toggle { display: none; }
+  .wide .history-pane {
+    display: flex;
+    flex-direction: column;
+    inset: var(--chat-header-height) auto 0 0;
+    width: 236px;
+    padding: 20px;
+    max-height: none;
+    border: none;
+    border-right: 1px solid var(--chat-line);
+    border-radius: 0;
+    background: #fafbfc;
+    box-shadow: none;
+  }
+  .wide .history-list { flex: 1; }
+  .wide > :is(.chat-history, .composer, p) {
+    margin-inline: max(248px, calc(50% - 246px)) max(20px, calc(50% - 474px));
+  }
+  .wide .chat-history { padding: 32px 0; font-size: 14px; }
+  .wide .composer:not(.generating) { margin-bottom: 24px; padding: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .assistant-chat *, .streaming-caret { animation: none !important; transition: none !important; }
+  button { transition: none; }
+  button:enabled:active { transform: none; }
+}
+@media (max-width: 899px) {
+  .expand { display: none; }
+}
+@supports (appearance: base-select) {
+  #assistant-project, #assistant-project::picker(select) { appearance: base-select; }
+  #assistant-project::picker(select) {
+    opacity: 1;
+    white-space: normal;
+    margin-block: 5px;
+    max-width: min(300px, 90vw);
+    padding: 5px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    box-shadow: 0 8px 26px #13283814;
+    font: inherit;
+  }
+  #assistant-project option { padding: 6px 8px; border-radius: 7px; white-space: normal; overflow-wrap: anywhere; }
+  #assistant-project option::checkmark { order: 1; margin-left: auto; color: var(--brand-primary); }
 }
 </style>

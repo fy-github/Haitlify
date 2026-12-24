@@ -2585,8 +2585,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  /* 工作台固定四行：任务头 / 运行准备 / 会话工具条 / 主区(表格+侧栏)。
-     主区必须落在最后一行,否则 fr 会被工具条吃掉、主区被挤到底部形成大片留白。 */
+  /* 准备页主区从页头或套件工具条下方跨到最后一行，监控页单独占满。 */
   grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: 12px;
   padding: 14px 16px 16px;
@@ -3886,7 +3885,7 @@
 
 @media (max-width: 1439px) and (min-width: 1180px) {
   .web-automation-workspace__grid {
-    grid-template-columns: 198px minmax(520px, 1fr) 276px;
+    grid-template-columns: minmax(0, 1fr) 276px;
   }
 
   .web-automation-workspace .web-automation-case-table__scroll {

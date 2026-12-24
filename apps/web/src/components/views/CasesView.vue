@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   Archive,
   ArrowDown,
@@ -19,6 +19,11 @@ import {
   caseLibraryPreferenceOwner,
   createCaseLibraryColumns
 } from '../../ui/useCaseLibraryColumns'
+import CaseColumnsDialog from '../cases/CaseColumnsDialog.vue'
+import CaseBackupDialog from '../cases/CaseBackupDialog.vue'
+import { ElMessage } from 'element-plus'
+import CaseBatchDialog from '../cases/CaseBatchDialog.vue'
+import CaseExportDialog from '../cases/CaseExportDialog.vue'
 import DataPagination from '../ui/DataPagination.vue'
 
 const {
@@ -37,19 +42,16 @@ const {
   designLocatorProgress,
   pagedLibraryCases,
   pagedWebLibraryCases,
-  bulkEditableFields,
+  filteredLibraryCases,
+  filteredWebLibraryCases,
   hasFilteredDesignOriginWebLibraryCases,
   bulkEditVisible,
-  bulkEditForm,
-  bulkTargetCases,
+  batchSaving,
   fieldAssignmentVisible,
-  fieldAssignmentForm,
-  jsonFieldAssignments,
-  fieldCellLabel,
   refreshSavedCases,
-  backupProjectData,
-  onProjectDataSelected,
+  beginCaseBackup,
   exportSavedCsv,
+  exportSavedCases,
   exportDesignOriginSummary,
   openAutomationGenerateDialog,
   openBulkEditDialog,
@@ -65,9 +67,6 @@ const {
   convertWebLibraryCaseToAutomation,
   deleteLibraryCase,
   deleteWebLibraryCase,
-  confirmBulkEdit,
-  selectFieldAssignment,
-  confirmFieldAssignment,
   fieldCellText,
   isLibraryRowSelected,
   toggleLibraryRow,
@@ -81,14 +80,19 @@ const { interfaceFields, webAutomationFields } = useTemplateConfig()
 const isInterface = computed(() => libraryCaseKind.value === 'interface')
 const columnKind = computed<'interface' | 'web_automation'>(() => (isInterface.value ? 'interface' : 'web_automation'))
 const sourceCases = computed(() => (isInterface.value ? savedCases.value : savedWebCases.value))
+const exportOpen = ref(false)
+const exportRows = computed(() => {
+  const selected = librarySelection.value.length ? librarySelection.value : (isInterface.value ? filteredLibraryCases.value : filteredWebLibraryCases.value)
+  return selected.map(item => item.row as unknown as Record<string, unknown>)
+})
+const exportFields = computed(() => isInterface.value ? interfaceFields.value : webAutomationFields.value)
+const openExport = () => { exportOpen.value = true }
 
-/**
- * 个人 × 类别的可见列偏好(保持模板顺序):ID/标题强制可见,
- * 其余字段全部按偏好铺开,不再用常用列白名单截断;隐藏字段仍在详情里。
- */
+const props = defineProps<{ userId?: number | null }>()
+const owner = caseLibraryPreferenceOwner(props.userId)
 const columns = createCaseLibraryColumns({
-  storage: window.localStorage,
-  userId: caseLibraryPreferenceOwner(window.localStorage),
+  storage: owner ? window.localStorage : null,
+  userId: owner || 'anonymous',
   fieldsFor: (kind) => (kind === 'interface' ? interfaceFields.value : webAutomationFields.value)
 })
 
@@ -161,12 +165,12 @@ const formatSavedAt = (value: string): string => (value || '').slice(0, 16).repl
 
 const COLUMN_WIDTH: Record<string, number> = {
   title: 280,
-  project: 140,
-  module: 120,
+  project: 86,
+  module: 92,
   pageName: 150,
-  caseType: 104,
-  priority: 84,
-  executionResult: 104,
+  caseType: 80,
+  priority: 72,
+  executionResult: 86,
   method: 96,
   path: 220,
   startUrl: 190,
@@ -174,7 +178,8 @@ const COLUMN_WIDTH: Record<string, number> = {
   viewport: 110,
   interfaceName: 180
 }
-const columnWidth = (key: string): number => COLUMN_WIDTH[key] ?? 170
+const columnWidth = (key: string): string =>
+  key === 'title' && isInterface.value ? 'var(--case-title-width)' : `${COLUMN_WIDTH[key] ?? 170}px`
 
 const dataColumns = computed(() => columns.visibleFields(columnKind.value).filter((field) => field.key !== 'caseId'))
 
@@ -204,43 +209,47 @@ const webCellText = (row: Record<string, unknown>, key: string): string => {
   return value === undefined || value === null ? '' : String(value)
 }
 
-// 组合式对象的 ref 不在 setup 顶层,模板里不会自动解包,这里显式桥接
-const columnsDialogVisible = computed({
-  get: () => columns.dialogVisible.value,
-  set: (value: boolean) => { columns.dialogVisible.value = value }
+const transfer = ref<'backup' | 'restore'>()
+const session = shallowRef<ReturnType<typeof beginCaseBackup>>()
+function startTransfer(mode: 'backup' | 'restore') {
+  try {
+    session.value = beginCaseBackup()
+    transfer.value = mode
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '无法读取本地用例库')
+  }
+}
+function endTransfer() {
+  transfer.value = undefined
+  session.value = undefined
+}
+watch(columnKind, () => {
+  columns.cancelDraft()
+  endTransfer()
 })
 </script>
 
 <template>
   <header class="settings-page-head cases-head">
     <div>
-      <span class="settings-page-kicker">用例库</span>
       <h1>{{ isInterface ? '接口用例' : 'Web 用例' }}</h1>
-      <p>用例按项目与模块归档；筛选与排序只影响当前视图，不改动用例内容。</p>
     </div>
     <div class="toolbar">
       <el-button @click="refreshSavedCases">
         <Archive :size="14" />
         刷新
       </el-button>
-      <el-button @click="backupProjectData">
+      <el-button @click="startTransfer('backup')">
         <Download :size="14" />
         备份数据
       </el-button>
-      <label class="cases-upload">
+      <el-button @click="startTransfer('restore')">
         <Upload :size="14" />
-        <span>恢复数据</span>
-        <input
-          class="native-file-input"
-          type="file"
-          accept=".json,application/json"
-          aria-label="恢复数据"
-          @change="onProjectDataSelected"
-        />
-      </label>
-      <el-button type="primary" @click="exportSavedCsv">
+        恢复数据
+      </el-button>
+      <el-button type="primary" @click="openExport">
         <Download :size="14" />
-        导出
+        导出用例
       </el-button>
     </div>
   </header>
@@ -250,7 +259,6 @@ const columnsDialogVisible = computed({
       <div class="cv-dir-head">
         <h2>{{ isInterface ? '接口用例目录' : 'Web 用例目录' }}</h2>
       </div>
-      <p class="cv-dir-note">按项目与模块组织；点击项目展开模块。</p>
 
       <button
         type="button"
@@ -302,11 +310,11 @@ const columnsDialogVisible = computed({
         </div>
         <!-- 批量操作紧贴「显示列」左侧,选中为空时收起,不另起通栏 -->
         <div class="cv-list-tools">
-          <button v-if="isInterface" type="button" class="cv-btn" @click="openBulkEditDialog">
+          <button v-if="isInterface" type="button" class="cv-btn" :disabled="batchSaving" @click="openBulkEditDialog">
             <SlidersHorizontal :size="13" aria-hidden="true" />
             批量修改字段
           </button>
-          <button v-if="isInterface" type="button" class="cv-btn" @click="openFieldAssignmentDialog">
+          <button v-if="isInterface" type="button" class="cv-btn" :disabled="batchSaving" @click="openFieldAssignmentDialog">
             <Settings :size="13" aria-hidden="true" />
             字段赋值
           </button>
@@ -361,7 +369,7 @@ const columnsDialogVisible = computed({
       </div>
 
       <div class="cv-scroll" tabindex="0" role="region" aria-label="用例列表，可横向滚动">
-        <table v-if="isInterface" class="cv-table">
+        <table v-if="isInterface" class="cv-table cv-interface-table">
           <thead>
             <tr>
               <th class="cv-check-col">
@@ -378,10 +386,10 @@ const columnsDialogVisible = computed({
               <th
                 v-for="field in dataColumns"
                 :key="field.key"
-                :style="{ width: `${columnWidth(field.key)}px` }"
+                :style="{ width: columnWidth(field.key) }"
               >{{ field.label }}</th>
-              <th style="width: 150px">保存时间</th>
-              <th class="cv-actions-col" style="width: 190px">操作</th>
+              <th style="width: 134px">保存时间</th>
+              <th class="cv-actions-col" style="width: 184px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -400,7 +408,7 @@ const columnsDialogVisible = computed({
                   @change="toggleRow(row, ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td class="cv-id-col">{{ row.row.caseId }}</td>
+              <td class="cv-id-col" :title="row.row.caseId">{{ row.row.caseId }}</td>
               <td v-for="field in dataColumns" :key="field.key">
                 <button
                   v-if="field.key === 'title'"
@@ -410,7 +418,12 @@ const columnsDialogVisible = computed({
                   :title="fieldCellText(row.row, field.key)"
                   @click="openRowEdit(row)"
                 >{{ fieldCellText(row.row, field.key) }}</button>
-                <template v-else>{{ fieldCellText(row.row, field.key) }}</template>
+                <span
+                  v-else
+                  :class="{ 'cv-priority': field.key === 'priority', 'cv-result': field.key === 'executionResult' }"
+                  :data-value="field.key === 'priority' || field.key === 'executionResult' ? row.row[field.key] : undefined"
+                  :title="fieldCellText(row.row, field.key)"
+                >{{ fieldCellText(row.row, field.key) }}</span>
               </td>
               <td>{{ formatSavedAt(row.savedAt) }}</td>
               <td class="cv-actions-col">
@@ -453,9 +466,9 @@ const columnsDialogVisible = computed({
               <th
                 v-for="field in dataColumns"
                 :key="field.key"
-                :style="{ width: `${columnWidth(field.key)}px` }"
+                :style="{ width: columnWidth(field.key) }"
               >{{ field.label }}</th>
-              <th style="width: 150px">保存时间</th>
+              <th style="width: 134px">保存时间</th>
               <th class="cv-actions-col" style="width: 210px">操作</th>
             </tr>
           </thead>
@@ -475,7 +488,7 @@ const columnsDialogVisible = computed({
                   @change="toggleRow(row, ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td class="cv-id-col">{{ row.row.caseId }}</td>
+              <td class="cv-id-col" :title="row.row.caseId">{{ row.row.caseId }}</td>
               <td v-for="field in dataColumns" :key="field.key">
                 <button
                   v-if="field.key === 'title'"
@@ -485,7 +498,12 @@ const columnsDialogVisible = computed({
                   :title="row.row.title"
                   @click="openRowEdit(row)"
                 >{{ row.row.title }}</button>
-                <template v-else>{{ webCellText(row.row as unknown as Record<string, unknown>, field.key) }}</template>
+                <span
+                  v-else
+                  :class="{ 'cv-priority': field.key === 'priority', 'cv-result': field.key === 'executionResult' }"
+                  :data-value="field.key === 'priority' || field.key === 'executionResult' ? row.row[field.key] : undefined"
+                  :title="webCellText(row.row as unknown as Record<string, unknown>, field.key)"
+                >{{ webCellText(row.row as unknown as Record<string, unknown>, field.key) }}</span>
               </td>
               <td>{{ formatSavedAt(row.savedAt) }}</td>
               <td class="cv-actions-col">
@@ -521,144 +539,13 @@ const columnsDialogVisible = computed({
       />
 
       <div class="cv-foot">
-        <span>共 {{ activeLibraryTotal }} 条 · 每页 {{ libraryPageSize }} 条</span>
         <button type="button" @click="deleteLibraryCasesByScope">删除当前筛选</button>
       </div>
     </div>
   </section>
 
-  <el-dialog v-model="columnsDialogVisible" class="case-columns-dialog" :title="`显示列 · ${isInterface ? '接口用例' : 'Web 用例'}`" width="520px">
-    <div class="cv-columns-dialog">
-      <p class="cv-columns-note">按个人偏好保存，接口与 Web 各自独立；已隐藏的字段仍可在详情里查看。</p>
-      <label
-        v-for="field in columns.selectableFields(columnKind)"
-        :key="field.key"
-        class="cv-columns-row"
-      >
-        <input
-          type="checkbox"
-          class="cv-checkbox"
-          :data-column="field.key"
-          :checked="columns.isDraftVisible(field.key)"
-          :disabled="columns.isRequired(columnKind, field.key)"
-          @change="columns.toggleDraft(field.key, ($event.target as HTMLInputElement).checked)"
-        />
-        <span>{{ field.label }}</span>
-        <small v-if="columns.isRequired(columnKind, field.key)">必显示</small>
-      </label>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-columns-actions">
-        <button type="button" class="cv-btn" data-action="restore" @click="columns.restoreDefaultDraft()">恢复默认</button>
-        <button type="button" class="cv-btn" data-action="cancel" @click="columns.cancelDraft()">取消</button>
-        <button type="button" class="cv-btn is-primary" data-action="apply" @click="columns.applyDraft()">应用</button>
-      </div>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="bulkEditVisible" class="case-bulk-dialog" title="批量修改字段" width="620px">
-    <div class="studio-dialog-body">
-      <div class="studio-scope-line">
-        <el-tag type="info">范围 {{ bulkTargetCases.length }} 条</el-tag>
-        <span>优先处理已勾选用例；未勾选时处理当前筛选结果。</span>
-      </div>
-      <div class="studio-form-grid">
-        <label>
-          <span>匹配字段</span>
-          <el-select v-model="bulkEditForm.matchField">
-            <el-option
-              v-for="field in bulkEditableFields"
-              :key="field.key"
-              :label="field.label"
-              :value="field.key"
-            />
-          </el-select>
-        </label>
-        <label>
-          <span>匹配方式</span>
-          <el-segmented
-            v-model="bulkEditForm.matchMode"
-            :options="[
-              { label: '包含', value: 'contains' },
-              { label: '等于', value: 'equals' }
-            ]"
-          />
-        </label>
-        <label>
-          <span>匹配值</span>
-          <el-input v-model="bulkEditForm.matchValue" placeholder="只修改匹配到的用例" />
-        </label>
-        <label>
-          <span>修改字段</span>
-          <el-select v-model="bulkEditForm.targetField">
-            <el-option
-              v-for="field in bulkEditableFields"
-              :key="field.key"
-              :label="field.label"
-              :value="field.key"
-            />
-          </el-select>
-        </label>
-        <label class="studio-form-wide">
-          <span>修改为</span>
-          <el-input v-model="bulkEditForm.targetValue" type="textarea" :rows="3" placeholder="新的字段值" />
-        </label>
-      </div>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-bulk-actions">
-        <el-button @click="bulkEditVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmBulkEdit">确认修改</el-button>
-      </div>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="fieldAssignmentVisible" class="case-assignment-dialog" title="字段赋值" width="680px">
-    <div class="studio-dialog-body">
-      <div class="studio-scope-line">
-        <el-tag type="info">范围 {{ bulkTargetCases.length }} 条</el-tag>
-        <span>自动识别路径参数、查询参数、请求体中的 JSON 字段。</span>
-      </div>
-      <div class="studio-form-grid">
-        <label class="studio-form-wide">
-          <span>字段路径</span>
-          <el-select
-            :model-value="`${fieldAssignmentForm.fieldKey}:${fieldAssignmentForm.path}`"
-            filterable
-            placeholder="选择可赋值字段"
-            @change="selectFieldAssignment"
-          >
-            <el-option
-              v-for="item in jsonFieldAssignments"
-              :key="`${item.fieldKey}:${item.path}`"
-              :label="`${fieldCellLabel(item.fieldKey)} / ${item.path}（${item.count}）`"
-              :value="`${item.fieldKey}:${item.path}`"
-            />
-          </el-select>
-        </label>
-        <label>
-          <span>字段来源</span>
-          <el-select v-model="fieldAssignmentForm.fieldKey">
-            <el-option label="路径参数" value="pathParams" />
-            <el-option label="查询参数" value="queryParams" />
-            <el-option label="请求体" value="body" />
-          </el-select>
-        </label>
-        <label>
-          <span>字段名</span>
-          <el-input v-model="fieldAssignmentForm.path" placeholder="例如 filter.owner.id" />
-        </label>
-        <label class="studio-form-wide">
-          <span>赋值为</span>
-          <el-input v-model="fieldAssignmentForm.value" type="textarea" :rows="3" placeholder="新的字段值" />
-        </label>
-      </div>
-    </div>
-    <template #footer>
-      <div class="drawer-actions case-assignment-actions">
-        <el-button @click="fieldAssignmentVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmFieldAssignment">确认赋值</el-button>
-      </div>
-    </template>
-  </el-dialog>
+  <CaseBackupDialog v-if="transfer && session" :mode="transfer" :kind="columnKind" :session="session" @close="endTransfer" />
+  <CaseExportDialog v-if="exportOpen" :kind="columnKind" :fields="exportFields" :rows="exportRows" :selected-count="librarySelection.length" @close="exportOpen = false" />
+  <CaseColumnsDialog v-if="columns.dialogVisible.value" :columns="columns" :kind="columnKind" :rows="pageRows" />
+  <CaseBatchDialog v-if="isInterface && (bulkEditVisible || fieldAssignmentVisible)" />
 </template>

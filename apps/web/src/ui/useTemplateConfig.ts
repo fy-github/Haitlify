@@ -81,6 +81,8 @@ export interface TemplateSaveStatus {
 }
 
 export interface FieldDraft {
+  originalKey?: string
+  position?: number
   /** 打开抽屉时锁定的类别:抽屉打开后切换模板不会改变新增字段的落点。 */
   kind: CaseKind
   templateId?: string
@@ -95,6 +97,7 @@ export interface FieldDraft {
 }
 
 export interface CaseTypeDraft {
+  originalId?: string
   id: string
   name: string
   appliesTo: CaseTypeDefinition['appliesTo']
@@ -451,7 +454,20 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     }
   }
 
-  const cancelFieldDraft = () => { fieldDraft.value = null }
+  // An edit is tied to both the selected template and the original revision.
+  let fieldEditIntent: ReturnType<typeof captureIntent> | undefined
+  let typeEditIntent: ReturnType<typeof captureIntent> | undefined
+
+  const editFieldDraft = (key: string) => {
+    const index = selectedTemplateFields.value.findIndex(field => field.key === key)
+    if (index < 0) return
+    fieldEditIntent = captureIntent()
+    fieldDraft.value = {
+      ...selectedTemplateFields.value[index], originalKey: key, position: index + 1,
+      kind: selectedTemplateKind.value, templateId: selectedTemplate.value?.id, error: ''
+    }
+  }
+  const cancelFieldDraft = () => { fieldDraft.value = null; fieldEditIntent = undefined }
 
   const submitFieldDraft = (): boolean => {
     const draft = fieldDraft.value
@@ -466,7 +482,11 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     const label = draft.label.trim()
     if (!key) { draft.error = '字段 Key 不能为空'; return false }
     if (!idPattern.test(key)) { draft.error = '字段 Key 需以字母开头，只能包含字母、数字和下划线'; return false }
-    if (fieldsOfKind(draft.kind).some((field) => field.key === key)) {
+    if (draft.originalKey !== undefined && (draft.originalKey !== key || !fieldEditIntent?.canApply())) {
+      draft.error = '字段或模板已变化，请关闭后重新编辑'
+      return false
+    }
+    if (draft.originalKey === undefined && fieldsOfKind(draft.kind).some((field) => field.key === key)) {
       draft.error = `字段 Key「${key}」在该类别中已存在`
       return false
     }
@@ -479,6 +499,26 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
       visible: draft.visible,
       exportable: draft.exportable,
       aiGenerated: draft.aiGenerated
+    }
+    if (draft.originalKey !== undefined) {
+      const list = [...fieldsOfKind(draft.kind)]
+      const index = list.findIndex(item => item.key === key)
+      const position = draft.position
+      if (index < 0 || !position || !Number.isInteger(position) || position < 1 || position > list.length) {
+        draft.error = `排序位置须为 1 至 ${list.length} 的整数`
+        return false
+      }
+      const [original] = list.splice(index, 1)
+      list.splice(position - 1, 0, { ...original, ...field })
+      const config = templateConfig.value
+      templateConfig.value = {
+        ...config,
+        interfaceFields: draft.kind === 'interface' ? list : config.interfaceFields,
+        fieldsByKind: { ...config.fieldsByKind, [draft.kind]: list }
+      }
+      cancelFieldDraft()
+      persist('fields')
+      return true
     }
     templateConfig.value = draft.kind === 'interface'
       ? addCaseField(templateConfig.value, field)
@@ -514,12 +554,12 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     persist('fields')
   }
 
-  const createCaseTemplate = () => {
+  const createCaseTemplate = (name?: string) => {
     const kind = selectedTemplateKind.value
     const sourceTemplate = selectedTemplate.value
     const template: CaseTemplateDefinition = {
       id: `custom_template_${crypto.randomUUID().replace(/-/g, '_')}`,
-      name: `${sourceTemplate?.name || '自定义'}副本`,
+      name: name?.trim() || `${sourceTemplate?.name || '自定义'}副本`,
       kind,
       builtIn: false,
       enabled: true,
@@ -534,6 +574,20 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
   const renameCaseTemplate = (id: string, name: string) => {
     templateConfig.value = updateCaseTemplate(templateConfig.value, id, { name })
     persist('fields')
+  }
+
+  const beginTemplateNameEdit = (copy: boolean) => {
+    const intent = captureIntent()
+    return (raw: string): string => {
+      if (!intent.canApply() || !intent.templateId) return '模板已变化，请重新打开'
+      const name = raw.trim()
+      if (!name) return '请输入模板名称'
+      if (templateConfig.value.caseTemplates.some(t => (copy || t.id !== intent.templateId)
+        && t.name.trim().toLowerCase() === name.toLowerCase())) return '模板名称已存在'
+      if (copy) createCaseTemplate(name)
+      else renameCaseTemplate(intent.templateId, name)
+      return ''
+    }
   }
 
   const removeCaseTemplate = async (template: CaseTemplateDefinition) => {
@@ -569,7 +623,13 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     caseTypeDraft.value = { id: '', name: '', appliesTo: 'all', enabled: true, error: '' }
   }
 
-  const cancelCaseTypeDraft = () => { caseTypeDraft.value = null }
+  const editCaseTypeDraft = (id: string) => {
+    const item = allCaseTypes.value.find(type => type.id === id)
+    if (!item) return
+    typeEditIntent = captureIntent()
+    caseTypeDraft.value = { ...item, originalId: id, error: '' }
+  }
+  const cancelCaseTypeDraft = () => { caseTypeDraft.value = null; typeEditIntent = undefined }
 
   const submitCaseTypeDraft = (): boolean => {
     const draft = caseTypeDraft.value
@@ -583,16 +643,25 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     const name = draft.name.trim()
     if (!id) { draft.error = '类型 ID 不能为空'; return false }
     if (!idPattern.test(id)) { draft.error = '类型 ID 需以字母开头，只能包含字母、数字和下划线'; return false }
-    if (templateConfig.value.caseTypes.some((caseType) => caseType.id === id)) {
+    if (draft.originalId !== undefined && (draft.originalId !== id || !typeEditIntent?.canApply())) {
+      draft.error = '类型配置已变化，请关闭后重新编辑'
+      return false
+    }
+    if (draft.originalId === undefined && templateConfig.value.caseTypes.some((caseType) => caseType.id === id)) {
       draft.error = `类型 ID「${id}」已存在`
       return false
     }
     if (!name) { draft.error = '类型名称不能为空'; return false }
-    if (templateConfig.value.caseTypes.some((caseType) => caseType.name.trim().toLowerCase() === name.toLowerCase())) {
+    if (templateConfig.value.caseTypes.some((caseType) => caseType.id !== draft.originalId && caseType.name.trim().toLowerCase() === name.toLowerCase())) {
       draft.error = `类型名称「${name}」已存在`
       return false
     }
     if (!caseKindScopes.includes(draft.appliesTo)) { draft.error = '适用范围不合法'; return false }
+    if (draft.originalId !== undefined) {
+      patchCaseType(id, { name, appliesTo: draft.appliesTo, enabled: draft.enabled })
+      cancelCaseTypeDraft()
+      return true
+    }
     templateConfig.value = addCaseType(templateConfig.value, {
       id,
       name,
@@ -799,6 +868,9 @@ function createTemplateConfigState(deps: TemplateConfigDeps) {
     fieldDraft,
     caseTypeDraft,
     openFieldDraft,
+    editFieldDraft,
+    editCaseTypeDraft,
+    beginTemplateNameEdit,
     cancelFieldDraft,
     submitFieldDraft,
     openCaseTypeDraft,

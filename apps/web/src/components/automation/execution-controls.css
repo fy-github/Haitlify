@@ -1,0 +1,132 @@
+/* Scope shared interactions to the preparation pages and their teleported controls. */
+:is(.automation-topbar, .automation-workspace, .automation-config-drawer, .web-ed-head,
+    .web-automation-workspace__session-bar, .web-automation-case-table, .web-preflight,
+    .web-ed-drawer, .web-ed-confirm) button:not(:disabled) {
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease,
+              filter 130ms ease, scale 130ms ease;
+}
+
+:is(.automation-topbar, .automation-workspace, .automation-config-drawer, .web-ed-head,
+    .web-automation-workspace__session-bar, .web-automation-case-table, .web-preflight,
+    .web-ed-drawer, .web-ed-confirm) button:not(:disabled):active {
+  scale: .975;
+  filter: brightness(.96);
+  transition-duration: 70ms;
+}
+
+:is(.automation-topbar, .automation-workspace, .automation-config-drawer, .web-ed-head,
+    .web-automation-workspace__session-bar, .web-automation-case-table, .web-preflight,
+    .web-ed-drawer, .web-ed-confirm) button:focus-visible {
+  outline: 2px solid #317965;
+  outline-offset: 2px;
+}
+
+.el-popper.execution-options {
+  background: white;
+  padding: 0;
+  border: 1px solid #e0e5e7;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #172b361a;
+  max-width: calc(100vw - 24px);
+}
+.execution-options .el-popper__arrow { display: none; }
+.execution-options .el-select-dropdown__list { padding: 4px; }
+.execution-options .el-select-dropdown__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  height: auto;
+  line-height: 1.45;
+  padding: 8px 11px;
+  border-radius: 8px;
+  color: #293741;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: background-color 110ms ease;
+}
+.execution-options .el-select-dropdown__item.is-selected {
+  color: #243b36;
+  background: #f6f8f9;
+  font-weight: 500;
+}
+.execution-options .el-select-dropdown__item.is-selected::after {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 10px;
+  margin: -3px 3px 0 auto;
+  border: solid #19755f;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.execution-options .el-select-dropdown__item.is-hovering:not(.is-disabled):not(.is-selected) { background: #eef4f2; }
+.execution-options .el-select-dropdown__item.is-disabled { color: #889099; cursor: not-allowed; }
+.execution-options .execution-option-label { flex: none; }
+.execution-options .el-select-dropdown__item.is-selected small { margin-left: 0; }
+.execution-options small { margin-left: auto; font-size: 12px; color: #697582; }
+:is(.web-ed-drawer, .automation-config-drawer) .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px #559b88 inset;
+  outline: none;
+}
+.el-drawer.automation-config-drawer .el-drawer__body,
+.el-drawer.web-ed-drawer .el-drawer__body { background: #fff; }
+.el-drawer.automation-config-drawer .automation-config-drawer__grid {
+  gap: 22px 20px;
+  align-items: start;
+}
+.el-drawer.automation-config-drawer .automation-config-drawer__grid > * {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.el-drawer.automation-config-drawer :is(.execution-control-group > span, .execution-summary-threshold-head) {
+  font-size: 14px;
+  font-weight: 500;
+  color: #283740;
+}
+.el-drawer.automation-config-drawer .el-select__wrapper { min-height: 38px; font-size: 14px; }
+.el-drawer.automation-config-drawer .el-segmented {
+  min-height: 36px;
+  --el-segmented-item-selected-bg-color: white;
+  --el-segmented-item-selected-color: #233a33;
+  background: #f1f4f5;
+  font-size: 13px;
+}
+.el-drawer.automation-config-drawer .el-segmented__item-selected { box-shadow: 0 1px 3px #202a3414; }
+
+@media (max-width: 768px) {
+  .execution-options .el-select-dropdown__item { min-height: 44px; }
+  .el-drawer.automation-config-drawer .automation-config-drawer__grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.automation-topbar, .automation-workspace, .automation-config-drawer, .web-ed-head,
+      .web-automation-workspace__session-bar, .web-automation-case-table, .web-preflight,
+      .web-ed-drawer, .web-ed-confirm, .execution-options) :is(button, input, .el-select-dropdown__item) {
+    transition: none !important;
+    scale: none !important;
+  }
+}
+
+.automation-config-drawer .studio-responsive-drawer__header { min-height: 66px; }
+.automation-config-drawer .studio-responsive-drawer__heading strong { font-size: 18px; line-height: 1.4; }
+.automation-config-drawer .studio-responsive-drawer__heading span { font-size: 12px; }
+.automation-config-drawer .execution-control-row .el-button > span { gap: 5px; }
+.automation-config-drawer .execution-control-row .el-button,
+.automation-config-drawer .execution-summary-threshold-head > span:first-child,
+.automation-config-drawer .execution-control-row .el-segmented__item-label { font-size: 13px; }
+@media (prefers-reduced-motion: reduce) {
+  .web-automation-case-table input[type="checkbox"]::after,
+  .web-ed-drawer-modal, .web-ed-drawer, .automation-config-drawer, .execution-options {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+/* Quiet focus within the execution workspace; other modules keep their own theme. */
+:is(.web-automation-workspace, .automation-workspace) :is(.el-input__wrapper.is-focus, .el-select__wrapper.is-focused) {
+  outline: none;
+  box-shadow: inset 0 0 0 1px #99aaa9;
+}

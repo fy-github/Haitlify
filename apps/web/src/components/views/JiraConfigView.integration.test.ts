@@ -55,6 +55,17 @@ describe('JiraConfigView integration', () => {
     expect(wrapper.text()).toContain('还没有 JQL 映射，点击「新增映射」添加。')
   })
 
+  it('marks both duplicated project names but leaves other rows unaffected', async () => {
+    const wrapper = mountWithProps({ projectJqlRows: [
+      { key: 'Cloud', value: 'project = A' }, { key: 'Other', value: 'project = B' },
+      { key: ' Cloud ', value: 'project = C' }
+    ] })
+    const invalid = () => wrapper.findAll('.j-table input[aria-invalid="true"]')
+    expect(invalid()).toHaveLength(2)
+    await wrapper.setProps({ projectJqlRows: [{ key: 'Cloud', value: 'project = A' }] })
+    expect(invalid()).toHaveLength(0)
+  })
+
   it('renders one JQL row per projectJqlRows entry', () => {
     const wrapper = mountWithProps({
       projectJqlRows: [{ key: 'HAITLIFY_API', value: 'project = HAITLIFY order by created DESC' }]

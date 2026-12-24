@@ -16,16 +16,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 </template>
 
 <style>
-.environment-inline-surface { min-width: 0; height: auto; }
-.environment-inline-surface > .environment-drawer { display: block; height: auto; min-height: 0; }
+.environment-inline-surface { min-width: 0; height: 100%; min-height: 0; }
+.environment-inline-surface > .environment-drawer { display: block; height: 100%; min-height: 0; }
 .environment-inline-surface .environment-list { display: none; }
-.environment-inline-surface .environment-editor {
-  grid-template-columns: minmax(0, 1fr);
-  max-height: none;
-  overflow: visible;
-  padding: 18px 24px;
-}
-.environment-inline-surface .environment-drawer-actions { position: static; background: #fff; padding: 12px 0; }
-.environment-inline-surface:has(.web-logout-step-row) .environment-drawer-actions { position: static; margin-top: 12px; }
-@media (max-width: 640px) { .environment-inline-surface .environment-editor { padding: 12px; } }
 </style>

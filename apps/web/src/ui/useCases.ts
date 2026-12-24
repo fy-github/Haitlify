@@ -1,24 +1,22 @@
+import { openCaseBackup, type CaseBackupSession } from '../domain/caseLibraryBackup'
 import { computed, inject, provide, reactive, ref, watch } from 'vue'
 import type { InjectionKey } from 'vue'
 import { ElMessage } from 'element-plus'
 import { missingDep } from './depGuard'
 import {
-  deleteSavedCases,
+  replaceReviewedCases,
   deleteSavedWebAutomationCase,
   deleteSavedWebAutomationCases,
   listSavedCases,
   listSavedWebAutomationCases,
   saveCaseOrdering,
-  saveGeneratedCases,
   saveGeneratedWebAutomationCases,
   saveWebAutomationCaseOrdering,
   type SavedInterfaceCase
 } from '../domain/caseRepository'
-import { applyInterfaceFieldTemplate } from '../domain/caseTemplateApplication'
 import {
-  applyBulkCaseFieldUpdate,
-  applyJsonFieldAssignment,
-  collectJsonFieldAssignments,
+  prepareBatch,
+  type BatchRule,
   type JsonAssignableField,
   type MatchMode
 } from '../domain/caseBulkEdit'
@@ -29,6 +27,7 @@ import {
   paginateSavedCases
 } from '../domain/caseLibraryView'
 import { downloadCsv, exportCasesToCsv } from '../domain/csvExport'
+import { caseExportAdapters, downloadCaseExport, type CaseExportFormat } from '../domain/caseExport'
 import { isDesignOriginWebCase } from '../domain/designOrigin'
 import { summarizeDesignOriginStats } from '../domain/designOriginStats'
 import { exportDesignOriginSummaryCsv } from '../domain/designOriginReportExport'
@@ -77,8 +76,8 @@ export interface CasesDeps {
   openWebEdit?: (testCase: GeneratedWebAutomationCase | SavedWebAutomationCase) => void
   openCurlPreview?: (testCase: SavedInterfaceCase) => void
   openAutomationGenerateDialog?: () => void
-  backupProjectData?: () => void
-  onProjectDataSelected?: (event: Event) => void
+  openWebCaseConversion?: (item: SavedWebAutomationCase) => void
+  captureCaseBackup?: () => Omit<CaseBackupSession, 'refresh'> | undefined
 }
 
 function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
@@ -103,8 +102,6 @@ export function createCasesState(deps: CasesDeps) {
   const openWebEdit = deps.openWebEdit ?? (() => missingDep('useCases', 'openWebEdit'))
   const openCurlPreview = deps.openCurlPreview ?? (() => missingDep('useCases', 'openCurlPreview'))
   const openAutomationGenerateDialog = deps.openAutomationGenerateDialog ?? (() => missingDep('useCases', 'openAutomationGenerateDialog'))
-  const backupProjectData = deps.backupProjectData ?? (() => missingDep('useCases', 'backupProjectData'))
-  const onProjectDataSelected = deps.onProjectDataSelected ?? (() => missingDep('useCases', 'onProjectDataSelected'))
   const { interfaceFields, webAutomationFields, fieldCellLabel } = useTemplateConfig()
 
   const librarySelection = ref<SavedInterfaceCase[]>([])
@@ -204,10 +201,6 @@ export function createCasesState(deps: CasesDeps) {
   const clearLibrarySelection = (): void => {
     librarySelection.value = []
   }
-  const bulkTargetCases = computed<SavedInterfaceCase[]>(() =>
-    interfaceLibrarySelection.value.length > 0 ? interfaceLibrarySelection.value : filteredLibraryCases.value
-  )
-  const jsonFieldAssignments = computed(() => collectJsonFieldAssignments(bulkTargetCases.value))
   const pagedLibraryCases = computed(() => paginateSavedCases(filteredLibraryCases.value, libraryPage.value, libraryPageSize.value))
   const pagedWebLibraryCases = computed(() => paginateSavedCases(filteredWebLibraryCases.value, libraryPage.value, libraryPageSize.value))
   const activeLibraryPageCount = computed(() =>
@@ -239,7 +232,10 @@ export function createCasesState(deps: CasesDeps) {
   }
 
   let libraryVisit = 0
-  const invalidateLibraryActions = () => { libraryVisit += 1 }
+  const invalidateLibraryActions = () => {
+    libraryVisit += 1
+    bulkEditVisible.value = fieldAssignmentVisible.value = false
+  }
 
   const switchLibraryCaseKind = (value: CaseDesignNavKind) => {
     invalidateLibraryActions()
@@ -257,6 +253,23 @@ export function createCasesState(deps: CasesDeps) {
   const refreshSavedCases = () => {
     savedCases.value = listSavedCases(localStorage)
     savedWebCases.value = listSavedWebAutomationCases(localStorage)
+  }
+
+  const beginCaseBackup = () => {
+    const visit = libraryVisit
+    const kind = libraryCaseKind.value
+    const access = deps.captureCaseBackup?.()
+    if (!access) throw new Error('无法确认当前工作区，请重新登录')
+    return openCaseBackup(kind, {
+      ...access,
+      current: () => visit === libraryVisit && kind === libraryCaseKind.value && access.current(),
+      refresh: () => {
+        if (kind === 'interface') savedCases.value = listSavedCases(localStorage)
+        else savedWebCases.value = listSavedWebAutomationCases(localStorage)
+        clearLibrarySelection()
+        libraryPage.value = 1
+      }
+    })
   }
 
   const syncDeleteLibraryCases = async (cases: SavedInterfaceCase[]) => {
@@ -320,7 +333,8 @@ export function createCasesState(deps: CasesDeps) {
   }
 
   const convertWebLibraryCaseToAutomation = (testCase: SavedWebAutomationCase) => {
-    convertWebLibraryCasesToAutomation([testCase], false)
+    if (!deps.openWebCaseConversion) return missingDep('useCases', 'openWebCaseConversion')
+    deps.openWebCaseConversion(testCase)
   }
 
   /**
@@ -346,6 +360,21 @@ export function createCasesState(deps: CasesDeps) {
     downloadCsv(`${projectLabel}-用例库-${kindLabel}.csv`, csv)
   }
 
+  const exportSavedCases = async (format: CaseExportFormat = 'xlsx') => {
+    const isInterfaceKind = libraryCaseKind.value === 'interface'
+    const scoped = isInterfaceKind
+      ? (librarySelection.value.length ? interfaceLibrarySelection.value : filteredLibraryCases.value)
+      : (librarySelection.value.length ? librarySelection.value : filteredWebLibraryCases.value) as SelectableLibraryCase[]
+    if (!scoped.length) { ElMessage.warning('没有可导出的已保存用例'); return }
+    const fields = isInterfaceKind ? interfaceFields.value : webAutomationFields.value
+    const adapter = caseExportAdapters[format]
+    const blob = await adapter.build(fields, scoped.map(testCase => testCase.row as unknown as Record<string, unknown>))
+    const projectLabel = libraryFilter.project !== 'ALL' ? libraryFilter.project : '全部项目'
+    const kindLabel = isInterfaceKind ? '接口测试用例' : 'Web自动化用例'
+    downloadCaseExport(blob, `${projectLabel}-用例库-${kindLabel}.${adapter.extension}`)
+    ElMessage.success(`已导出 ${scoped.length} 条用例`)
+  }
+
   const exportDesignOriginSummary = () => {
     const csv = exportDesignOriginSummaryCsv(designOriginStats.value, designLocatorProgress.value)
     downloadCsv('设计稿来源汇总报表.csv', csv)
@@ -355,91 +384,41 @@ export function createCasesState(deps: CasesDeps) {
   const projectNameForLibraryCase = (testCase: SavedInterfaceCase): string =>
     testCase.row.project || '默认项目'
 
-  const openBulkEditDialog = () => {
-    if (libraryCaseKind.value !== 'interface') {
-      ElMessage.info('Web 自动化批量字段维护将在后续版本接入')
-      return
-    }
-    bulkEditForm.matchField = 'module'
-    bulkEditForm.matchMode = 'contains'
-    bulkEditForm.matchValue = ''
-    bulkEditForm.targetField = 'priority'
-    bulkEditForm.targetValue = ''
-    bulkEditVisible.value = true
-  }
-
-  const persistUpdatedLibraryCases = async (cases: SavedInterfaceCase[]) => {
-    deleteSavedCases(localStorage, cases.map((item) => item.libraryId))
-    saveGeneratedCases(localStorage, cases.map((testCase) => applyInterfaceFieldTemplate(testCase, interfaceFields.value)))
-    refreshSavedCases()
-    librarySelection.value = []
-    const projectNames = Array.from(new Set(cases.map((testCase) => testCase.row.project || '默认项目')))
-    return await syncSavedCaseProjectsWithBackend(localStorage, projectNames)
-  }
-
-  const confirmBulkEdit = async () => {
-    if (bulkTargetCases.value.length === 0) {
-      ElMessage.warning('当前没有可批量修改的用例')
-      return
-    }
-    const bulkResult = applyBulkCaseFieldUpdate(bulkTargetCases.value, {
-      ...bulkEditForm
-    })
-    if (bulkResult.updated === 0) {
-      ElMessage.info('没有匹配到需要修改的用例')
-      return
-    }
-    const syncResult = await persistUpdatedLibraryCases(bulkResult.cases)
+  const batchSaving = ref(false)
+  const closeBatch = () => {
     bulkEditVisible.value = false
-    ElMessage.success(
-      syncResult.source === 'backend'
-        ? `已批量修改 ${bulkResult.updated} 条用例，并同步到后端`
-        : `已批量修改 ${bulkResult.updated} 条用例`
-    )
-  }
-
-  const openFieldAssignmentDialog = () => {
-    if (libraryCaseKind.value !== 'interface') {
-      ElMessage.info('Web 自动化字段赋值将在后续版本接入')
-      return
-    }
-    const first = jsonFieldAssignments.value[0]
-    fieldAssignmentForm.fieldKey = first?.fieldKey || 'queryParams'
-    fieldAssignmentForm.path = first?.path || ''
-    fieldAssignmentForm.value = first?.value || ''
-    fieldAssignmentVisible.value = true
-  }
-
-  const selectFieldAssignment = (value: string) => {
-    const [fieldKey, ...pathParts] = value.split(':')
-    const option = jsonFieldAssignments.value.find((item) =>
-      item.fieldKey === fieldKey && item.path === pathParts.join(':')
-    )
-    if (!option) return
-    fieldAssignmentForm.fieldKey = option.fieldKey
-    fieldAssignmentForm.path = option.path
-    fieldAssignmentForm.value = option.value
-  }
-
-  const confirmFieldAssignment = async () => {
-    if (!fieldAssignmentForm.path) {
-      ElMessage.warning('请选择要赋值的字段')
-      return
-    }
-    const fieldResult = applyJsonFieldAssignment(bulkTargetCases.value, {
-      ...fieldAssignmentForm
-    })
-    if (fieldResult.updated === 0) {
-      ElMessage.info('没有匹配到需要赋值的字段')
-      return
-    }
-    const syncResult = await persistUpdatedLibraryCases(fieldResult.cases)
     fieldAssignmentVisible.value = false
-    ElMessage.success(
-      syncResult.source === 'backend'
-        ? `已更新 ${fieldResult.updated} 条用例字段，并同步到后端`
-        : `已更新 ${fieldResult.updated} 条用例字段`
-    )
+  }
+  const openBatch = (json: boolean) => {
+    if (libraryCaseKind.value !== 'interface' || batchSaving.value) return
+    Object.assign(bulkEditForm, { matchValue: '', targetValue: '', matchMode: 'contains',
+      matchField: 'module', targetField: 'priority' })
+    Object.assign(fieldAssignmentForm, { fieldKey: 'queryParams', path: '', value: '' })
+    bulkEditVisible.value = !json
+    fieldAssignmentVisible.value = json
+  }
+  const openBulkEditDialog = () => openBatch(false)
+  const openFieldAssignmentDialog = () => openBatch(true)
+
+  const commitBatch = async (items: SavedInterfaceCase[], rule: BatchRule) => {
+    if (batchSaving.value || !items.length || libraryCaseKind.value !== 'interface' ||
+        !(bulkEditVisible.value || fieldAssignmentVisible.value)) return
+    const visit = libraryVisit
+    batchSaving.value = true
+    try {
+      const changes = prepareBatch(items, rule)
+      replaceReviewedCases(localStorage, changes)
+      refreshSavedCases()
+      clearLibrarySelection()
+      closeBatch()
+      const projects = changes.map(({ replacement }) => replacement.row.project || '默认项目')
+      const result = await syncSavedCaseProjectsWithBackend(localStorage, projects)
+      if (visit === libraryVisit) {
+        ElMessage.success(`已修改 ${items.length} 条用例` + (result.source === 'backend' ? '，并同步到后端' : '，已保存到本地'))
+      }
+    } finally {
+      batchSaving.value = false
+    }
   }
 
   const deleteLibraryCase = async (testCase: SavedInterfaceCase) => {
@@ -651,8 +630,6 @@ export function createCasesState(deps: CasesDeps) {
     toggleCurrentPageSelection,
     currentPageSelectionState,
     clearLibrarySelection,
-    bulkTargetCases,
-    jsonFieldAssignments,
     pagedLibraryCases,
     pagedWebLibraryCases,
     activeLibraryPageCount,
@@ -670,13 +647,13 @@ export function createCasesState(deps: CasesDeps) {
     convertWebLibraryCasesToAutomation,
     convertWebLibraryCaseToAutomation,
     exportSavedCsv,
+    exportSavedCases,
     exportDesignOriginSummary,
     openBulkEditDialog,
-    persistUpdatedLibraryCases,
-    confirmBulkEdit,
+    closeBatch,
+    batchSaving,
+    commitBatch,
     openFieldAssignmentDialog,
-    selectFieldAssignment,
-    confirmFieldAssignment,
     deleteLibraryCase,
     deleteWebLibraryCase,
     moveLibraryCase,
@@ -690,8 +667,7 @@ export function createCasesState(deps: CasesDeps) {
     openWebEdit,
     openCurlPreview,
     openAutomationGenerateDialog,
-    backupProjectData,
-    onProjectDataSelected
+    beginCaseBackup
   }
 }
 

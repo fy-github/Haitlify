@@ -1,9 +1,9 @@
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { type NavKey } from '../domain/appNavigation'
 import type { HomeSection } from '../domain/homeWorkbench'
 import { initialSidebarCollapsed, useViewportMode } from './useViewportMode'
 import { useOnlineStatus } from './useOnlineStatus'
-import { primaryAreaForNavKey, resolveNavDisplay, resolveSidebarActiveItemId, type SidebarBadges, type SidebarItem, type PrimaryArea } from './navigation/appSidebar'
+import { primaryAreaForNavKey, resolveNavDisplay, resolveSidebarActiveItemId, type SidebarBadges, type SidebarGroup, type SidebarItem, type PrimaryArea, type PrimaryAreaId } from './navigation/appSidebar'
 import { selectImportedProject, type ImportedOpenApiProject } from '../domain/openapiProjectRepository'
 import type { Ref } from 'vue'
 import type { ComputedRef } from 'vue'
@@ -13,6 +13,8 @@ import type { ApiRunMonitor } from '../domain/apiRunMonitor'
 type NavHistoryMode = 'push' | 'replace' | 'skip'
 
 interface Dependencies {
+  authenticated: boolean
+  sidebarGroups: ComputedRef<readonly SidebarGroup[]>
   importedProjects: Ref<{ id: string; title: string; sourceFile: string; version: string; operationCount: number; importedAt: string; document: { title: string; version: string; description: string; sourceFile: string; operations: { id: string; module: string; method: HttpMethod; path: string; summary: string; operationId: string; parameters: { name: string; in: "path" | "query" | "header" | "cookie"; required: boolean; type: string; description: string; }[]; requestBody?: { required: boolean; contentTypes: string[]; requiredFields: string[]; properties: Record<string, string>; example?: unknown; } | undefined; responseStatuses: string[]; expectedResponseBody?: unknown; }[]; }; }[], ImportedOpenApiProject[] | { id: string; title: string; sourceFile: string; version: string; operationCount: number; importedAt: string; document: { title: string; version: string; description: string; sourceFile: string; operations: { id: string; module: string; method: HttpMethod; path: string; summary: string; operationId: string; parameters: { name: string; in: "path" | "query" | "header" | "cookie"; required: boolean; type: string; description: string; }[]; requestBody?: { required: boolean; contentTypes: string[]; requiredFields: string[]; properties: Record<string, string>; example?: unknown; } | undefined; responseStatuses: string[]; expectedResponseBody?: unknown; }[]; }; }[]>
   activeProjectId: Ref<string, string>
   requirementAnalysisProjectName: Ref<string, string>
@@ -55,6 +57,7 @@ const compactContextVisible = ref(false)
 const compactInspectorVisible = ref(false)
 
 const assistantPanelOpen = ref(false)
+watch(helpVisible, open => { if (open) assistantPanelOpen.value = false }, { flush: 'sync' })
 
 const globalSearch = ref('')
 
@@ -192,16 +195,27 @@ const selectSidebarItem = (item: SidebarItem) => {
   if (item.navKey) deps.navigateToNav(item.navKey)
 }
 
-/** 顶部一级工作区切换:先切子视图种类,再落到该工作区默认页面。 */
+// Record committed routes, not clicks that a navigation guard might cancel.
+// The shell is created before the router, so subscribe once both are mounted.
+const areaHistory = new Map<PrimaryAreaId, SidebarItem['id']>()
+onMounted(() => {
+  watch([deps.activeNav, deps.automationKind, () => deps.authenticated], ([nav, kind, authenticated]) => {
+    if (!authenticated || nav === 'home' || nav === 'assistant') return
+    const item = resolveSidebarActiveItemId(nav, kind)
+    if (item) areaHistory.set(primaryAreaForNavKey(nav), item)
+  }, { immediate: true })
+})
+
 const selectPrimaryArea = (area: PrimaryArea) => {
-  if (area.caseDesignKind) {
-    deps.generationKind.value = area.caseDesignKind
+  const previous = areaHistory.get(area.id)
+  const target = deps.sidebarGroups.value.find(group => group.id === area.groupId)
+    ?.items.find(item => item.id === previous && item.navKey)
+  if (target) {
+    selectSidebarItem(target)
+    return
   }
-
-  if (area.automationKind) {
-    deps.automationKind.value = area.automationKind
-  }
-
+  if (area.caseDesignKind) deps.generationKind.value = area.caseDesignKind
+  if (area.automationKind) deps.automationKind.value = area.automationKind
   deps.navigateToNav(area.navKey)
 }
 
@@ -211,7 +225,10 @@ const openAssistantPage = () => {
 
 /** The docked assistant never replaces the current business workspace. */
 const openAssistantPanel = () => {
-  if (deps.activeNav.value !== 'assistant') assistantPanelOpen.value = true
+  if (deps.activeNav.value !== 'assistant') {
+    helpVisible.value = false
+    assistantPanelOpen.value = true
+  }
 }
 
 const closeAssistantPanel = () => {
@@ -220,6 +237,7 @@ const closeAssistantPanel = () => {
 
 const toggleAssistantPanel = () => {
   if (deps.activeNav.value === 'assistant') return
+  helpVisible.value = false
   assistantPanelOpen.value = !assistantPanelOpen.value
 }
 
@@ -229,6 +247,7 @@ const expandStudioNavigation = () => {
 }
 
 const reset = () => {
+  areaHistory.clear()
   globalSearch.value = ''
   helpVisible.value = false
   assistantPanelOpen.value = false

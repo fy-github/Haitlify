@@ -103,10 +103,10 @@ const homeRuns = computed<HomeRun[]>(() => {
 const homeWorkItems = computed<HomeWorkItem[]>(() => {
   const items: HomeWorkItem[] = []
   for (const testCase of deps.savedCases.value) {
-    items.push({ id: testCase.libraryId, name: testCase.row.title, project: testCase.row.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.row.module, target: { navKey: 'cases', caseId: testCase.libraryId, project: testCase.row.project || '' } })
+    items.push({ id: testCase.libraryId, name: testCase.row.title, project: testCase.row.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.row.module, unexecuted: testCase.row.executionResult === '未执行', target: { navKey: 'cases', caseId: testCase.libraryId, project: testCase.row.project || '' } })
   }
   for (const testCase of deps.savedWebCases.value) {
-    items.push({ id: testCase.libraryId, name: testCase.row.title, project: testCase.row.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.row.module, target: { navKey: 'webCases', caseId: testCase.libraryId, project: testCase.row.project || '' } })
+    items.push({ id: testCase.libraryId, name: testCase.row.title, project: testCase.row.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.row.module, unexecuted: testCase.row.executionResult === '未执行', target: { navKey: 'webCases', caseId: testCase.libraryId, project: testCase.row.project || '' } })
   }
   for (const testCase of deps.automationCases.value) {
     items.push({ id: testCase.automationLibraryId, name: testCase.name, project: testCase.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.module, target: { navKey: 'automation', automationKind: 'api', caseId: testCase.automationLibraryId, project: testCase.project || '' } })
@@ -115,7 +115,9 @@ const homeWorkItems = computed<HomeWorkItem[]>(() => {
     items.push({ id: testCase.automationLibraryId, name: testCase.name, project: testCase.project || '', kind: 'case', savedAt: testCase.savedAt, context: testCase.module, target: { navKey: 'automation', automationKind: 'web', caseId: testCase.automationLibraryId, project: testCase.project || '' } })
   }
   for (const report of deps.automationReports.value) {
-    items.push({ id: report.reportId, name: report.name, project: report.project || '', kind: 'report', savedAt: report.createdAt, context: report.environmentName, target: { navKey: 'reports', reportId: report.reportId, project: report.project || '' } })
+    items.push({ id: report.reportId, name: report.name, project: report.project || '', kind: 'report', savedAt: report.createdAt, context: report.environmentName,
+      execution: { endedAt: report.endedAt, total: report.summary.total, passed: report.summary.passed },
+      target: { navKey: 'reports', reportId: report.reportId, project: report.project || '' } })
   }
   for (const draft of deps.defects.defectDrafts.value) {
     items.push({ id: draft.defectId, name: draft.summary, project: draft.projectName || '', kind: 'defect', savedAt: draft.updatedAt || draft.createdAt, statusLabel: deps.defects.defectStatusText(draft), tone: draft.status === 'pending_jira_export' ? 'warning' : draft.status === 'created_in_jira' ? 'success' : 'neutral', context: draft.issueType, pending: draft.status === 'pending_jira_export' ? { label: '待导出 Jira', actionLabel: '处理', reason: '草稿尚未导出' } : undefined, target: { navKey: 'defects', defectId: draft.defectId, project: draft.projectName || '' } })

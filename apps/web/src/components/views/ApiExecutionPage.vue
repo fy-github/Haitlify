@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, toRefs } from 'vue'
+import '../automation/execution-controls.css'
+import { computed, ref, toRefs } from 'vue'
 import type { ApiExecutionPageModel } from '../../ui/apiExecutionPageModel'
-import { Bug, FileText, Download, Play, Settings, Trash2 } from '@lucide/vue'
+import { Bug, FileText, Download, Play, Settings, SlidersHorizontal, Trash2, LockKeyhole, ChevronRight, CircleCheck } from '@lucide/vue'
 import ApiRunMonitorView from '../../components/automation/ApiRunMonitorView.vue'
-import ResponsiveDrawer from '../../components/shell/ResponsiveDrawer.vue'
+import ExecutionPanel from '../automation/ExecutionPanel.vue'
 import ApiAutomationCaseTable from '../../components/automation/ApiAutomationCaseTable.vue'
 const props = defineProps<{ model: ApiExecutionPageModel }>()
 const { automationKind, apiRunMonitor, returnApiRunPreparation, openReportsModule, apiAutomationWorkspaceMode, filteredAutomationCases, canEdit, openEnvironmentManagement, automationConfigVisible, enterApiRunMonitor, apiAutomationRunning, apiRunConfirming, executeAllAutomationCases, apiExecutionScopeLabel, exportAutomationJson, automationCases, automationProjects, automationModules, automationFilter, switchAutomationProject, automationMethods, hasFilteredDesignOriginAutomationCases, webAutomationRunning, transferFilteredDesignAutomationResultsToDefects, failedDesignOriginSummary, designOriginFailureExpanded, exportDesignOriginSummary, activeAutomationRunSummary, deleteAutomationByScope, automationSelection, automationResultMap, defectDraftByReportCaseId, defectStatusLabel, defectStatusTagType, openAutomationCurlPreview, openAutomationLog, transferAutomationResultToDefect, deleteAutomationCase, executionEnvironmentLibrary, selectExecutionEnvironment, openEnvironmentEditor, responseBodyMatchThreshold, automationRunMode, apiRunCountValue, apiRunCountMin, stepApiRunCount, apiRunCountInput, onApiRunCountInput, commitApiRunCount, apiRunCountError } = toRefs(props.model)
@@ -15,6 +16,12 @@ defineExpose({
   preparationScroll: () => apiPreparationElement.value?.querySelector<HTMLElement>('.el-scrollbar__wrap'),
   focusMonitorEntry: () => apiMonitorEntry.value?.focus({ preventScroll: true })
 })
+const resetInvalidCount = () => {
+  if (apiRunCountError.value) commitApiRunCount.value(String(apiRunCountValue.value))
+}
+const countLabel = computed(() => automationRunMode.value === 'concurrent' ? '并发数' : '循环次数')
+const activeAddress = computed(() => executionEnvironmentLibrary.value.environments
+  .find(env => env.id === executionEnvironmentLibrary.value.activeEnvironmentId)?.baseUrl)
 </script>
 
 <template>
@@ -30,13 +37,13 @@ defineExpose({
         <header v-if="automationKind === 'api'" v-show="apiAutomationWorkspaceMode === 'prepare'" class="topbar automation-topbar">
           <div class="automation-topbar__title">
             <h1>API 自动化</h1>
-            <p class="automation-topbar__subtitle">
-              当前筛选 {{ filteredAutomationCases.length }} 条用例；运行环境与参数在「运行配置」中维护。
+            <p v-if="automationSelection.length" class="automation-topbar__subtitle">
+              已勾选 {{ automationSelection.length }} 条用例
             </p>
           </div>
           <div class="toolbar">
             <el-button :disabled="!canEdit" @click="openEnvironmentManagement('api')">
-              <Settings :size="14" />
+              <SlidersHorizontal :size="14" />
               环境配置
             </el-button>
             <el-button @click="automationConfigVisible = true">
@@ -86,22 +93,18 @@ defineExpose({
 
             <div class="case-panel automation-panel">
               <div class="panel-head stacked automation-panel-head">
-                <div class="automation-panel-title-row">
-                  <strong>接口自动化用例</strong>
-                  <span>当前 {{ filteredAutomationCases.length }} 条</span>
-                </div>
                 <div class="automation-control-row">
                   <div class="case-filters compact-toolbar automation-filter-row" data-kind="api">
                     <div class="filter-fields">
-                      <el-select v-model="automationFilter.project" placeholder="项目" @change="switchAutomationProject">
+                      <el-select popper-class="execution-options" v-model="automationFilter.project" placeholder="项目" @change="switchAutomationProject">
                         <el-option label="全部项目" value="ALL" />
                         <el-option v-for="project in automationProjects" :key="project.value" :label="project.value" :value="project.value" />
                       </el-select>
-                      <el-select v-model="automationFilter.module" placeholder="模块">
+                      <el-select popper-class="execution-options" v-model="automationFilter.module" placeholder="模块">
                         <el-option label="全部模块" value="ALL" />
                         <el-option v-for="module in automationModules" :key="module.value" :label="module.value" :value="module.value" />
                       </el-select>
-                      <el-select v-model="automationFilter.method" placeholder="方法">
+                      <el-select popper-class="execution-options" v-model="automationFilter.method" placeholder="方法">
                         <el-option label="全部方法" value="ALL" />
                         <el-option v-for="method in automationMethods" :key="method" :label="method" :value="method" />
                       </el-select>
@@ -154,7 +157,7 @@ defineExpose({
                     </div>
                     </div>
                     <div v-if="automationKind === 'api'" class="action-cluster action-cluster-danger">
-                      <div class="summary-tags summary-tags-inline">
+                      <div v-if="activeAutomationRunSummary.total" class="summary-tags summary-tags-inline">
                         <el-tag type="info">总数 {{ activeAutomationRunSummary.total }}</el-tag>
                         <el-tag type="success">通过 {{ activeAutomationRunSummary.passed }}</el-tag>
                         <el-tag type="danger">失败 {{ activeAutomationRunSummary.failed }}</el-tag>
@@ -184,54 +187,29 @@ defineExpose({
             />
           </div>
         </section>
-        <ResponsiveDrawer
-          v-model="automationConfigVisible"
-          class="studio-responsive-drawer automation-config-drawer"
-          title="API 运行配置"
-          description="配置修改后立即生效，关闭抽屉即可返回列表。"
-          size="min(92vw, 920px)"
-        >
-          <div class="automation-config-drawer__content">
-            <div class="automation-config-drawer__grid">
-              <div class="execution-control-group execution-control-group-env">
-                <span>运行环境</span>
-                <div class="execution-control-row">
-                  <el-select
-                    :model-value="executionEnvironmentLibrary.activeEnvironmentId"
-                    class="environment-select"
-                    @change="(value: string) => selectExecutionEnvironment(value, 'api')"
-                  >
-                    <el-option
-                      v-for="environment in executionEnvironmentLibrary.environments"
-                      :key="environment.id"
-                      :label="environment.name"
-                      :value="environment.id"
-                    />
-                  </el-select>
-                  <el-button @click="openEnvironmentEditor(undefined, 'api')">
-                    <Settings :size="16" />
-                    环境配置
-                  </el-button>
-                </div>
+        <el-drawer v-model="automationConfigVisible" class="automation-config-drawer xp-drawer" :with-header="false"
+          size="min(524px, 100vw)" title="API 运行配置" append-to-body @close="resetInvalidCount">
+          <ExecutionPanel title="API 运行配置" :icon="SlidersHorizontal" @close="automationConfigVisible = false">
+            <section class="xp-group">
+              <div class="xp-between">
+                <h3>运行环境</h3>
+                <button type="button" class="xp-link" @click="openEnvironmentEditor(undefined, 'api')">
+                  环境配置 <ChevronRight :size="15" />
+                </button>
               </div>
-              <div class="automation-run-summary execution-summary-block">
-                <div class="execution-summary-threshold">
-                  <div class="execution-summary-threshold-head">
-                    <span class="threshold-label">返回体一致度</span>
-                    <el-tag class="threshold-value-tag" type="info">{{ responseBodyMatchThreshold }}%</el-tag>
-                  </div>
-                  <div class="execution-summary-threshold-body">
-                    <el-slider
-                      v-model="responseBodyMatchThreshold"
-                      class="threshold-slider"
-                      :min="0"
-                      :max="100"
-                      :step="5"
-                      :format-tooltip="(value: number) => `${value}%`"
-                    />
-                  </div>
-                </div>
-              </div>
+              <el-select
+                :model-value="executionEnvironmentLibrary.activeEnvironmentId"
+                aria-label="API 运行环境"
+                popper-class="execution-options"
+                @change="(value: string) => selectExecutionEnvironment(value, 'api')"
+              >
+                <el-option v-for="environment in executionEnvironmentLibrary.environments"
+                  :key="environment.id" :label="environment.name" :value="environment.id" />
+              </el-select>
+              <div class="xp-address"><LockKeyhole :size="13" aria-label="只读" />{{ activeAddress || '未配置环境地址' }}</div>
+            </section>
+            <section class="xp-group">
+              <h3>执行参数</h3>
               <div class="execution-control-group execution-control-group-mode">
                 <span>执行方式</span>
                 <div class="execution-control-row">
@@ -246,13 +224,13 @@ defineExpose({
                 </div>
               </div>
               <div class="execution-control-group execution-control-group-count">
-                <span>{{ automationRunMode === 'concurrent' ? '并发数' : '循环次数' }}</span>
+                <span>{{ countLabel }}</span>
                 <div class="execution-control-row">
                   <div class="api-run-count-stepper" data-testid="api-run-count-stepper">
                     <button
                       type="button"
                       class="api-run-count-stepper__button"
-                      aria-label="减少"
+                      :aria-label="`减少${countLabel}`"
                       :disabled="apiRunCountValue <= apiRunCountMin"
                       @click="stepApiRunCount(-1)"
                     >−</button>
@@ -261,7 +239,9 @@ defineExpose({
                       class="api-run-count-stepper__input"
                       type="text"
                       inputmode="numeric"
-                      aria-label="循环次数"
+                      :aria-label="countLabel"
+                      :aria-invalid="!!apiRunCountError"
+                      :aria-describedby="apiRunCountError ? 'api-count-error' : undefined"
                       data-testid="api-run-count-input"
                       @input="onApiRunCountInput"
                       @blur="commitApiRunCount()"
@@ -269,23 +249,39 @@ defineExpose({
                     <button
                       type="button"
                       class="api-run-count-stepper__button"
-                      aria-label="增加"
+                      :aria-label="`增加${countLabel}`"
                       @click="stepApiRunCount(1)"
                     >+</button>
                   </div>
-                  <small v-if="apiRunCountError" class="api-run-count-error" role="alert">{{ apiRunCountError }}</small>
+                  <small v-if="apiRunCountError" id="api-count-error" class="api-run-count-error" role="alert">{{ countLabel }}必须是正整数</small>
                 </div>
               </div>
-            </div>
-          </div>
-        </ResponsiveDrawer>
+            </section>
+            <section class="xp-group">
+              <div class="xp-between">
+                <h3>返回体一致度</h3>
+                <output>{{ responseBodyMatchThreshold }}%</output>
+              </div>
+              <div class="xp-range">
+                <span>0%</span>
+                <el-slider v-model="responseBodyMatchThreshold" :min="0" :max="100" :step="5"
+                  aria-label="返回体一致度" :format-tooltip="(value: number) => `${value}%`" />
+                <span>100%</span>
+              </div>
+            </section>
+            <template #footer>
+              <span class="xp-hint"><CircleCheck :size="15" />{{ apiRunCountError ? '保留上次有效值' : '修改后立即生效' }}</span>
+              <button type="button" class="xp-button primary" @click="automationConfigVisible = false">完成</button>
+            </template>
+          </ExecutionPanel>
+        </el-drawer>
 
 </template>
 
 <style scoped>
 /* 执行模块统一页头：与 Web / 环境配置共享同一标题、副标题、留白与控件语言（仅本页作用域） */
 :global(.workbench__pane--api:has(> .automation-topbar)) {
-  background: var(--surface-page, #f2f7f5);
+  background: #f7f8fa;
 }
 
 .automation-topbar {
@@ -293,7 +289,7 @@ defineExpose({
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 20px 24px 14px;
+  padding: 16px 24px 12px;
   border-bottom: 0;
   background: transparent;
 }
@@ -340,10 +336,16 @@ defineExpose({
   margin-left: 0;
 }
 
+.automation-topbar .toolbar :deep(.el-button > span) { gap: 5px; }
+@media (min-width: 901px) {
+  .automation-topbar .toolbar .el-button:not(.is-link):not(.is-text) { font-size: 13px; }
+  .automation-topbar .toolbar .el-button--primary { order: 1; }
+}
+
 /* 工作区：去掉旧浅绿渐变叠层，统一浅色画布 + 24px 留白 */
 .automation-workspace {
-  padding: 0 24px 24px;
-  gap: 14px;
+  padding: 0 24px 16px;
+  gap: 12px;
   background: transparent;
 }
 
@@ -355,13 +357,13 @@ defineExpose({
   border: 1px solid #e2eeea;
   border-radius: 12px;
   background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  box-shadow: none;
 }
 
 .automation-metrics .metric-card {
   min-height: 0;
-  gap: 3px;
-  padding: 12px 16px;
+  gap: 2px;
+  padding: 10px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -373,14 +375,15 @@ defineExpose({
 }
 
 .automation-metrics .metric-card span {
-  color: #6c7480;
-  font-size: 11px;
+  color: #54636a;
+  font-size: 13px;
   line-height: 1.4;
 }
 
 .automation-metrics .metric-card strong {
-  color: #222936;
-  font-size: 18px;
+  color: #1c3434;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -389,26 +392,14 @@ defineExpose({
   border: 1px solid #e2eeea;
   border-radius: 12px;
   background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+  box-shadow: none;
 }
 
 .automation-panel .automation-panel-head {
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 10px 14px;
   background: #fff;
   border-bottom: 1px solid #eef3f1;
-}
-
-.automation-panel-title-row strong {
-  color: #222936;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.automation-panel-title-row > span {
-  color: #8a9890;
-  font-size: 11px;
 }
 
 .automation-panel .automation-control-row {
@@ -430,12 +421,12 @@ defineExpose({
 
 .automation-panel .automation-filter-row .filter-fields :deep(.el-select__wrapper.is-focused),
 .automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--brand-primary) inset, 0 0 0 3px var(--brand-primary-focus);
+  box-shadow: 0 0 0 1px #559b88 inset;
 }
 
 .automation-panel .automation-filter-row .filter-fields :deep(.el-select__selected-item),
 .automation-panel .automation-filter-row .filter-fields :deep(.el-input__inner) {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.2;
 }
 
@@ -527,7 +518,7 @@ defineExpose({
   }
 
   .automation-panel .automation-panel-head {
-    padding: 12px 14px;
+    padding: 10px 12px;
   }
 }
 
@@ -560,6 +551,12 @@ defineExpose({
     justify-content: flex-start;
   }
 
+  .automation-topbar .toolbar .el-button:not(.is-link):not(.is-text) {
+    min-height: 38px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+
   .automation-topbar .toolbar .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
     order: 3;
     flex: 1 1 100%;
@@ -569,6 +566,24 @@ defineExpose({
   .automation-panel .automation-filter-row .filter-fields :deep(.el-input__wrapper) {
     min-height: 38px;
   }
-}
 
+  .automation-panel .automation-control-row { flex-direction: column; gap: 6px; align-items: stretch; }
+  .automation-panel .automation-control-row .automation-filter-row { flex: none; width: 100%; min-width: 0; }
+  .automation-panel .automation-control-row .automation-panel-actions { flex: none; }
+  .automation-panel .automation-control-row .automation-panel-actions .action-cluster-danger { margin-left: auto; }
+}
+@media (min-width: 375px) and (max-width: 640px) {
+  .automation-topbar .toolbar .el-button:not(.el-button--primary) {
+    flex: 1 0 calc(25% - 6px);
+    min-width: 0;
+  }
+  .automation-topbar .toolbar .api-preparation-monitor-entry { order: 2; flex-basis: 100%; }
+  .automation-panel .automation-control-row .automation-filter-row .filter-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .automation-panel .filter-fields :deep(.el-input) { grid-column: 1 / -1; }
+  .automation-panel .filter-fields :deep(.el-select__wrapper) { padding-inline: 7px; min-height: 38px; }
+  .automation-panel .filter-fields :deep(.el-select__selected-item) { font-size: 12px; }
+}
 </style>

@@ -16,8 +16,8 @@ declare const process: { cwd: () => string }
 
 const designSource = (() => {
   const candidates = [
-    `${process.cwd()}/src/components/automation/web-execution-design.css`,
-    `${process.cwd()}/apps/web/src/components/automation/web-execution-design.css`
+    `${process.cwd()}/src/components/automation/execution-panel.css`,
+    `${process.cwd()}/apps/web/src/components/automation/execution-panel.css`
   ]
   for (const candidate of candidates) {
     try {
@@ -26,7 +26,7 @@ const designSource = (() => {
       // try the next candidate
     }
   }
-  throw new Error(`web-execution-design.css not found from ${process.cwd()}`)
+  throw new Error(`execution-panel.css not found from ${process.cwd()}`)
 })()
 
 const designRule = (selector: string): string => {
@@ -163,6 +163,7 @@ const stub = (name: string, eventMap: Record<string, unknown[]>) => defineCompon
   },
   template: `
     <section ref="root" :data-testid="name">
+      <slot name="suite" />
       <span data-testid="stub-props">{{ props.project }} {{ props.module }} {{ props.message }} {{ props.compact }}</span>
       <button ref="entry" type="button" :data-testid="\`\${name}-focus\`">focus</button>
       <div ref="scroll" class="web-automation-case-table__scroll" :data-testid="\`\${name}-scroll\`"></div>
@@ -274,7 +275,7 @@ describe('WebAutomationWorkspace', () => {
   it('keeps the runtime parameters out of the inline workbench and inside the drawer only', () => {
     const wrapper = mountWorkspace()
 
-    // 定稿：准备页不再有内联运行参数条，参数只在 740px 右侧抽屉里。
+    // 定稿：准备页不再有内联运行参数条，参数只在 524px 右侧抽屉里。
     expect(wrapper.find('[data-testid="web-automation-workspace"] > [data-testid="WebRunPreparationBar"]').exists()).toBe(false)
     expect(wrapper.find('.web-automation-workspace__grid [data-testid="WebRunPreparationBar"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="execute-web-automation"]').exists()).toBe(false)
@@ -318,7 +319,7 @@ describe('WebAutomationWorkspace', () => {
   })
 
   it('caps the desktop drawer and confirmation dimensions only at the viewport boundary', () => {
-    expect(workspaceSource).toContain('size="min(740px, calc(100vw - 48px))"')
+    expect(workspaceSource).toContain('size="min(524px, 100vw)"')
     expect(workspaceSource).toContain('width="min(520px, calc(100vw - 24px))"')
   })
 
@@ -424,7 +425,7 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
   const mountReal = (overrides: Partial<WorkspaceProps> = {}) =>
     mountWorkspace(overrides, { withElementPlus: true, attachTo: document.body })
 
-  it('opens the measured 740px right drawer with the parameter form and login/session entries', async () => {
+  it('opens the measured 524px right drawer with the parameter form and login/session entries', async () => {
     const wrapper = mountReal()
 
     // 定稿：Session 只在运行配置内，页面不再有顶层 Session 入口。
@@ -435,7 +436,8 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
 
     const drawer = wrapper.get('[data-testid="web-runtime-drawer"]')
     expect(drawer.text()).toContain('Web 运行配置')
-    expect(drawer.text()).toContain('环境、浏览器与登录 / Session 统一管理。')
+    expect(drawer.findAll('[aria-label="只读"]')).toHaveLength(2)
+    expect(drawer.text()).toContain('应用后仅对后续执行生效')
     expect(drawer.find('[aria-label="Web 执行环境"]').exists()).toBe(true)
     expect(drawer.find('[aria-label="浏览器选择"]').exists()).toBe(true)
     expect(drawer.find('[data-testid="loop-input"]').exists()).toBe(true)
@@ -445,10 +447,10 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
     // 执行方式当前由平台固定为顺序执行，只做只读说明，不伪造可选能力。
     expect(drawer.text()).toContain('顺序')
 
-    expect(designRule('.web-ed-drawer.el-drawer')).toMatch(/width:\s*740px/)
-    expect(designRule('.web-ed-drawer.el-drawer')).toMatch(/max-width:\s*calc\(100vw - 48px\)/)
-    expect(designRule('.web-ed-drawer.el-drawer')).toMatch(/border-radius:\s*24px 0 0 24px/)
-    expect(designRule('.web-ed-drawer__title')).toMatch(/font-size:\s*19px/)
+    expect(designRule('.el-drawer.xp-drawer')).toContain('max-width: 100vw')
+    expect(designRule('.el-drawer.xp-drawer')).toContain('border-radius: 20px 0 0 20px')
+    expect(designRule('.xp-shell .xp-heading h2')).toContain('font-size: 18px')
+    expect(drawer.get('[data-testid="apply-web-runtime-config"]').attributes('disabled')).toBeDefined()
   })
 
   it('applies staged runtime changes once and closes the drawer', async () => {
@@ -491,7 +493,8 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
     await settle()
 
     expect(wrapper.emitted('updateLoopCount')).toBeUndefined()
-    expect(wrapper.get('[data-testid="web-runtime-error"]').text()).toContain('循环次数需为 1–20 的整数')
+    expect(wrapper.get('[data-testid="apply-web-runtime-config"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="loop-error"]').text()).toContain('循环次数需为 1–20 的整数')
     expect(wrapper.find('[data-testid="web-runtime-drawer"]').exists()).toBe(true)
   })
 
@@ -512,7 +515,7 @@ describe('WebAutomationWorkspace runtime configuration drawer', () => {
       expect((wrapper.get('[data-testid="loop-input"]').element as HTMLInputElement).value).toBe('2')
       expect(wrapper.get('[data-testid="loop-input"]').attributes('aria-invalid')).toBe('false')
       expect(wrapper.find('[data-testid="loop-error"]').exists()).toBe(false)
-      expect(wrapper.find('[data-testid="web-runtime-error"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="apply-web-runtime-config"]').attributes('disabled')).toBeDefined()
       expect(wrapper.emitted('updateLoopCount')).toBeUndefined()
       await wrapper.get('[data-testid="apply-web-runtime-config"]').trigger('click')
       await settle()

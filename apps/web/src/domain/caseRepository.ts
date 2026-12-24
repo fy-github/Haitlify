@@ -205,7 +205,7 @@ const normalizeWebAutomationRunOrder = (cases: SavedWebAutomationCase[]): SavedW
 const projectNameForCase = (testCase: SavedInterfaceCase): string =>
   testCase.row.project || '默认项目'
 
-const writeCases = (storage: Storage, cases: SavedInterfaceCase[]) => {
+const writeCases = (storage: Pick<Storage, 'setItem'>, cases: SavedInterfaceCase[]) => {
   storage.setItem(CASE_LIBRARY_STORAGE_KEY, JSON.stringify(cases))
 }
 
@@ -235,4 +235,33 @@ const isSavedWebAutomationCase = (value: unknown): value is SavedWebAutomationCa
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
   return typeof record.libraryId === 'string' && typeof record.savedAt === 'string'
+}
+
+/** Commit only the reviewed records. Check the complete set before the single storage write. */
+export function replaceReviewedCases(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  changes: readonly { original: SavedInterfaceCase; replacement: SavedInterfaceCase }[]
+) {
+  if (!changes.length) return
+  let stored: unknown
+  try { stored = JSON.parse(storage.getItem(CASE_LIBRARY_STORAGE_KEY) ?? '[]') }
+  catch { throw new Error('用例库读取失败，未修改任何记录') }
+  if (!Array.isArray(stored) || !stored.every(isSavedInterfaceCase)) throw new Error('用例库读取失败，未修改任何记录')
+  if (new Set(stored.map(item => item.libraryId)).size !== stored.length) throw new Error('用例库中存在重复标识，请先核对')
+  const pending = new Map(changes.map(change => [change.original.libraryId, change]))
+  if (pending.size !== changes.length) throw new Error('修改范围内存在重复用例')
+  const savedAt = new Date().toISOString()
+  const next = stored.map(item => {
+    const change = pending.get(item.libraryId)
+    if (!change) return item
+    if (JSON.stringify(item) !== JSON.stringify(change.original)) throw new Error('用例已变化，请重新加载后核对')
+    pending.delete(item.libraryId)
+    const updated = change.replacement
+    const libraryId = buildLibraryId(item) === buildLibraryId(updated) ? item.libraryId : buildLibraryId(updated)
+    return { ...updated, libraryId, savedAt }
+  })
+  if (pending.size) throw new Error('部分用例已移除，请重新加载后核对')
+  const ids = new Set(next.map(item => item.libraryId))
+  if (ids.size !== next.length) throw new Error('修改后用例标识冲突，请检查请求路径和用例类型')
+  writeCases(storage, next)
 }

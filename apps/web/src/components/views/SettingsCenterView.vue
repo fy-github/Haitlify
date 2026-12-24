@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './settings-center.css'
 import { computed } from 'vue'
 import type { NavKey } from '../../domain/appNavigation'
 import type { JiraConfig } from '../../domain/jiraConfigRepository'
@@ -53,7 +54,7 @@ const templateSection = computed<'fields' | 'types'>(() => props.activeNav === '
 </script>
 
 <template>
-  <section class="workbench" aria-label="设置中心工作台">
+  <section class="workbench prefs-root" aria-label="设置中心工作台">
     <div class="workbench__content">
       <!-- 设计稿 .content padding 26/24/18:页头与白色面板共用同一内边距,面板不贴边 -->
       <div v-if="activeNav === 'settings' || activeNav === 'caseTypes'" class="workbench__pane settings-pane">

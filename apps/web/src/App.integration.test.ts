@@ -152,6 +152,31 @@ describe('App.vue integration', () => {
     }
   })
 
+  it('returns to the last visible child of each area without changing the default first visit', async () => {
+    vi.resetModules()
+    localStorage.clear()
+    sessionStorage.clear()
+    window.history.replaceState({}, '', '/cases/web')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => backendResponse(url)))
+    const { default: App } = await import('./App.vue')
+    const wrapper = mount(App as never, { global: { plugins: [ElementPlus] } })
+    const primary = (label: string) => wrapper.get(`.studio-primary-capsule button[aria-label="${label}"]`).trigger('click')
+    try {
+      await vi.waitFor(() => expect(wrapper.find('.cases-head h1').exists()).toBe(true))
+      await primary('测试执行')
+      expect(window.location.pathname).toBe('/automation/api')
+      await wrapper.get('.studio-sidebar__groups button[aria-label="Web 自动化"]').trigger('click')
+      await primary('用例库')
+      expect(window.location.pathname).toBe('/cases/web')
+      await primary('测试执行')
+      expect(window.location.pathname).toBe('/automation/web')
+      expect(wrapper.get('.studio-primary-capsule [aria-current="page"]').text()).toBe('测试执行')
+    } finally {
+      wrapper.unmount()
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('opens the Web case library directly and navigates between the two sidebar pages', async () => {
     vi.resetModules()
     localStorage.clear()
@@ -193,7 +218,7 @@ describe('App.vue integration', () => {
     const { default: App } = await import('./App.vue')
     const wrapper = mount(App as never, { global: { plugins: [ElementPlus] } })
     await vi.waitFor(() => {
-      expect(wrapper.find('h1').text()).toContain('Haitlify AI 测试平台')
+      expect(wrapper.find('h1').text()).toContain('欢迎回来')
     })
   })
 

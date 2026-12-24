@@ -12,10 +12,16 @@ const source = (name: string): string => {
 describe('non-runtime drawer/footer archived button variants', () => {
   it('case columns has a dedicated footer surface, not the table-tool button family', () => {
     const cases = source('components/views/CasesView.vue')
-    expect(cases).toContain('class="case-columns-dialog"')
-    expect(cases).toContain('class="drawer-actions case-columns-actions"')
-    expect(cases).toContain('class="drawer-actions case-bulk-actions"')
-    expect(cases).toContain('class="drawer-actions case-assignment-actions"')
+    expect(cases).toContain('<CaseColumnsDialog')
+    const columns = source('components/cases/CaseColumnsDialog.vue')
+    expect(columns).toContain('class="case-columns-dialog"')
+    expect(columns).toContain('class="bar"')
+    for (const action of ['restore', 'cancel', 'apply']) expect(columns).toContain(`data-action="${action}"`)
+    expect(cases).toContain('<CaseBatchDialog')
+    const batch = source('components/cases/CaseBatchDialog.vue')
+    expect(batch).toContain('class="bar"')
+    expect(batch).toContain('class="primary"')
+    expect(batch).toContain('background: #54d9b5')
   })
 
   it('small footer tokens include the quiet restore variant, rather than repainting every primary', () => {

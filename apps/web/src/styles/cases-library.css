@@ -1,7 +1,7 @@
 /*
  * 用例库(按设计稿 .library-workspace / .directory / .list-panel / .case-table / .pagination 结构重建)
  * 左侧 196px 项目目录树 + 右侧列表面板;顶栏卡头 17×20,筛选条 0 20 15,
- * 选择条 #edf6f1,表头 40px、行 52px,操作列 sticky 右贴。
+ * 选择条 #edf6f1,表头 40px、行 48px,操作列 sticky 右贴。
  */
 
 .workspace.is-workbench:has(> .cases-head) {
@@ -42,13 +42,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 6px 15px;
+  padding: 0 6px 20px;
 }
 
 .cv-dir-head h2 {
   margin: 0;
   color: #5d6670;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -65,13 +65,6 @@
   cursor: pointer;
 }
 
-.cv-dir-note {
-  padding: 0 6px 12px;
-  color: #7b858e;
-  font-size: 10px;
-  line-height: 1.8;
-}
-
 .cv-tree-row {
   display: flex;
   align-items: center;
@@ -85,7 +78,7 @@
   background: transparent;
   border: 0;
   border-radius: 9px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
   cursor: pointer;
 }
@@ -95,8 +88,8 @@
 }
 
 .cv-tree-row.active {
-  color: #2f6350;
-  background: #e6f2ec;
+  color: #0a664f;
+  background: #d9f5eb;
 }
 
 .cv-tree-name {
@@ -234,10 +227,15 @@
   border: 1px solid #e8ebee;
   border-radius: 20px;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.cv-list-tools > .cv-btn:not(.cv-columns-btn):not(:hover) {
+  border-color: transparent;
+  background: transparent;
 }
 
 .cv-btn:hover {
@@ -303,7 +301,7 @@
   border: 0;
   outline: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .cv-chip {
@@ -323,7 +321,7 @@
   background: #f8f9fb;
   border-radius: 18px;
   box-shadow: 0 0 0 1px #e5e9ed inset;
-  font-size: 11px;
+  font-size: 13px;
   color: #626d78;
 }
 
@@ -334,7 +332,7 @@
   background: transparent;
   border: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -401,35 +399,66 @@
   font-size: 11px;
 }
 
+/* The default interface columns fit a 1440px desktop. Extra columns still
+   expand the table within the scrollport. Web keeps its wider layout. */
+.cv-interface-table {
+  --case-title-width: 226px;
+  min-width: 100%;
+}
+
+@media (min-width: 901px) and (max-width: 1439px) {
+  .cv-workspace:has(.cv-interface-table) {
+    grid-template-columns: 168px minmax(0, 1fr);
+    margin-inline: 16px;
+  }
+
+  .cv-interface-table { --case-title-width: 198px; }
+}
+.cv-table td:nth-last-child(2) { font-size: 12px; }
+.cv-priority { font-variant-numeric: tabular-nums; }
+.cv-priority[data-value="P0"] { --priority-dot: #d5604e; }
+.cv-priority[data-value="P1"] { --priority-dot: #dc932c; }
+.cv-priority[data-value="P2"] { --priority-dot: #8ca4b6; }
+.cv-priority::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 2px 0;
+  border-radius: 50%;
+  background: var(--priority-dot, #b8c1c9);
+}
+.cv-priority:empty::before { display: none; }
+.cv-result[data-value="通过"] { color: #11765b; }
+.cv-result[data-value="失败"] { color: #b3392d; }
+.cv-table tbody tr:hover td { background: #effaf6; }
+
 .cv-table th {
   position: sticky;
   top: 0;
   z-index: 2;
   height: 40px;
-  padding: 10px 12px;
-  color: #6d7782;
+  padding: 8px 7px;
+  color: #526171;
   text-align: left;
   background: #f8f9fb;
   border-bottom: 1px solid #e8ecf0;
-  font-weight: 400;
-  font-size: 10px;
+  font-weight: 500;
+  font-size: 12px;
   white-space: nowrap;
 }
 
 .cv-table td {
-  height: 52px;
-  padding: 10px 12px;
-  color: #55616d;
+  height: 48px;
+  padding: 6px 7px;
+  color: #455363;
   text-align: left;
+  font-size: 13px;
   vertical-align: middle;
   border-bottom: 1px solid #eef0f3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.cv-table tbody tr:hover td {
-  background: #f8fbf9;
 }
 
 .cv-table tbody tr.is-selected td {
@@ -455,11 +484,11 @@
   position: sticky;
   left: 40px;
   z-index: 1;
-  width: 110px;
+  width: 92px;
   background: #fff;
-  color: #7b8590 !important;
+  color: #637487 !important;
   font-family: ui-monospace, "SFMono-Regular", monospace;
-  font-size: 10px !important;
+  font-size: 12px !important;
 }
 
 .cv-table th.cv-id-col {
@@ -474,14 +503,14 @@
   min-height: 28px;
   padding: 0;
   overflow: hidden;
-  color: #35413e;
+  color: #162f32;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
   background: transparent;
   border: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -508,17 +537,17 @@
 .cv-row-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .cv-row-action {
   min-height: 30px;
-  padding: 5px;
-  color: #5e6d68;
+  padding: 4px;
+  color: #136959;
   background: transparent;
   border: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -527,7 +556,7 @@
 }
 
 .cv-row-action.is-danger {
-  color: #b38b7d;
+  color: #9e5554;
 }
 
 .cv-row-icon {
@@ -594,55 +623,17 @@
   font-weight: 500;
 }
 
-/* 显示列偏好(按个人 × 类别) */
-.cv-columns-dialog {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 16px;
-  max-height: 420px;
-  overflow: auto;
-  padding-right: 4px;
-}
-
-.cv-columns-note {
-  grid-column: 1 / -1;
-  margin: 0 0 6px;
-  color: #7b858e;
-  font-size: 10px;
-  line-height: 1.7;
-}
-
-.cv-columns-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  color: #4b5862;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.cv-columns-row small {
-  color: #8d9aa3;
-  font-size: 9px;
-}
-
-.cv-columns-row input:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
 /* 底部说明 */
 .cv-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex: none;
   flex-wrap: wrap;
   padding: 0 20px 14px;
   color: #7b858f;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .cv-foot button {
@@ -708,10 +699,6 @@
     padding-bottom: 4px;
   }
 
-  .cv-dir-note {
-    display: none;
-  }
-
   .cv-tree-row {
     min-height: 34px;
     padding: 5px 9px;
@@ -728,6 +715,24 @@
 }
 
 @media (max-width: 640px) {
+  .workspace .settings-page-head.cases-head .toolbar {
+    display: grid;
+    grid-template-columns: auto auto auto auto;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .workspace .settings-page-head.cases-head .toolbar .el-button:not(.is-link):not(.is-text),
+  .workspace .settings-page-head.cases-head .toolbar .cases-upload {
+    margin: 0;
+    min-width: 0;
+    padding-inline: 5px;
+    font-size: 12px;
+    justify-content: center;
+  }
+
+  .cv-list-tools { gap: 2px; }
+
   .cv-list-top {
     padding: 9px 10px 5px;
     gap: 6px;
@@ -759,33 +764,46 @@
 
   .cv-list-tools .cv-btn {
     min-height: 36px;
-    padding: 5px 8px;
-    font-size: 10px;
+    padding: 5px;
+    gap: 3px;
+    font-size: 11px;
   }
 
   .cv-filter-strip {
-    padding: 0 10px 7px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
-    flex-wrap: wrap;
+    padding: 0 10px 7px;
+  }
+
+  .cv-filter-strip .cv-chip {
+    min-width: 0;
+    width: 100%;
   }
 
   .cv-search {
-    flex-basis: 100%;
+    grid-column: 1 / -1;
+    margin-right: 44px;
+    grid-row: 1;
     min-height: 36px;
     padding: 6px 9px;
   }
 
   .cv-search input {
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .cv-chip .el-select__wrapper {
     min-height: 36px;
-    font-size: 10px;
+    padding-inline: 7px;
+    font-size: 12px;
   }
 
   .cv-filter-reset {
-    font-size: 10px;
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+    font-size: 12px;
   }
 
   .cv-table td {
@@ -818,14 +836,10 @@
 
   .cv-foot {
     padding: 0 10px 10px;
-    font-size: 9px;
+    font-size: 12px;
   }
 
-  .cv-foot > span {
-    display: none;
-  }
 }
-
 
 /* ---------- 页头(原 settings-library 迁移) ---------- */
 .workbench__pane:has(> .cases-head) {
@@ -848,12 +862,12 @@
   line-height: 1.4;
 }
 
-.cases-head p {
-  margin: 6px 0 0;
-  max-width: 660px;
-  color: #767b85;
-  font-size: 11px;
-  line-height: 1.8;
+.cases-head .toolbar .el-button > span { gap: 5px; }
+@media (min-width: 901px) {
+  .workspace .settings-page-head.cases-head .toolbar .el-button:not(.is-link):not(.is-text),
+  .cases-head .cases-upload {
+    font-size: 13px;
+  }
 }
 
 .cases-head .toolbar {
@@ -868,7 +882,7 @@
 .cases-upload {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 34px;
   padding: 8px 14px;
   color: #3f5a50;
@@ -883,3 +897,6 @@
   cursor: pointer;
 }
 
+@media (max-width: 359px) {
+  .workspace .settings-page-head.cases-head .toolbar { grid-template-columns: 1fr 1fr; }
+}

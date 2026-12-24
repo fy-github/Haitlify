@@ -81,12 +81,13 @@ const webAutomationWorkspacePreparation = computed(() => ({
     value: environment.id,
     label: environment.name,
     // 抽屉里的「环境地址」必须能跟着草稿所选环境走，所以选项自带地址。
-    baseUrl: environment.baseUrl
+    baseUrl: environment.baseUrl,
+    loginReadyLabel: webLoginLabel(environment)
   })),
   browser: deps.runnableWebRuntime.value?.browser || 'follow-case',
   browsers: webEnvironmentBrowserOptions.value,
   loopCount: deps.webAutomationLoopCount.value,
-  loginReadyLabel: resolveWebLoginReadiness(deps.activeWebExecutionEnvironment.value).enabled ? '自动登录已启用' : '无需自动登录',
+  loginReadyLabel: webLoginLabel(deps.activeWebExecutionEnvironment.value),
   actionLabel: deps.effectiveWebAutomationScope.value.actionLabel,
   canExecute: webAutomationPreflight.value.canExecute && !deps.webAutomationRunning.value,
   blockingReason: webRunStatusMessage.value || webAutomationPreflight.value.blockingReason
@@ -160,6 +161,12 @@ const webRunConnectionLabel = computed(() => ({
   interrupted: '连接中断'
 }[deps.webRunConnectionState.value]))
 
+
+const webLoginLabel = (environment?: SavedExecutionEnvironment) => {
+  const login = resolveWebLoginReadiness(environment)
+  if (!login.enabled) return '无需自动登录'
+  return login.valid ? '自动登录已启用' : '自动登录配置不完整'
+}
 
 const resolveWebLoginReadiness = (environment?: SavedExecutionEnvironment) => {
   const login = normalizeWebExecutionRuntimeConfig(environment?.web).login

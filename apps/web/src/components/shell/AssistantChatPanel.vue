@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { AuthUser } from '../../domain/authRepository'
 import type { AssistantWorkspace } from '../../ui/useAssistantWorkspace'
 import AssistantChatView from '../views/AssistantChatView.vue'
@@ -50,17 +50,33 @@ const onResizeKeydown = (event: KeyboardEvent) => {
   else if (event.key === 'Enter') { event.preventDefault(); resizeTo(400) }
 }
 const resetWidth = () => { if (props.resizable) resizeTo(400) }
-onBeforeUnmount(stopResize)
+const panel = ref<HTMLElement>()
+const expanded = ref(false)
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  const drawer = panel.value?.closest<HTMLElement>('.studio-assistant-drawer')
+  const canvas = document.querySelector('.studio-app-shell__canvas')
+  if (!drawer || !canvas || typeof ResizeObserver === 'undefined') return
+  const align = () => {
+    const bounds = canvas.getBoundingClientRect()
+    drawer.style.top = bounds.top + 'px'
+    drawer.style.height = bounds.height + 'px'
+  }
+  observer = new ResizeObserver(align)
+  observer.observe(canvas)
+  align()
+})
+onBeforeUnmount(() => { stopResize(); observer?.disconnect() })
 </script>
 
 <template>
-  <aside class="assistant-panel" data-testid="assistant-panel" role="complementary" aria-label="项目助手面板">
+  <aside ref="panel" class="assistant-panel" :class="{ expanded }" data-testid="assistant-panel" role="complementary" aria-label="AI 助手面板">
     <div
-      v-if="resizable"
+      v-if="resizable && !expanded"
       class="assistant-panel__resizer"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整项目助手宽度"
+      aria-label="调整AI 助手宽度"
       :aria-valuemin="minWidth"
       :aria-valuemax="maxWidth"
       :aria-valuenow="width"
@@ -73,12 +89,15 @@ onBeforeUnmount(stopResize)
     >
       <span class="assistant-panel__grip" aria-hidden="true" />
     </div>
-    <AssistantChatView :user="user" :workspace="workspace" variant="panel" closable @close="emit('close')" />
+    <AssistantChatView :user="user" :workspace="workspace" variant="panel" :expanded="expanded" closable @expand="expanded = !expanded" @close="emit('close')" />
   </aside>
 </template>
 
 <style scoped>
 .assistant-panel {
+  box-sizing: border-box;
+  border-top: 1px solid #e9edf2;
+  border-left: 1px solid #e6ebee;
   position: relative;
   display: flex;
   height: 100%;
@@ -155,4 +174,8 @@ onBeforeUnmount(stopResize)
 :global(.studio-assistant-drawer.is-resizing) {
   transition: none !important;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-panel { animation: reveal-panel .18s ease-out; }
+}
+@keyframes reveal-panel { from { transform: translateX(16px); opacity: 0; } }
 </style>

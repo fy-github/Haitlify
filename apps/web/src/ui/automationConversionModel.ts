@@ -1,12 +1,8 @@
-import type { SavedWebAutomationCase } from '../domain/webAutomationCase'
-import type { SavedInterfaceCase } from '../domain/caseRepository'
-import type { AutomationGenerationScope } from '../domain/automationGenerationScope'
+import type { ConversionPlan } from '../domain/automationConversion'
 
 export interface AutomationConversionDialogModel {
   automationGenerateVisible: boolean
   canEdit: boolean
-  confirmGenerateAutomationFromLibrary: () => void
-  automationGenerateProject: string
-  automationGenerationScope: AutomationGenerationScope<SavedInterfaceCase | SavedWebAutomationCase>
-  automationGenerateModule: string
+  conversionPlan?: ConversionPlan
+  confirmGenerateAutomationFromLibrary: (ids: string[]) => void
 }

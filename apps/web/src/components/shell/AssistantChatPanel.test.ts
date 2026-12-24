@@ -101,7 +101,7 @@ describe('AssistantChatPanel resize affordance', () => {
 
   it('renders a single header without repeating the close-behaviour note', async () => {
     const wrapper = await mountPanel()
-    expect(wrapper.findAll('[aria-label="收起项目助手"]')).toHaveLength(1)
+    expect(wrapper.findAll('[aria-label="收起AI 助手"]')).toHaveLength(1)
     expect(wrapper.text()).not.toContain('收起面板只会隐藏界面')
   })
 })

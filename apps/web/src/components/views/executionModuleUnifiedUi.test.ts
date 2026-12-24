@@ -35,7 +35,6 @@ describe('execution module pages share one visual language', () => {
     const headings: Array<[string, string]> = [
       [api, '.automation-topbar__title h1'],
       [webDesign, '.web-ed-head__title'],
-      [env, '.environment-page__head h1']
     ]
     for (const [css, selector] of headings) {
       const body = rule(css, selector)
@@ -47,11 +46,10 @@ describe('execution module pages share one visual language', () => {
     }
   })
 
-  it('keeps one subtitle treatment across API, Web and environment pages', () => {
+  it('keeps one subtitle treatment across API and Web pages', () => {
     const subtitles: Array<[string, string]> = [
       [api, '.automation-topbar__subtitle'],
       [webDesign, '.web-ed-head__sub'],
-      [env, '.environment-page__head p']
     ]
     for (const [css, selector] of subtitles) {
       const body = rule(css, selector)
@@ -61,7 +59,7 @@ describe('execution module pages share one visual language', () => {
     }
   })
 
-  it('flattens header chrome and uses the platform secondary pill on all three pages', () => {
+  it('flattens header chrome and uses the platform secondary pill on both execution pages', () => {
     const apiTopbar = rule(api, '.automation-topbar')
     expect(apiTopbar).toContain('background: transparent')
     expect(apiTopbar).toMatch(/border-bottom:\s*0/)
@@ -78,7 +76,6 @@ describe('execution module pages share one visual language', () => {
     const secondary: string[] = [
       rule(globalCanvas, '.automation-topbar .toolbar .el-button:not(.is-link):not(.is-text)'),
       rule(webDesign, '.web-ed-btn'),
-      rule(env, '.environment-page__back')
     ]
     for (const body of secondary) {
       expect(body).toMatch(/border:\s*1px solid #e5ece8/)
@@ -91,11 +88,10 @@ describe('execution module pages share one visual language', () => {
     }
   })
 
-  it('uses the same mint primary pill on all three pages', () => {
+  it('uses the same mint primary pill on both execution pages', () => {
     const primary: string[] = [
       rule(globalCanvas, '.automation-topbar .toolbar .el-button--primary:not(.is-plain):not(.is-link):not(.is-text)'),
       rule(webDesign, '.web-ed-btn--primary'),
-      rule(env, '.environment-page :deep(.environment-page__directory-actions > .el-button--primary)')
     ]
     for (const body of primary) {
       expect(body).toContain('background: #54d9b5')
@@ -105,19 +101,26 @@ describe('execution module pages share one visual language', () => {
     }
   })
 
-  it('shares a calm canvas, 12px panels and flat cards across the three pages', () => {
-    expect(api).toContain('background: var(--surface-page, #f2f7f5)')
-    expect(webDesign).toContain('background: var(--surface-page, #f2f7f5)')
-    expect(env).toContain('background: var(--surface-page, #f2f7f5)')
+  it('shares a calm canvas, 12px panels and flat cards across the execution pages', () => {
+    expect(api).toContain('background: #f7f8fa')
+    expect(webDesign).toContain('background: #f7f8fa')
 
     expect(rule(api, '.automation-panel')).toContain('border-radius: 12px')
     expect(rule(api, '.automation-metrics')).toContain('border-radius: 12px')
-    expect(rule(api, '.automation-topbar')).toMatch(/padding:\s*20px 24px 14px/)
-    expect(webDesign).toMatch(/\.web-automation-workspace\[data-testid="web-automation-workspace"\]\s*\{[^}]*padding:\s*20px 24px 24px/s)
+    expect(rule(api, '.automation-topbar')).toMatch(/padding:\s*16px 24px 12px/)
+    expect(webDesign).toMatch(/\.web-automation-workspace\[data-testid="web-automation-workspace"\]\s*\{[^}]*padding:\s*16px 24px/s)
     expect(rule(webDesign, '.web-automation-workspace .web-automation-case-table')).toContain('border-radius: 12px')
-    expect(rule(env, '.environment-page')).toMatch(/padding:\s*20px 24px 24px/)
-    expect(rule(env, '.environment-page__directory')).toContain('border-radius: 12px')
-    expect(env).toMatch(/\.environment-page\s+:deep\(\.environment-editor\)\s*\{[^}]*border-radius:\s*12px/s)
+  })
+
+  it('keeps environment switching above a flat directory and independently scrolling editor', () => {
+    expect(rule(env, '.environment-page .environment-page__head h1')).toContain('font-size: 19px')
+    expect(rule(env, '.environment-page__directory')).toContain('background: #fafbfc')
+    expect(rule(env, '.mode-menu')).toContain('var(--directory-width)')
+    expect(rule(env, '.environment-page__body')).toContain('minmax(0,1fr)')
+    const mobile = env.slice(env.indexOf('@media (max-width: 760px)'))
+    expect(rule(mobile, '.environment-page__body')).toContain('flex-direction: column')
+    const panel = read('/src/components/automation/EnvironmentEditorPanel.vue')
+    expect(panel).toMatch(/\.environment-drawer-actions \{[^}]*position: sticky;/)
   })
 
   it('keeps the Web session toolbar on the same secondary control system', () => {
@@ -137,9 +140,6 @@ describe('execution module pages share one visual language', () => {
     expect(webMobile).toMatch(/\.web-ed-actions \.web-ed-btn--primary\s*\{[^}]*flex:\s*1 1 100%/s)
     expect(webMobile).not.toMatch(/\.web-ed-head__sub\s*\{[^}]*display:\s*none/s)
 
-    const envMobile = env.slice(env.indexOf('@media (max-width: 640px)'))
-    expect(envMobile).toMatch(/\.environment-page__actions\s*\{[^}]*width:\s*100%/s)
-    expect(envMobile).toMatch(/\.environment-page :deep\(\.environment-page__directory-actions\)\s*\{[^}]*flex-direction:\s*row/s)
   })
 
   it('keeps mobile action rows and table filters inside the viewport width', () => {

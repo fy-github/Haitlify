@@ -1,0 +1,38 @@
+/* Only the page canvas participates. Drawer, dialog, code and editor type stays native. */
+.studio-app-shell .studio-app-shell__canvas .workspace h1 {
+  font-size: 22px;
+  letter-spacing: -.45px;
+}
+.studio-app-shell .workspace :is(.settings-page-head, .cases-head) {
+  padding-block: 16px 12px;
+}
+.studio-app-shell .studio-app-shell__canvas .workspace :is(.cv-title, .case-name, td.execution-name .cell, .home-item-name) {
+  font-size: 13px;
+}
+.studio-app-shell .workspace :is(.cv-table td:not(.cv-id-col), td.el-table__cell, .cv-tree-row, .cv-btn, .cv-search input, .cv-chip .el-select__wrapper) {
+  font-size: 12px;
+}
+.studio-app-shell .workspace :is(.web-preflight__header h2, .cv-dir-head h2, .cv-list-heading h2) {
+  font-size: 13px;
+}
+.studio-app-shell .workspace .web-preflight__content strong { font-size: 12px; }
+.studio-app-shell .workspace .automation-metrics .metric-card strong { font-size: 21px; }
+.studio-app-shell .home-workbench .overview dd { font-size: 25px; }
+.studio-app-shell .home-workbench .home-section-head h2 { font-size: 14px; }
+
+@media (min-width: 900px) {
+  .studio-app-shell .workspace .cv-table td { height: 44px; }
+  .studio-app-shell .workspace .cv-workspace { margin-inline: 20px; }
+  .studio-app-shell .workspace .automation-panel .el-table__body td { height: 42px; }
+  .studio-app-shell .workspace :is(.automation-topbar, .web-automation-workspace) { padding-top: 14px; }
+  .studio-app-shell .workspace .web-automation-workspace { gap: 10px; }
+  .studio-app-shell .workspace :is(.web-ed-head .web-ed-btn, .automation-topbar .toolbar .el-button, .settings-page-head .toolbar .el-button, .cases-upload) {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 640px) {
+  .studio-app-shell .studio-app-shell__canvas .workspace h1 { font-size: 20px; }
+  .studio-app-shell .workspace .cv-workspace { margin-inline: 10px; }
+}

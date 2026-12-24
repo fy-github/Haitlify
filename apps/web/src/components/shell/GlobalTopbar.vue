@@ -1,14 +1,25 @@
 <script setup lang="ts">
+import WorkspaceNotifications from './WorkspaceNotifications.vue'
+import type { NotificationSource } from '../../domain/workspaceNotifications'
+import WorkspaceSearch from './WorkspaceSearch.vue'
+import type { SearchSource } from '../../domain/workspaceSearch'
 import { Bell, Bot, Menu, Search } from '@lucide/vue'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { PrimaryArea, PrimaryAreaId } from '../../ui/navigation/appSidebar'
+
+const shortLabels: Record<PrimaryAreaId, string> = {
+  home: '工作台', cases: '用例', execution: '执行', quality: '质量', overview: '概览', settings: '设置'
+}
 
 type SyncState = 'synced' | 'syncing' | 'conflict'
 
 const props = withDefaults(defineProps<{
   sidebarCollapsed: boolean
+  assistantOpen?: boolean
   projectLabel: string
   sectionLabel: string
+  searchSource?: SearchSource
+  notificationSource?: NotificationSource
   searchValue: string
   searchPlaceholder?: string
   syncState?: SyncState
@@ -18,7 +29,7 @@ const props = withDefaults(defineProps<{
   primaryAreas?: readonly PrimaryArea[]
   activePrimaryId?: PrimaryAreaId
 }>(), {
-  searchPlaceholder: '搜索项目、用例或任务',
+  searchPlaceholder: '搜索名称、编号或模块',
   syncState: 'synced',
   userInitials: 'LY',
   userDisplayName: '',
@@ -48,30 +59,25 @@ const syncStateLabel: Record<SyncState, string> = {
   conflict: '同步冲突'
 }
 
-// 设计稿顶栏右侧只有一个放大镜;点击后展开为输入框,避免挤占导航宽度
+// Keep the trigger in the topbar and let the modal own focus.
 const searchOpen = ref(false)
 const searchRoot = ref<HTMLElement | null>(null)
-const searchInput = ref<HTMLInputElement | null>(null)
 const searchToggle = ref<HTMLButtonElement | null>(null)
 const notificationsOpen = ref(false)
 const notificationRoot = ref<HTMLElement | null>(null)
-const notificationPanel = ref<HTMLElement | null>(null)
+const hasUnread = ref(false)
 const notificationToggle = ref<HTMLButtonElement | null>(null)
-const openSearch = async (): Promise<void> => {
+const openSearch = (): void => {
   notificationsOpen.value = false
   searchOpen.value = true
-  await nextTick()
-  searchInput.value?.focus()
 }
 const closeSearch = (restoreFocus = false): void => {
   searchOpen.value = false
-  if (restoreFocus) searchToggle.value?.focus()
+  if (restoreFocus) void nextTick(() => searchToggle.value?.focus())
 }
-const openNotifications = async (): Promise<void> => {
+const openNotifications = (): void => {
   searchOpen.value = false
   notificationsOpen.value = true
-  await nextTick()
-  notificationPanel.value?.focus()
 }
 const closeNotifications = (restoreFocus = false): void => {
   notificationsOpen.value = false
@@ -86,11 +92,24 @@ const toggleNotifications = (): void => {
 }
 const dismissSearch = (event: PointerEvent): void => {
   const target = event.target as Node
-  if (!searchRoot.value?.contains(target)) closeSearch()
+  if (!searchRoot.value?.contains(target) && !(target instanceof Element && target.closest('.search-dialog'))) closeSearch()
   if (!notificationRoot.value?.contains(target)) closeNotifications()
 }
-onMounted(() => document.addEventListener('pointerdown', dismissSearch))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch))
+function shortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
+  if (document.querySelector('dialog[open], .el-overlay:not([style*="display: none"])')) return
+  event.preventDefault()
+  emit('update:searchValue', '')
+  openSearch()
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', dismissSearch)
+  document.addEventListener('keydown', shortcut)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', dismissSearch)
+  document.removeEventListener('keydown', shortcut)
+})
 </script>
 
 <template>
@@ -114,12 +133,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
       <button
         v-for="area in primaryAreas"
         :key="area.id"
+        :aria-label="area.label"
+        :data-short-label="shortLabels[area.id]"
         type="button"
         :class="{ 'is-active': area.id === activePrimaryId }"
         :aria-current="area.id === activePrimaryId ? 'page' : undefined"
         @click="emit('selectPrimary', area)"
       >
-        {{ area.label }}
+        <span>{{ area.label }}</span>
       </button>
     </nav>
 
@@ -136,50 +157,16 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
     <span class="studio-sync-state" role="status">{{ syncStateLabel[props.syncState] }}</span>
 
     <div class="studio-topbar__tools">
-      <button type="button" class="studio-assistant-entry" @click="emit('openAssistant')">
+      <button type="button" class="studio-assistant-entry" :aria-expanded="assistantOpen" @click="emit('openAssistant')">
         <Bot :size="17" aria-hidden="true" />
         AI 助手
       </button>
 
-      <div
-        ref="searchRoot"
-        class="studio-global-topbar__search"
-        :class="{ 'is-open': searchOpen }"
-        @keydown.esc.prevent="closeSearch(true)"
-      >
-        <button
-          ref="searchToggle"
-          type="button"
-          class="studio-global-topbar__search-toggle"
-          aria-label="搜索"
-          :aria-expanded="searchOpen"
-          title="搜索"
-          @click="searchOpen ? searchInput?.focus() : openSearch()"
-        >
+      <div ref="searchRoot" class="studio-global-topbar__search">
+        <button ref="searchToggle" type="button" class="studio-global-topbar__search-toggle"
+          aria-label="搜索" aria-haspopup="dialog" :aria-expanded="searchOpen" title="搜索 (⌘ / Ctrl + K)" @click="openSearch">
           <Search :size="17" aria-hidden="true" />
         </button>
-        <input
-          ref="searchInput"
-          :value="searchValue"
-          :tabindex="searchOpen ? 0 : -1"
-          :aria-hidden="!searchOpen"
-          type="search"
-          :placeholder="searchPlaceholder"
-          :aria-label="searchPlaceholder"
-          :aria-describedby="searchOpen ? 'studio-global-search-status' : undefined"
-          @focus="searchOpen = true"
-          @keydown.enter.prevent="searchOpen = true"
-          @input="emit('update:searchValue', ($event.target as HTMLInputElement).value)"
-        />
-        <span
-          v-if="searchOpen"
-          id="studio-global-search-status"
-          data-testid="global-search-status"
-          class="studio-global-topbar__search-status"
-          role="status"
-        >
-          全局搜索暂未接入，请使用各模块筛选
-        </span>
       </div>
 
       <div ref="notificationRoot" class="studio-global-topbar__notifications">
@@ -194,24 +181,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
           aria-controls="studio-global-notifications-panel"
           @click="toggleNotifications"
         >
-        <Bell :size="18" aria-hidden="true" />
+          <Bell :size="18" aria-hidden="true" />
+          <span v-if="hasUnread" class="notification-dot" aria-hidden="true" />
         </button>
-        <section
-          v-if="notificationsOpen"
-          id="studio-global-notifications-panel"
-          ref="notificationPanel"
-          class="studio-global-topbar__notifications-panel"
-          role="dialog"
-          aria-labelledby="studio-global-notifications-title"
-          tabindex="-1"
-          @keydown.esc.prevent.stop="closeNotifications(true)"
-        >
-          <div class="studio-global-topbar__notifications-heading">
-            <h2 id="studio-global-notifications-title">通知</h2>
-            <button type="button" aria-label="关闭通知面板" title="关闭通知面板" @click="closeNotifications(true)">×</button>
-          </div>
-          <p>通知数据源尚未接入，暂不展示通知</p>
-        </section>
+        <WorkspaceNotifications :open="notificationsOpen" :source="notificationSource"
+          @unread="hasUnread = $event" @close="closeNotifications(true)" />
       </div>
 
       <el-dropdown
@@ -247,88 +221,26 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissSearch)
         {{ userInitials }}
       </span>
     </div>
+    <WorkspaceSearch :open="searchOpen" :source="searchSource" :value="searchValue" :placeholder="searchPlaceholder"
+      @update="emit('update:searchValue', $event)" @close="closeSearch(true)" />
   </header>
 </template>
 
 <style scoped>
-.studio-global-topbar__search-status {
-  position: absolute;
-  top: calc(100% + 52px);
-  right: 0;
-  z-index: 41;
-  display: block;
-  width: min(280px, calc(100vw - 24px));
-  padding: 8px 10px;
-  color: #44515a;
-  background: #fff;
-  border: 1px solid #dbe3e5;
-  border-radius: 9px;
-  box-shadow: 0 8px 20px rgb(25 42 47 / 10%);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: normal;
-}
-
 .studio-global-topbar__notifications {
   position: relative;
   flex: none;
 }
 
-.studio-global-topbar__notifications-panel {
+.notification-dot {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 40;
-  width: min(280px, calc(100vw - 24px));
-  padding: 14px 16px;
-  color: #44515a;
-  background: #fff;
-  border: 1px solid #dbe3e5;
-  border-radius: 12px;
-  box-shadow: 0 8px 20px rgb(25 42 47 / 10%);
-}
-
-.studio-global-topbar__notifications-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.studio-global-topbar__notifications-heading h2 {
-  margin: 0;
-  color: #273238;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.studio-global-topbar__notifications-heading button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  color: #626973;
-  background: transparent;
-  border: 0;
+  top: 5px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  background: #13ad89;
   border-radius: 50%;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.studio-global-topbar__notifications-heading button:hover {
-  background: #f0f3f4;
-}
-
-.studio-global-topbar__notifications-panel p {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-@media (max-width: 640px) {
-  .studio-global-topbar__search-status,
-  .studio-global-topbar__notifications-panel {
-    right: -4px;
-  }
+  box-shadow: 0 0 0 2px var(--surface-page);
+  pointer-events: none;
 }
 </style>

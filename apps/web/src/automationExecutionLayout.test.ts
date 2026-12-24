@@ -21,25 +21,18 @@ describe('Automation execution layout', () => {
     expect(topbar).toContain('{{ apiExecutionScopeLabel }}')
   })
 
-  it('uses the shared automation config drawer structure', () => {
-    const hasExecutionLayout =
-      apiPageSource.includes('class="automation-config-drawer__content"') &&
-      apiPageSource.includes('class="automation-config-drawer__grid"') &&
-      apiPageSource.includes('class="execution-control-group execution-control-group-env"') &&
-      apiPageSource.includes('class="automation-run-summary execution-summary-block"') &&
-      apiPageSource.includes('description="配置修改后立即生效，关闭抽屉即可返回列表。"')
-
-    expect(hasExecutionLayout).toBe(true)
+  it('keeps API settings in the shared panel with immediate feedback and a read-only address', () => {
+    expect(apiPageSource).toContain('size="min(524px, 100vw)"')
+    expect(apiPageSource).toContain('<ExecutionPanel title="API 运行配置"')
+    expect(apiPageSource).toContain('修改后立即生效')
+    expect(apiPageSource).toContain('activeAddress')
+    expect(apiPageSource).toContain(':aria-label="countLabel"')
   })
 
-  it('renders threshold summary as a stacked label and slider block', () => {
-    const hasStackedThreshold =
-      apiPageSource.includes('class="execution-summary-threshold"') &&
-      apiPageSource.includes('class="execution-summary-threshold-head"') &&
-      apiPageSource.includes('class="execution-summary-threshold-body"') &&
-      apiPageSource.includes('class="threshold-value-tag"')
-
-    expect(hasStackedThreshold).toBe(true)
+  it('binds the visible threshold percentage and slider to the same value', () => {
+    expect(apiPageSource).toContain('<output>{{ responseBodyMatchThreshold }}%</output>')
+    expect(apiPageSource).toContain('v-model="responseBodyMatchThreshold"')
+    expect(apiPageSource).toContain(':step="5"')
   })
 
   it('does not render design-origin automation metric in the automation summary cards', () => {

@@ -46,21 +46,6 @@
 .api-monitor-mobile-nav { display:none; }
 .api-run-monitor button:focus-visible { outline:0; box-shadow:none; background:#e8f0ea; }
 .api-monitor-log-scroll:focus-visible { outline:0; background:#f3f7f4; }
-.api-monitor-drawer.el-drawer { border:0; border-left:1px solid #e3e8e6; border-radius:24px 0 0 24px; background:#fff; color:#303b40; box-shadow:-15px 0 70px #263b301f; }
-.api-monitor-drawer .el-drawer__body { padding:0; overflow:hidden; }
-.api-monitor-drawer-inner { display:flex; flex-direction:column; height:100%; min-height:0; }
-.api-monitor-drawer-header { display:flex; justify-content:space-between; align-items:flex-start; padding:25px 28px 18px; border-bottom:1px solid #edf0ee; gap:18px; flex:none; }
-.api-monitor-drawer-header p { font-size:10px; color:#81908b; letter-spacing:.6px; }
-.api-monitor-drawer-header h2 { font-size:19px; font-weight:600; line-height:1.6; margin-top:6px; overflow-wrap:anywhere; }
-.api-monitor-drawer-header button { width:32px; height:32px; display:grid; place-items:center; flex:none; background:#f3f6f4; border-radius:50%; font-size:20px; color:#65756d; }
-.api-monitor-drawer-scroll { padding:22px 28px; overflow:auto; min-height:0; flex:1; scrollbar-width:thin; }
-.api-monitor-drawer-note { font-size:11px; background:#f4f8f5; color:#6d7f73; padding:11px 13px; border-radius:10px; margin-bottom:20px!important; line-height:1.8; }
-.api-monitor-detail-section { margin-bottom:22px; }.api-monitor-detail-section h3 { font-size:12px; font-weight:550; color:#718877; margin-bottom:9px; }
-.api-monitor-detail-code { margin:0; background:#f5f8f6; border:1px solid #e5ece7; border-radius:10px; padding:13px; white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.9 ui-monospace,"SFMono-Regular",monospace; color:#4a6752; }
-.api-monitor-detail-empty,.api-monitor-result-status { font-size:11px; color:#758a7b; line-height:1.8; overflow-wrap:anywhere; margin-top:7px!important; }
-.api-monitor-drawer-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 28px; border-top:1px solid #edf0ee; background:#fff; flex:none; }
-.api-monitor-drawer-actions p { font-size:10px; color:#8a9890; }.api-monitor-drawer-actions button { min-height:34px; padding:8px 14px; border:1px solid #dfe8e2; border-radius:10px; background:#54d9b5; color:#153d32; font-size:11px; }
-.api-monitor-drawer button:focus-visible { outline:0; background:#d7eae0; }
 @media(max-width:1250px) { .api-run-monitor { padding:23px 20px 18px; } }
 @media(max-width:1200px) { .api-monitor-split { grid-template-columns:250px minmax(0,1fr); }.api-monitor-counts { gap:9px; } }
 @media(max-width:900px) { .api-monitor-split { grid-template-columns:210px minmax(0,1fr); }.api-monitor-heading { align-items:flex-start; flex-wrap:wrap; } }
@@ -70,5 +55,4 @@
   .api-monitor-mobile-nav { display:flex; flex:none; gap:3px; background:#f0f4f1; border-radius:18px; padding:3px; margin-bottom:10px; width:max-content; }.api-monitor-mobile-nav button { min-height:36px; padding:5px 13px; border-radius:16px; font-size:11px; color:#78917c; background:transparent; }.api-monitor-mobile-nav button[aria-pressed=true] { color:#376147; background:#fff; }
   .api-monitor-split { display:flex; min-height:0; }.api-monitor-queue,.api-monitor-log { flex:1; }.api-monitor-split[data-mobile-pane=queue] .api-monitor-log,.api-monitor-split[data-mobile-pane=log] .api-monitor-queue { display:none; }
   .api-monitor-panel-head { padding:12px; }.api-monitor-queue-item { padding:11px; }.api-run-monitor .api-monitor-log-details { min-height:36px; }.api-monitor-log-scroll { padding:12px; }.api-monitor-footer { margin-top:8px; font-size:9px; }.api-monitor-footer span { display:none; }
-  .api-monitor-drawer.el-drawer { width:100%!important; border-radius:0; border:0; }.api-monitor-drawer-header { padding:20px 18px 15px; }.api-monitor-drawer-header h2 { font-size:18px; }.api-monitor-drawer-header button { min-width:44px; min-height:44px; }.api-monitor-drawer-scroll { padding:20px 18px; }.api-monitor-drawer-actions { padding:13px 18px; }.api-monitor-drawer-actions button { min-height:44px; }
 }

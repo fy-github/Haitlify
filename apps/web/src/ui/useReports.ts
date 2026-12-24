@@ -8,8 +8,11 @@ import {
   countReportResults,
   filterReportResults,
   filterReportsForProject,
+  filterReportHistory,
   reportResultKind,
   type ReportResultFilter,
+  type HistoryKind,
+  type HistoryOutcome,
   selectActiveReportId
 } from '../domain/reportView'
 import {
@@ -175,12 +178,14 @@ function createReportsState(deps: ReportsDeps) {
     exportAutomationReport(selectedAutomationReport.value, reportExportFormat.value)
   }
 
-  const exportFilteredAutomationReportsJson = () => {
-    if (!filteredAutomationReports.value.length) {
+  const exportFilteredAutomationReportsJson = (kind: HistoryKind = 'ALL', outcome: HistoryOutcome = 'ALL') => {
+    const visible = filterReportHistory(filteredAutomationReports.value, kind, outcome)
+    if (!visible.length) {
       ElMessage.warning('当前没有可导出的报告')
       return
     }
-    const artifact = buildAutomationReportListJsonArtifact(filteredAutomationReports.value, {
+    const artifact = buildAutomationReportListJsonArtifact(visible, {
+      kind, outcome,
       project: selectedReportProject.value,
       environment: reportEnvironmentFilter.value,
       keyword: reportKeyword.value

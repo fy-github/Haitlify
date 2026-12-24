@@ -1,4 +1,8 @@
+import { workspaceNotices, type NotificationSource } from '../domain/workspaceNotifications'
+import { listBackendProjects } from '../domain/platformBackendRepository'
+import { searchIndex, type SearchSource } from '../domain/workspaceSearch'
 import { installAppLifecycle } from './appLifecycle'
+import { projectOverview } from '../domain/projectOverview'
 import { useOverviewAvailability } from './useOverviewAvailability'
 import { createProjectPortability } from './useProjectPortability'
 import { createHomeNavigation } from './useHomeNavigation'
@@ -131,6 +135,8 @@ const bootstrapAuth = authSession.bootstrap
 const handleLogout = authSession.handleLogout
 
 const appShell = createAppShell({
+  get sidebarGroups() { return sidebarGroups },
+  get authenticated() { return authStatus.value === 'authenticated' },
   get importedProjects() { return importedProjects },
   get activeProjectId() { return activeProjectId },
   get requirementAnalysisProjectName() { return requirementAnalysisProjectName },
@@ -221,14 +227,9 @@ const executionCatalog = createExecutionCatalog({
   get webAutomationStatusFilter() { return webAutomationStatusFilter },
   get webAutomationResultStatus() { return webAutomationResultStatus },
   get webAutomationSelectedIds() { return webAutomationSelectedIds },
-  get libraryCaseKind() { return libraryCaseKind },
-  get filteredLibraryCases() { return filteredLibraryCases },
-  get filteredWebLibraryCases() { return filteredWebLibraryCases },
-  get automationGenerateProject() { return automationGenerateProject },
-  get automationGenerateModule() { return automationGenerateModule },
 })
 
-const { automationCases, webAutomationCases, automationFilter, automationCaseIndex, automationProjects, webAutomationProjects, automationProjectRecords, webAutomationProjectCases, automationModules, automationMethods, filteredAutomationRecords, filteredAutomationCases, filteredWebAutomationCases, effectiveWebAutomationScope, automationGenerationScope, refreshAutomationCases, resetAutomationFilters, collectWebAutomationProjects } = executionCatalog
+const { automationCases, webAutomationCases, automationFilter, automationCaseIndex, automationProjects, webAutomationProjects, automationProjectRecords, webAutomationProjectCases, automationModules, automationMethods, filteredAutomationRecords, filteredAutomationCases, filteredWebAutomationCases, effectiveWebAutomationScope, refreshAutomationCases, resetAutomationFilters, collectWebAutomationProjects } = executionCatalog
 
 const apiExecutionController = createApiExecutionController({
   getAvailableCaseCount: () => filteredAutomationCases.value.length,
@@ -364,7 +365,11 @@ const returnApiRunPreparation = async () => {
 const executionAssets = createExecutionAssets({
   get libraryCaseKind() { return libraryCaseKind },
   get convertWebLibraryCasesToAutomation() { return convertWebLibraryCasesToAutomation },
-  get automationGenerationScope() { return automationGenerationScope },
+  canConvert: () => canEdit.value,
+  conversionCases: kind => ({
+    filtered: kind === 'web_automation' ? filteredWebLibraryCases.value : filteredLibraryCases.value,
+    checked: kind === libraryCaseKind.value ? casesModule.librarySelection.value : []
+  }),
   get localStorage() { return localStorage },
   get refreshAutomationCases() { return refreshAutomationCases },
   get resetAutomationFilters() { return resetAutomationFilters },
@@ -388,7 +393,7 @@ const executionAssets = createExecutionAssets({
   get apiExecutionController() { return apiExecutionController },
 })
 
-const { automationGenerateVisible, automationGenerateProject, automationGenerateModule, openAutomationGenerateDialog, confirmGenerateAutomationFromLibrary, exportApiAutomationJson, exportWebAutomationJson, exportAutomationJson, executeAllAutomationCases, deleteWebAutomationCase, clearAutomationExecutionState, pruneAutomationExecutionState, deleteAutomationCase, deleteAutomationByScope } = executionAssets
+const { automationGenerateVisible, conversionPlan, openAutomationGenerateDialog, confirmGenerateAutomationFromLibrary, exportApiAutomationJson, exportWebAutomationJson, exportAutomationJson, executeAllAutomationCases, deleteWebAutomationCase, clearAutomationExecutionState, pruneAutomationExecutionState, deleteAutomationCase, deleteAutomationByScope } = executionAssets
 
 const webAutomationWorkspaceRef = computed(() => appRouteRef.value?.webAutomationWorkspaceRef)
 
@@ -452,8 +457,18 @@ const casesModule = useCases({
   openWebEdit: (testCase) => openWebEdit(testCase),
   openCurlPreview: (testCase) => openCurlPreview(testCase),
   openAutomationGenerateDialog: () => openAutomationGenerateDialog(),
-  backupProjectData: () => backupProjectData(),
-  onProjectDataSelected: (event) => onProjectDataSelected(event)
+  openWebCaseConversion: item => openAutomationGenerateDialog('web_automation', item),
+  captureCaseBackup: () => {
+    const authority = workspaceStorage.captureStrict(() => authStatus.value === 'authenticated')
+    if (!authority) return
+    return {
+      storage: authority.storage,
+      current: () => authority.state() === 'usable' && authStatus.value === 'authenticated',
+      writable: () => canEdit.value,
+      syncing: () => workspaceSyncLoading.value || !!workspaceSyncConflict.value,
+      download: downloadTextFile
+    }
+  }
 })
 
 provideCases(casesModule)
@@ -485,6 +500,7 @@ const caseEditor = createCaseEditor({
 const { selectedCase, selectedLibraryId, editVisible, editRow, webEditRow, openEdit, openWebEdit, applySelectedWebEnvironmentToEditRow, saveEdit, isWebEditableCase, emptyEditRow, emptyWebEditRow } = caseEditor
 
 const executionEvidence = createExecutionEvidence({
+  getApiEnvironment: () => activeApiExecutionEnvironment.value,
   get webAutomationCases() { return webAutomationCases },
   get automationRunReport() { return automationRunReport },
   get webAutomationRunReport() { return webAutomationRunReport },
@@ -497,7 +513,7 @@ const executionEvidence = createExecutionEvidence({
   get automationFilter() { return automationFilter },
 })
 
-const { curlVisible, automationLogVisible, curlText, executableRequest, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase, hasFilteredDesignOriginAutomationCases, failedDesignOriginResults, failedDesignOriginSummary, designOriginFailureExpanded, automationResultMap, webAutomationResultMap, automationRunSummary, activeAutomationRunSummary, activeWebRunResultById, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, transferAutomationResultToDefect, transferWebAutomationResultToDefect, transferFilteredDesignAutomationResultsToDefects, openAutomationCurlPreview, openAutomationLog, openWebAutomationLog, openCurlPreview, copyCurl } = executionEvidence
+const { curlVisible, curlContext, automationLogVisible, curlText, executableRequest, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase, hasFilteredDesignOriginAutomationCases, failedDesignOriginResults, failedDesignOriginSummary, designOriginFailureExpanded, automationResultMap, webAutomationResultMap, automationRunSummary, activeAutomationRunSummary, activeWebRunResultById, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, transferAutomationResultToDefect, transferWebAutomationResultToDefect, transferFilteredDesignAutomationResultsToDefects, openAutomationCurlPreview, openAutomationLog, openWebAutomationLog, openCurlPreview, copyCurl } = executionEvidence
 
 const environmentEditor = createEnvironmentEditor({
   get activeApiExecutionEnvironment() { return activeApiExecutionEnvironment },
@@ -744,7 +760,7 @@ const projectPortability = createProjectPortability({
   get syncSelectedCaseTypes() { return syncSelectedCaseTypes },
 })
 
-const { backupProjectData, onProjectDataSelected } = projectPortability
+const { onProjectDataSelected } = projectPortability
 
 const enterWebRunMonitor = () => {
   if (!activeWebRunId.value) return
@@ -872,6 +888,51 @@ const overview = useOverviewAvailability({ authStatus, activeNav, begin: beginWo
   hasOperation: workspaceRuntime.hasOperation, fetch: workspaceFetch })
 const { overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability } = overview
 
+const overviewProjects = computed(() => {
+  if (activeNav.value !== 'overview' || !overviewAvailabilityChecked.value ||
+      authStatus.value !== 'authenticated' || !['ready', 'empty'].includes(homeWorkspaceStatus.value)) return []
+  return projectOverview(overview.accessibleProjects.value,
+    [...savedCases.value, ...savedWebCases.value], automationReports.value,
+    defects.defectReadBlocked.value ? undefined : defects.defectDrafts.value)
+})
+
+const notificationSource: NotificationSource = {
+  get snapshot() { return assistantWorkspace.projects.value },
+  get status() { return homeWorkspaceStatus.value },
+  get defectsBlocked() { return defects.defectReadBlocked.value },
+  async projects() {
+    const current = beginWorkspaceOperation('notifications')
+    const projects = await listBackendProjects({ fetchImpl: workspaceFetch(current), throwOnError: true })
+    return current() && authStatus.value === 'authenticated' ? projects : []
+  },
+  notices(projects) {
+    if (authStatus.value !== 'authenticated' || !['ready', 'empty'].includes(homeWorkspaceStatus.value)) return []
+    return workspaceNotices(projects, automationReports.value,
+      defects.defectReadBlocked.value ? [] : defects.defectDrafts.value, homeRuns.value)
+  },
+  navigate: handleHomeNavigate
+}
+
+const searchSource: SearchSource = {
+  get status() { return homeWorkspaceStatus.value },
+  get defectsBlocked() { return defects.defectReadBlocked.value },
+  async projects() {
+    const current = beginWorkspaceOperation('globalSearch')
+    const projects = await listBackendProjects({ fetchImpl: workspaceFetch(current), throwOnError: true })
+    return current() && authStatus.value === 'authenticated' ? projects : []
+  },
+  records(projects) {
+    if (authStatus.value !== 'authenticated' || !['ready', 'empty'].includes(homeWorkspaceStatus.value)) return []
+    return searchIndex(projects, {
+      items: homeWorkItems.value, runs: homeRuns.value, cases: savedCases.value, webCases: savedWebCases.value,
+      api: automationCases.value, web: webAutomationCases.value, reports: automationReports.value,
+      defects: defects.defectReadBlocked.value ? [] : defects.defectDrafts.value,
+      defectsBlocked: defects.defectReadBlocked.value
+    })
+  },
+  navigate: handleHomeNavigate
+}
+
 const accountSettings = createAccountSettings({
   get currentUser() { return currentUser },
   get authDisposed() { return authDisposed },
@@ -927,31 +988,31 @@ installAppLifecycle({
 
 const apiExecutionPageModel = reactive({ automationKind, apiRunMonitor, returnApiRunPreparation, openReportsModule, apiAutomationWorkspaceMode, filteredAutomationCases, canEdit, openEnvironmentManagement, automationConfigVisible, enterApiRunMonitor, apiAutomationRunning, apiRunConfirming, executeAllAutomationCases, apiExecutionScopeLabel, exportAutomationJson, automationCases, automationProjects, automationModules, automationFilter, switchAutomationProject, automationMethods, hasFilteredDesignOriginAutomationCases, webAutomationRunning, transferFilteredDesignAutomationResultsToDefects, failedDesignOriginSummary, designOriginFailureExpanded, exportDesignOriginSummary, activeAutomationRunSummary, deleteAutomationByScope, automationSelection, automationResultMap, defectDraftByReportCaseId, defectStatusLabel, defectStatusTagType, openAutomationCurlPreview, openAutomationLog, transferAutomationResultToDefect, deleteAutomationCase, executionEnvironmentLibrary, selectExecutionEnvironment, openEnvironmentEditor, responseBodyMatchThreshold, automationRunMode, apiRunCountValue, apiRunCountMin, stepApiRunCount, apiRunCountInput, onApiRunCountInput, commitApiRunCount, apiRunCountError })
 
-const caseEditorModel = reactive({ editVisible, selectedCase, visibleEditableFields, isMultilineField, editRow, saveEdit, webEditRow, webExecutionEnvironmentLibrary, applySelectedWebEnvironmentToEditRow })
+const caseEditorModel = reactive({ caseTypes: computed(() => templateConfig.value.caseTypes), editVisible, selectedCase, visibleEditableFields, isMultilineField, editRow, saveEdit, webEditRow, webExecutionEnvironmentLibrary, applySelectedWebEnvironmentToEditRow })
 
-const environmentEditorModel = reactive({ authStatus, environmentVisible, activeNav, environmentEditorKind, addExecutionEnvironment, currentEnvironmentLibrary, editingEnvironment, openEnvironmentEditor, editingWebNetworkPolicyMode, editingWebAllowedRequestOriginsText, webLoginDiscoveryLoading, canEdit, startWebLoginDiscovery, webEnvironmentVerifying, verifyEditingWebEnvironmentLogin, addWebLogoutStep, updateWebLogoutStepAction, webLogoutActionOptions, webLogoutTargetPlaceholder, moveWebLogoutStep, removeWebLogoutStep, webEnvironmentVerification, clearWebLoginSession, curlImportText, importCurlToEnvironment, addEnvironmentEntry, deleteEnvironmentEntry, deleteExecutionEnvironment, cancelEnvironmentEditing, saveEditingEnvironment })
+const environmentEditorModel = reactive({ authStatus, environmentDraftDirty, environmentVisible, activeNav, environmentEditorKind, addExecutionEnvironment, currentEnvironmentLibrary, editingEnvironment, openEnvironmentEditor, editingWebNetworkPolicyMode, editingWebAllowedRequestOriginsText, webLoginDiscoveryLoading, canEdit, startWebLoginDiscovery, webEnvironmentVerifying, verifyEditingWebEnvironmentLogin, addWebLogoutStep, updateWebLogoutStepAction, webLogoutActionOptions, webLogoutTargetPlaceholder, moveWebLogoutStep, removeWebLogoutStep, webEnvironmentVerification, clearWebLoginSession, curlImportText, importCurlToEnvironment, addEnvironmentEntry, deleteEnvironmentEntry, deleteExecutionEnvironment, cancelEnvironmentEditing, saveEditingEnvironment })
 
 const webLoginDiscoveryModel = reactive({ webLoginDiscoveryDialogVisible, closeWebLoginDiscovery, webLoginDiscoveryConfirming, webLoginDiscoverySnapshot, confirmAndApplyWebLoginDiscovery, webLoginDiscoveryLoading, canEdit, startWebLoginDiscovery, webLoginDiscoverySelection, selectedWebLoginDiscoveryCandidate })
 
 const webLoginVerificationModel = reactive({ webLoginVerificationVisible, closeWebLoginVerification, webLoginVerificationRunning, webLoginVerificationSnapshot })
 
-const automationConversionModel = reactive({ automationGenerateVisible, canEdit, confirmGenerateAutomationFromLibrary, automationGenerateProject, automationGenerationScope, automationGenerateModule })
+const automationConversionModel = reactive({ automationGenerateVisible, canEdit, confirmGenerateAutomationFromLibrary, conversionPlan })
 
 const changePasswordModel = reactive({ changePasswordDialogVisible, currentUser, changePasswordForm, submitChangePassword })
 
-const curlPreviewModel = reactive({ curlVisible, copyCurl, executableRequest, curlText })
+const curlPreviewModel = reactive({ curlVisible, curlContext, copyCurl, executableRequest, curlText })
 
 const executionLogModel = reactive({ automationLogVisible, selectedAutomationResult, actionIrViewerVisible, selectedActionIrCase })
 
-const webExecutionPageModel = reactive({ webAutomationWorkspaceMode, isCompactDesktop, webAutomationWorkspaceHeader, webAutomationWorkspacePreparation, webAutomationWorkspaceScope, webAutomationWorkspaceTable, webAutomationPreflight, webRunStatusMessage, activeWebAutomationWorkspaceRun, webRunSuites, webAutomationRunning, webRunRetryFailedCount, openReportsModule, openAutomationGenerateDialog, exportAutomationJson, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, openEnvironmentEditor, startVisualWebAutomationRun, switchAutomationProject, switchWebAutomationModule, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, clearWebAutomationFilters, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, deleteWebAutomationCase, loadWebRunCapabilities, enterWebRunMonitor, returnWebRunWorkbench, pauseActiveWebRun, resumeActiveWebRun, stopActiveWebRun, openActiveWebRunReport, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases })
+const webExecutionPageModel = reactive({ webAutomationWorkspaceMode, isCompactDesktop, webAutomationWorkspaceHeader, webAutomationWorkspacePreparation, webAutomationWorkspaceScope, webAutomationWorkspaceTable, webAutomationPreflight, webRunStatusMessage, activeWebAutomationWorkspaceRun, webRunSuites, webAutomationRunning, webRunRetryFailedCount, openReportsModule, openAutomationGenerateDialog: () => openAutomationGenerateDialog('web_automation'), exportAutomationJson, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, openEnvironmentEditor, startVisualWebAutomationRun, switchAutomationProject, switchWebAutomationModule, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, clearWebAutomationFilters, openWebAutomationRunLog, transferWebAutomationRunResultToDefect, deleteWebAutomationCase, loadWebRunCapabilities, enterWebRunMonitor, returnWebRunWorkbench, pauseActiveWebRun, resumeActiveWebRun, stopActiveWebRun, openActiveWebRunReport, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases })
 
-const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace: markRaw(assistantWorkspace) })
+const appRouteModel = reactive({ isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, openEnvironmentEditor, currentNav, assistantWorkspace: markRaw(assistantWorkspace) })
   const testAccess = import.meta.env.MODE === 'test'
     ? proxyRefs({ authStatus, currentUser, workspaceStorage, localStorage, beginWorkspaceOperation, handleSessionExpired, onLoginSuccess, activeSidebarItemId, activeNav, navigateToNav, automationCases, webAutomationCases, automationFilter, automationRunMode, apiAutomationLoopCount, apiRunSnapshot, apiRunMonitor, apiAutomationWorkspaceMode, apiRunConfirming, apiAutomationRunning, automationSelection, automationRunReport, webAutomationRunning, webAutomationLoopCount, activeWebRunId, activeWebRunSnapshot, activeWebRunCases, webRunCapabilities, webRunConnectionState, webRunControlLoading, webAutomationSelectedIds, webAutomationStatusFilter, webAutomationWorkspaceMode, webRunInterruptionMessage, startVisualWebAutomationRun, monitorActiveWebRun, recoverWebRunSession, resumeActiveWebRun, apiPreparationScroll, returnApiRunPreparation, executeAllAutomationCases, jiraConfigForm, jiraConfigLoading, jiraConfigTesting, jiraProjectJqlRows, jiraConfigValidationError, addJiraProjectJqlRow, removeJiraProjectJqlRow, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, templateOperationAdapter, templateConfigModule, templateConfig, casesModule, savedCases, editRow, webEditRow, environmentVisible, curlImportText, openEnvironmentEditor, loadWebRunCapabilities, workspaceSyncConflict, loadBackendBackedWorkspace, pushLocalWorkspaceToBackend, reloadBackendWorkspace, homeWorkspaceStatus, executionEnvironmentLibrary, webExecutionEnvironmentLibrary, editingEnvironment, environmentEditorKind, currentEnvironmentLibrary, environmentDraftDirty, generation, onProjectDataSelected, defects, reports, automationReports, selectedReportId, refreshAutomationReports, changePasswordDialogVisible, changePasswordForm, resetWorkspaceState, pauseActiveWebRun, stopActiveWebRun, assistantWorkspace, assistantPanelOpen, openAssistantPanel, closeAssistantPanel })
     : undefined
 
 return {
   testAccess,
-  presentation: { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
+  presentation: { notificationSource, searchSource, authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, openAssistantPage, openAssistantPanel, closeAssistantPanel, toggleAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef },
 }
 }

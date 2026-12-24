@@ -13,7 +13,7 @@ import { useTemplateConfig } from './useTemplateConfig'
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { useTemplateConfig().dispose(); vi.restoreAllMocks() })
 
 function setup() {
   localStorage.clear()
@@ -238,5 +238,79 @@ describe('用例类型覆盖全部类别', () => {
     expect(state.templateConfig.value.caseTypes.find((caseType) => caseType.id === 'web_only')!.appliesTo).toBe('performance')
     expect(persist).toHaveBeenCalledTimes(1)
     expect(state.saveStatusFor('types').state).toBe('saved')
+  })
+})
+
+describe('设置中心编辑与重命名', () => {
+  it('saves label, attributes and position in one write while retaining both interface projections', async () => {
+    const { state, persist, interfaceFields } = setup()
+    const original = interfaceFields()[0]
+    state.editFieldDraft(original.key)
+    Object.assign(state.fieldDraft.value!, { label: '更新后的字段', position: 2, visible: !original.visible })
+    expect(interfaceFields()[0]).toEqual(original)
+    expect(state.submitFieldDraft()).toBe(true)
+    await flushPromises()
+    expect(persist).toHaveBeenCalledTimes(1)
+    expect(interfaceFields()[1]).toMatchObject({ key: original.key, label: '更新后的字段', visible: !original.visible })
+    expect(state.templateConfig.value.interfaceFields).toEqual(interfaceFields())
+  })
+
+  it('rejects an invalid position, key replacement and stale template selection', () => {
+    const { state, persist, interfaceFields } = setup()
+    const original = interfaceFields()[0]
+    state.editFieldDraft(original.key)
+    state.fieldDraft.value!.position = 0
+    expect(state.submitFieldDraft()).toBe(false)
+    Object.assign(state.fieldDraft.value!, { position: 1, key: 'changedKey' })
+    expect(state.submitFieldDraft()).toBe(false)
+    state.fieldDraft.value!.key = original.key
+    state.selectedTemplateId.value = 'custom-template'
+    expect(state.submitFieldDraft()).toBe(false)
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('edits only the selected category and discards staged changes on cancel', async () => {
+    const { state, persist, interfaceFields } = setup()
+    const before = clone(interfaceFields())
+    state.selectedTemplateId.value = state.templateConfig.value.caseTemplates.find(t => t.kind === 'web_automation')!.id
+    const key = state.selectedTemplateFields.value[0].key
+    state.editFieldDraft(key)
+    state.fieldDraft.value!.label = '取消的表头'
+    state.cancelFieldDraft()
+    expect(persist).not.toHaveBeenCalled()
+    state.editFieldDraft(key)
+    state.fieldDraft.value!.label = '浏览器字段'
+    expect(state.submitFieldDraft()).toBe(true)
+    await flushPromises()
+    expect(state.selectedTemplateFields.value[0].label).toBe('浏览器字段')
+    expect(interfaceFields()).toEqual(before)
+  })
+
+  it('checks duplicate type names before saving an existing type', async () => {
+    const { state, persist } = setup()
+    const [one, two] = state.allCaseTypes.value
+    state.editCaseTypeDraft(one.id)
+    state.caseTypeDraft.value!.name = two.name
+    expect(state.submitCaseTypeDraft()).toBe(false)
+    expect(persist).not.toHaveBeenCalled()
+    Object.assign(state.caseTypeDraft.value!, { name: '更名类型', enabled: false })
+    expect(state.submitCaseTypeDraft()).toBe(true)
+    await flushPromises()
+    expect(state.allCaseTypes.value[0]).toMatchObject({ id: one.id, name: '更名类型', enabled: false })
+    expect(persist).toHaveBeenCalledTimes(1)
+  })
+
+  it('validates the template name and invalidates a stale rename', async () => {
+    const { state, persist } = setup()
+    const copy = state.beginTemplateNameEdit(true)
+    expect(copy('  ')).not.toBe('')
+    expect(copy('自定义模板')).not.toBe('')
+    expect(copy('回归模板')).toBe('')
+    await flushPromises()
+    expect(state.selectedTemplate.value?.name).toBe('回归模板')
+    const rename = state.beginTemplateNameEdit(false)
+    state.selectedTemplateId.value = 'builtin-interface'
+    expect(rename('过期名称')).not.toBe('')
+    expect(persist).toHaveBeenCalledTimes(1)
   })
 })

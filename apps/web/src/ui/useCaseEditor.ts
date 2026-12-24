@@ -35,9 +35,15 @@ const editRow = reactive<InterfaceCaseRow>(emptyEditRow())
 
 const webEditRow = reactive<WebAutomationCaseRow>(emptyWebEditRow())
 
+// Template extensions may exist on only one case. Never carry them to the next draft.
+function clearDraft(row: InterfaceCaseRow | WebAutomationCaseRow) {
+  for (const key of Object.keys(row)) Reflect.deleteProperty(row, key)
+}
+
 const openEdit = (testCase: GeneratedInterfaceCase | SavedInterfaceCase) => {
   selectedCase.value = testCase
   selectedLibraryId.value = 'libraryId' in testCase ? testCase.libraryId : undefined
+  clearDraft(editRow)
   Object.assign(editRow, emptyEditRow(), testCase.row)
   editVisible.value = true
 }
@@ -45,6 +51,7 @@ const openEdit = (testCase: GeneratedInterfaceCase | SavedInterfaceCase) => {
 const openWebEdit = (testCase: GeneratedWebAutomationCase | SavedWebAutomationCase) => {
   selectedCase.value = testCase
   selectedLibraryId.value = 'libraryId' in testCase ? testCase.libraryId : undefined
+  clearDraft(webEditRow)
   Object.assign(webEditRow, emptyWebEditRow(), testCase.row, {
     environmentId: testCase.row.environmentId || deps.webExecutionEnvironmentLibrary.value.activeEnvironmentId,
     steps: serializeWebAutomationSteps(testCase.metadata.steps)
@@ -186,9 +193,8 @@ const reset = () => {
   selectedCase.value = undefined
   selectedLibraryId.value = undefined
   editVisible.value = false
-  for (const row of [editRow, webEditRow]) {
-    for (const key of Object.keys(row)) delete (row as Record<string, unknown>)[key]
-  }
+  clearDraft(editRow)
+  clearDraft(webEditRow)
   Object.assign(editRow, emptyEditRow())
   Object.assign(webEditRow, emptyWebEditRow())
 }

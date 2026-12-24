@@ -60,7 +60,7 @@ describe('GlobalTopbar', () => {
     expect(wrapper.text()).toContain('支付平台')
     expect(wrapper.text()).toContain('用例库')
     expect(wrapper.get('input').element.value).toBe('登录')
-    expect(wrapper.get('input').attributes('aria-label')).toBe('搜索项目、用例或任务')
+    expect(wrapper.get('input').attributes('aria-label')).toBe('搜索名称、编号或模块')
 
     await wrapper.get('input').setValue('订单')
     expect(wrapper.emitted('update:searchValue')?.[0]).toEqual(['订单'])
@@ -100,7 +100,7 @@ describe('GlobalTopbar', () => {
     expect(conflict.text()).not.toContain('已同步')
   })
 
-  it('shows an honest search capability message when expanded and on Enter', async () => {
+  it('keeps the no-project state and restores focus on Escape', async () => {
     const wrapper = mount(GlobalTopbar, {
       attachTo: document.body,
       props: {
@@ -116,19 +116,19 @@ describe('GlobalTopbar', () => {
 
     const input = wrapper.get('input[type="search"]')
     const status = wrapper.get('[data-testid="global-search-status"]')
-    expect(input.attributes('aria-describedby')).toBe('studio-global-search-status')
+    expect(input.attributes('aria-controls')).toBe('global-results')
     expect(status.attributes('role')).toBe('status')
-    expect(status.text()).toBe('全局搜索暂未接入，请使用各模块筛选')
+    expect(status.text()).toBe('暂无可搜索的项目')
 
     await input.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.get('[data-testid="global-search-status"]').text()).toBe('全局搜索暂未接入，请使用各模块筛选')
+    expect(wrapper.get('[data-testid="global-search-status"]').text()).toBe('暂无可搜索的项目')
 
     await input.trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('[data-testid="global-search-status"]').exists()).toBe(false)
     expect(document.activeElement).toBe(searchToggle.element)
   })
 
-  it('opens a local notification notice with close, Escape, outside-click, and mutual exclusion behavior', async () => {
+  it('opens the notification panel with close, Escape, outside-click, and mutual exclusion behavior', async () => {
     const wrapper = mount(GlobalTopbar, {
       attachTo: document.body,
       props: {
@@ -151,9 +151,8 @@ describe('GlobalTopbar', () => {
     await nextTick()
     expect(notificationToggle.attributes('aria-expanded')).toBe('true')
     expect(panel.attributes('role')).toBe('dialog')
-    expect(panel.text()).toContain('通知数据源尚未接入，暂不展示通知')
-    expect(panel.text()).not.toContain('0')
-    expect(panel.text()).not.toContain('已读')
+    expect(panel.text()).toContain('暂无通知')
+    expect(panel.get('header .quiet').attributes('disabled')).toBeDefined()
     expect(panel.attributes('tabindex')).toBe('-1')
     expect(panel.find('button[aria-label="关闭通知面板"]').exists()).toBe(true)
     expect(document.activeElement).toBe(panel.element)

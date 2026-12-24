@@ -193,6 +193,7 @@ export const filterDefectDrafts = (drafts: DefectDraft[], filters: DefectFilters
     return [
       draft.defectId,
       draft.summary,
+      draft.assignee,
       draft.description,
       draft.sourceCaseId,
       draft.sourceReportCaseId,

@@ -10,6 +10,7 @@ import appSource from './App.vue?raw'
 import syncSource from './ui/useWorkspaceSync.ts?raw'
 import environmentSource from './components/automation/EnvironmentEditorPanel.vue?raw'
 import editorSource from './components/cases/CaseEditorDrawer.vue?raw'
+import { webFields } from './components/cases/caseEditorFields'
 
 const studioCanvasStyles = readFileSync(new URL('./styles/studio-canvas.css', import.meta.url), 'utf8')
 
@@ -52,18 +53,10 @@ describe('App shell structure', () => {
   })
 
   it('allows editing Web automation cases with runtime environment settings', () => {
-    const editStart = editorSource.indexOf('v-model="editVisible"')
-    const editEnd = editorSource.indexOf('</ResponsiveDrawer>', editStart)
-    // The block must stay bounded: a missing sentinel used to degrade this into
-    // "whole rest of file", where every label matched outside the drawer.
-    expect(editStart).toBeGreaterThan(-1)
-    expect(editEnd).toBeGreaterThan(editStart)
-    const editBlock = editorSource.slice(editStart, editEnd)
-
-    for (const label of ['运行环境', '应用访问地址', '浏览器', '视口', '等待策略', '截图策略', '失败重试次数']) {
-      expect(editBlock).toContain(label)
-    }
-    expect(editBlock).toContain('applySelectedWebEnvironmentToEditRow')
-    expect(editBlock).toContain('webExecutionEnvironmentLibrary.environments')
+    const model = { caseTypes: [], webExecutionEnvironmentLibrary: { environments: [{ id: 'test', name: '测试' }] } }
+    const runtime = webFields(model).find(group => group.label === '运行配置')!
+    expect(runtime.fields.map(f => f.label)).toEqual(['运行环境', '应用访问地址', '浏览器', '视口', '等待策略', '截图策略', '失败重试次数'])
+    expect(runtime.fields[0].options).toEqual([{ label: '测试', value: 'test' }])
+    expect(editorSource).toContain('props.model.applySelectedWebEnvironmentToEditRow()')
   })
 })

@@ -17,6 +17,7 @@ import './styles/controls.css'
 import './styles/drawer-footer-controls.css'
 import './styles/environment-controls.css'
 import './styles/focus-flat.css'
+import './styles/workspace-density.css'
 import App from './App.vue'
 
 createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')

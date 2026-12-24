@@ -12,7 +12,7 @@ describe('API case table narrow viewport contract', () => {
     }
     expect(mobile![1]).toMatch(/position:\s*static\s*!important/)
     expect(mobile![1]).toMatch(/box-shadow:\s*none\s*!important/)
-    expect(source).toContain('width="280" fixed="right"')
+    expect(source).toContain('resultMap.size || defectDraftByReportCaseId.size ? 280 : 160" fixed="right"')
     expect(source).toContain('width="140" fixed')
   })
 })

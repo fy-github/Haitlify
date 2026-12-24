@@ -1,431 +1,204 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, Braces, Check, ChevronDown, Monitor, Search, Server } from '@lucide/vue'
+import type { EnvironmentKind } from '../../ui/appPorts'
+
+const props = defineProps<{
+  kind: EnvironmentKind
+  environments: readonly { id: string; name: string; baseUrl?: string }[]
+  activeEnvironmentId?: string
+}>()
+const emit = defineEmits<{
+  'update:kind': [EnvironmentKind, string?]
+  select: [string]
+  back: [EnvironmentKind]
+}>()
+const modes = {
+  api: { title: 'API 测试', icon: Braces, preparation: 'API' },
+  web: { title: 'Web 测试', icon: Monitor, preparation: 'Web' }
+} satisfies Record<EnvironmentKind, { title: string; icon: typeof Braces; preparation: string }>
+const current = computed(() => modes[props.kind])
+const open = ref(false)
+const lastSelection: Partial<Record<EnvironmentKind, string>> = {}
+const query = ref('')
+const search = ref('')
+const picker = ref<HTMLElement>()
+const trigger = ref<HTMLButtonElement>()
+const filter = ref<HTMLInputElement>()
+const choices = computed(() => (Object.keys(modes) as EnvironmentKind[]).filter(key =>
+  modes[key].title.toLowerCase().includes(query.value.trim().toLowerCase())))
+const filteredEnvironments = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return props.environments.filter(item =>
+    item.name.toLowerCase().includes(term) || item.baseUrl?.toLowerCase().includes(term))
+})
+watch(() => props.kind, () => { search.value = '' })
+watch(() => props.environments.length, (count, previous) => {
+  if (count > previous) search.value = ''
+})
+watch(() => props.activeEnvironmentId, async () => {
+  await nextTick()
+  directory.value?.querySelector('[aria-current=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+})
+const directory = ref<HTMLElement>()
+function closeMenu() {
+  open.value = false
+  trigger.value?.focus()
+}
+async function toggleMenu() {
+  if (open.value) return closeMenu()
+  query.value = ''
+  open.value = true
+  await nextTick()
+  filter.value?.focus()
+}
+function choose(key?: EnvironmentKind) {
+  if (!key) return
+  closeMenu()
+  if (key === props.kind) return
+  lastSelection[props.kind] = props.activeEnvironmentId
+  const previous = lastSelection[key]
+  if (previous) emit('update:kind', key, previous)
+  else emit('update:kind', key)
+}
+function move(step: number) {
+  const buttons = Array.from(picker.value?.querySelectorAll<HTMLButtonElement>('[role=option]') ?? [])
+  const index = buttons.findIndex(button => button === document.activeElement)
+  const next = index < 0 && step < 0 ? buttons.length - 1 : index + step
+  if (buttons[next]) buttons[next].focus()
+  else filter.value?.focus()
+}
+function outside(event: Event) {
+  if (!picker.value?.contains(event.target as Node)) open.value = false
+}
+onMounted(() => document.addEventListener('pointerdown', outside))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
+</script>
+
 <template>
   <section class="environment-page" data-testid="environment-management-page">
     <header class="environment-page__head">
-      <div>
-        <h1>环境配置</h1>
-        <p>API 与 Web 运行环境集中管理；执行准备页选择环境，这里维护环境本身。</p>
-      </div>
-      <div class="environment-page__actions">
-        <div class="environment-kind-switch" role="group" aria-label="环境类别" data-testid="environment-kind-switch">
-          <button
-            type="button"
-            :aria-pressed="kind === 'api'"
-            @click="emit('update:kind', 'api')"
-          >API 环境</button>
-          <button
-            type="button"
-            :aria-pressed="kind === 'web'"
-            @click="emit('update:kind', 'web')"
-          >Web 环境</button>
+      <h1>环境配置</h1>
+      <div ref="picker" data-testid="environment-kind-switch" @focusout="!picker?.contains($event.relatedTarget as Node | null) && (open = false)" @keydown.esc.stop="closeMenu">
+        <button ref="trigger" class="mode" :aria-expanded="open" aria-haspopup="listbox" title="切换测试方式" @click="toggleMenu" @keydown.down.prevent="toggleMenu">
+          <component :is="current.icon" :size="16" />{{ current.title }}<ChevronDown :size="14" />
+        </button>
+        <div v-if="open" class="mode-menu" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)">
+          <label class="search"><Search :size="15" /><input ref="filter" v-model="query" placeholder="搜索测试方式" aria-label="搜索测试方式" @keydown.enter.prevent="!$event.isComposing && choose(choices[0])" /></label>
+          <div role="listbox" aria-label="测试方式">
+            <button v-for="key in choices" :key="key" role="option" :aria-selected="key === kind" @click="choose(key)">
+              <component :is="modes[key].icon" :size="17" />{{ modes[key].title }}<Check v-if="key === kind" :size="15" />
+            </button>
+            <p v-if="!choices.length">没有匹配的测试方式</p>
+          </div>
         </div>
-        <button
-          type="button"
-          class="environment-page__back"
-          data-testid="environment-back-to-preparation"
-          @click="emit('back', kind)"
-        >返回{{ kind === 'web' ? 'Web' : 'API' }}执行准备</button>
       </div>
+      <button class="environment-page__back" data-testid="environment-back-to-preparation" @click="emit('back', kind)">
+        <ArrowLeft :size="15" />返回 {{ current.preparation }} 执行准备
+      </button>
     </header>
-
     <div class="environment-page__body">
       <aside class="environment-page__directory">
-        <div class="environment-page__directory-head">
-          <strong>环境目录</strong>
-          <span>{{ filteredEnvironments.length }} / {{ environments.length }}</span>
-        </div>
-        <input
-          v-model="search"
-          class="environment-page__search"
-          type="search"
-          aria-label="搜索环境"
-          placeholder="搜索环境名称或地址"
-          data-testid="environment-search"
-        />
-        <div class="environment-page__directory-list" role="list">
-          <button
-            v-for="environment in filteredEnvironments"
-            :key="environment.id"
-            type="button"
-            role="listitem"
-            class="environment-page__directory-item"
-            :class="{ active: environment.id === activeEnvironmentId }"
-            :data-testid="'environment-directory-item'"
-            :data-environment-id="environment.id"
-            @click="emit('select', environment.id)"
-          >
-            <span>{{ environment.name }}</span>
-            <code>{{ environment.baseUrl || '未配置 Base URL' }}</code>
+        <div class="directory-head"><strong>环境目录</strong><small>{{ environments.length }}</small><slot name="directory-actions" /></div>
+        <label class="search"><Search :size="15" /><input v-model="search" type="search" aria-label="搜索环境" placeholder="搜索环境名称或地址" data-testid="environment-search" /></label>
+        <div ref="directory" class="directory-items">
+          <button v-for="item in filteredEnvironments" :key="item.id" :aria-current="item.id === activeEnvironmentId"
+            data-testid="environment-directory-item" :data-environment-id="item.id" @click="emit('select', item.id)">
+            <Server :size="16" />
+            <span><strong>{{ item.name }}</strong><small>{{ item.baseUrl || '未配置 Base URL' }}</small></span>
           </button>
-          <p
-            v-if="filteredEnvironments.length === 0"
-            class="environment-page__directory-empty"
-            data-testid="environment-directory-empty"
-          >没有匹配的环境，请调整搜索词。</p>
+          <p v-if="!filteredEnvironments.length" data-testid="environment-directory-empty">没有匹配的环境</p>
         </div>
-        <slot name="directory-actions" />
       </aside>
-
-      <div class="environment-page__editor" data-testid="environment-page-editor">
-        <slot />
-      </div>
+      <div class="environment-page__editor" data-testid="environment-page-editor"><slot /></div>
     </div>
   </section>
 </template>
 
-<script setup lang="ts">
-import { computed, ref } from 'vue'
-
-const props = defineProps<{
-  kind: 'api' | 'web'
-  environments: readonly { id: string; name: string; baseUrl?: string }[]
-  activeEnvironmentId?: string
-}>()
-
-const emit = defineEmits<{
-  'update:kind': ['api' | 'web']
-  select: [string]
-  back: ['api' | 'web']
-}>()
-
-const search = ref('')
-
-const filteredEnvironments = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) return props.environments
-  return props.environments.filter((environment) =>
-    environment.name.toLowerCase().includes(keyword)
-    || (environment.baseUrl || '').toLowerCase().includes(keyword)
-  )
-})
-</script>
-
 <style scoped>
-/* 环境配置独立页：与 API / Web 自动化共享执行模块的统一页头、留白与控件语言（仅本页作用域） */
-:global(.workspace.is-environment-management) {
-  display: block;
-  overflow-y: auto;
-  overflow-x: hidden;
-  background: var(--surface-page, #f2f7f5);
-}
-
+:global(.workspace.is-environment-management) { display: block; overflow: hidden; }
 .environment-page {
+  --directory-width: 260px;
+  --env-line: #e6ebef;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 24px 24px;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: 13px/1.55 var(--font-sans);
 }
-
-.environment-page__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
+.environment-page * { box-sizing: border-box; }
+.directory-items span, .search input, .directory-items { min-width: 0; }
+.environment-page__head, .directory-head, .search, button { display: flex; align-items: center; gap: 8px; }
+.environment-page__head { position: relative; flex: none; height: 68px; padding: 0 20px; gap: 12px; border-bottom: 1px solid var(--env-line); z-index: 3; }
+.environment-page .environment-page__head h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.5px; }
+button, input { font: inherit; color: inherit; border: 0; background: transparent; }
+button { height: 33px; padding: 0 10px; cursor: pointer; white-space: nowrap; border-radius: 9px; }
+button:hover { background: #eff3f4; color: var(--brand-primary); }
+button:focus-visible { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+svg { flex: none; }
+.mode { width: 132px; background: #f4f6f8; border: 1px solid #e5eaee; font-weight: 550; }
+.mode svg:first-child, [aria-selected=true] svg { color: var(--brand-primary); }
+.mode svg:last-child, [role=option] svg:nth-child(2) { margin-left: auto; }
+.mode svg:last-child { color: #657584; }
+.mode[aria-expanded=true] { background: #edf2f4; }
+.mode[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.mode-menu {
+  position: absolute;
+  inset: calc(100% - 9px) auto auto 11px;
+  width: calc(var(--directory-width) - 22px);
+  background: white;
+  padding: 7px;
+  border: 1px solid #dfe6eb;
+  border-radius: 14px;
+  box-shadow: 0 12px 35px #12203915, 0 3px 8px #1c2f3e06;
 }
-
-.environment-page__head h1 {
-  margin: 0;
-  color: #222936;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.6px;
-  line-height: 1.35;
+[role=listbox] { max-height: min(264px, 50dvh); overflow: auto; }
+[role=option] { width: 100%; height: 43px; gap: 10px; margin-top: 2px; color: #455565; }
+[role=option][aria-selected=true] { background: #f0f5f4; color: #1f3a36; }
+[role=option]:hover { background: #eaf0f2; }
+.environment-page__back { margin-left: auto; font-size: 12px; color: #58697b; }
+.environment-page__body { display: grid; grid-template-columns: var(--directory-width) minmax(0,1fr); min-height: 0; flex: 1; }
+.environment-page__directory { display: flex; flex-direction: column; min-height: 0; background: #fafbfc; border-right: 1px solid var(--env-line); padding: 19px 16px; }
+.directory-head { margin: 0 3px 12px; font-size: 14px; }
+.directory-head small { margin-right: auto; }
+.search { border: 1px solid #dfe5ea; color: #697989; border-radius: 9px; height: 34px; flex: none; margin-bottom: 13px; padding: 0 10px; font-size: 12px; }
+.search:focus-within { border-color: #96abae; }
+.search input { outline: 0; color: var(--text-primary); flex: 1; }
+.mode-menu .search { height: 37px; margin-bottom: 5px; border: none; border-bottom: 1px solid var(--env-line); border-radius: 0; }
+.directory-items { overflow: auto; scrollbar-width: thin; }
+.directory-items button { width: 100%; height: 62px; text-align: left; padding-inline: 11px; margin-bottom: 3px; gap: 11px; }
+.directory-items svg { color: #798995; }
+.directory-items strong, small { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.directory-items strong { font-weight: 550; }
+small, p { font-size: 12px; color: #718092; }
+p { text-align: center; }
+.directory-items [aria-current=true] { background: #ebf3f1; color: #145b54; }
+.directory-items [aria-current=true] svg { color: var(--brand-primary); }
+.environment-page__editor, .environment-page :deep(.environment-inline-editor-host) { height: 100%; min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  button, .mode svg { transition: background-color .15s, transform .14s, color .15s; }
+  button:active { transform: scale(.97); }
+  .mode-menu { animation: menu-in .15s ease-out; }
 }
-
-.environment-page__head p {
-  margin: 4px 0 0;
-  max-width: 660px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #6c7480;
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (max-width: 1080px) {
+  .environment-page { --directory-width: 222px; }
+  .environment-page__directory { padding: 16px 12px; }
+  .mode { width: 108px; padding: 0 6px; gap: 5px; }
+  .environment-page__head { padding: 0 14px; }
 }
-
-.environment-page__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
+@media (max-width: 760px) {
+  .environment-page__head { height: 57px; gap: 8px; }
+  .environment-page .environment-page__head h1 { font-size: 16px; }
+  .environment-page__back { font-size: 0; gap: 0; }
+  .environment-page__body { display: flex; flex-direction: column; }
+  .environment-page__directory { display: grid; grid-template-columns: 1fr auto; padding: 9px 14px; gap: 8px; border: none; border-bottom: 1px solid var(--env-line); flex: none; }
+  .directory-head { grid-area: 1/2; margin: 0; }
+  .directory-head strong, .directory-head small, .directory-items svg, .directory-items small { display: none; }
+  .search { margin: 0; }
+  .directory-items { grid-column: 1/-1; display: flex; gap: 4px; }
+  .directory-items button { width: auto; max-width: 170px; flex: none; height: 30px; margin: 0; }
 }
-
-.environment-kind-switch {
-  display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-  border-radius: 20px;
-  background: #eef3f1;
-}
-
-.environment-kind-switch button {
-  min-height: 30px;
-  padding: 6px 14px;
-  border: 0;
-  border-radius: 20px;
-  background: transparent;
-  color: #3f5a50;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.environment-kind-switch button[aria-pressed='true'] {
-  background: #fff;
-  color: #222936;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-}
-
-.environment-kind-switch button:focus-visible {
-  outline: 2px solid var(--brand-primary, #0f766e);
-  outline-offset: 1px;
-}
-
-.environment-page__back {
-  min-height: 34px;
-  padding: 8px 14px;
-  border: 1px solid #e5ece8;
-  border-radius: 20px;
-  background: #f4f7f6;
-  color: #3f5a50;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
-  box-shadow: none;
-  cursor: pointer;
-}
-
-.environment-page__back:hover,
-.environment-page__back:focus-visible {
-  background: #f4f7f6;
-  border-color: #e5ece8;
-  color: #3f5a50;
-  box-shadow: none;
-  outline: none;
-  filter: brightness(0.96);
-}
-
-.environment-page__body {
-  display: grid;
-  grid-template-columns: minmax(210px, 240px) minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-
-.environment-page__directory {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid #e2eeea;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
-}
-
-.environment-page__directory-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 11px;
-  color: #8a9890;
-}
-
-.environment-page__directory-head strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: #222936;
-}
-
-.environment-page__search {
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid #e2eeea;
-  border-radius: 10px;
-  background: #fff;
-  font-size: 12px;
-  color: #222936;
-}
-
-.environment-page__search:focus {
-  outline: 0;
-  border-color: var(--brand-primary, #0f766e);
-  box-shadow: 0 0 0 3px var(--brand-primary-focus, rgba(15, 118, 110, 0.28));
-}
-
-.environment-page__directory-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 420px;
-  overflow-y: auto;
-  padding: 2px;
-}
-
-.environment-page__directory-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  border: 1px solid #eef3f1;
-  border-radius: 10px;
-  background: #f9fcfb;
-  text-align: left;
-  font-size: 12px;
-  color: #222936;
-  cursor: pointer;
-}
-
-.environment-page__directory-item:hover {
-  background: #f4f7f6;
-}
-
-.environment-page__directory-item:focus-visible {
-  outline: 2px solid var(--brand-primary, #0f766e);
-  outline-offset: 1px;
-}
-
-.environment-page .environment-page__directory .environment-page__directory-item.active {
-  border-color: #cfe3da;
-  background: var(--brand-primary-subtle, #eef8f6);
-  color: var(--brand-primary-active, #115e59);
-  box-shadow: none;
-}
-
-.environment-page__directory-item code {
-  font-size: 10px;
-  color: #6c7480;
-  word-break: break-all;
-}
-
-.environment-page__directory-empty {
-  margin: 0;
-  font-size: 11px;
-  color: #6c7480;
-}
-
-.environment-page :deep(.environment-page__directory-actions > .el-button) {
-  min-height: 34px;
-  padding: 8px 14px;
-  border: 1px solid #e5ece8;
-  border-radius: 20px;
-  background: #f4f7f6;
-  color: #3f5a50;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
-  box-shadow: none;
-}
-
-.environment-page :deep(.environment-page__directory-actions > .el-button--primary) {
-  background: #54d9b5;
-  color: #153d32;
-  border-color: #42c5a3;
-  box-shadow: none;
-}
-
-.environment-page__editor {
-  min-width: 0;
-}
-
-.environment-page :deep(.environment-editor) {
-  gap: 16px;
-  padding: 18px 20px;
-  border: 1px solid #e2eeea;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
-}
-
-.environment-page :deep(.environment-section) {
-  gap: 12px;
-  padding: 0 0 16px;
-  border: 0;
-  border-bottom: 1px solid #eef3f1;
-  border-radius: 0;
-  background: transparent;
-}
-
-.environment-page :deep(.environment-section:last-of-type) {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.environment-page :deep(.environment-section__head strong) {
-  color: #222936;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.environment-page :deep(.environment-section__head span) {
-  color: #8a9890;
-  font-size: 11px;
-}
-
-@media (max-width: 900px) {
-  .environment-page__body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-
-  .environment-page__directory-list {
-    max-height: 160px;
-  }
-}
-
-@media (max-width: 640px) {
-  .environment-page {
-    padding: 14px 14px 18px;
-    gap: 12px;
-  }
-
-  .environment-page__head {
-    gap: 12px;
-  }
-
-  .environment-page__head h1 {
-    font-size: 22px;
-  }
-
-  .environment-page__actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
-  .environment-kind-switch {
-    flex: 1 1 auto;
-  }
-
-  .environment-kind-switch button {
-    flex: 1 1 auto;
-    min-height: 34px;
-  }
-
-  .environment-page__back {
-    flex: 1 1 auto;
-    min-height: 36px;
-  }
-
-  .environment-page__directory {
-    padding: 12px 14px;
-  }
-
-  .environment-page :deep(.environment-page__directory-actions) {
-    flex-direction: row;
-    gap: 8px;
-  }
-
-  .environment-page :deep(.environment-page__directory-actions > .el-button) {
-    flex: 1 1 0;
-    min-width: 0;
-    margin-left: 0;
-    min-height: 40px;
-    padding: 7px 10px;
-    font-size: 10px;
-  }
-
-  .environment-page :deep(.environment-editor) {
-    gap: 14px;
-    padding: 14px;
-  }
-}
-
 </style>

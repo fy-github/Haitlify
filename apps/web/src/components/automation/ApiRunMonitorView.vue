@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ExecutionPanel from './ExecutionPanel.vue'
+import ExecutionSections from './ExecutionSections.vue'
+import { Braces } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { apiMonitorCounts, apiMonitorLogs, apiMonitorStatusLabel, type ApiRunMonitor } from '../../domain/apiRunMonitor'
 
@@ -77,20 +80,58 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       </section>
     </div>
     <footer class="api-monitor-footer"><span>前端本次执行记录 · 队列来自确认快照 · 结果随实际执行返回</span></footer>
-    <el-drawer v-model="detailVisible" class="api-monitor-drawer" size="min(740px, calc(100vw - 48px))" :with-header="false" append-to-body aria-label="API 请求与断言详情" @closed="detailOpener?.focus({ preventScroll: true })">
-      <div v-if="selectedRow" class="api-monitor-drawer-inner" data-testid="api-monitor-detail">
-        <header class="api-monitor-drawer-header"><div><p>{{ selectedRow.caseId }} · 第 {{ selectedRow.loop }} 轮</p><h2>{{ selectedRow.testCase.name }}</h2></div><button type="button" aria-label="关闭请求详情" @click="closeDetail">×</button></header>
-        <div class="api-monitor-drawer-scroll">
-          <p class="api-monitor-drawer-note">{{ apiMonitorStatusLabel(selectedRow.status) }} · 仅显示本次执行实际记录；未完成的用例没有请求快照与响应。</p>
-          <section class="api-monitor-detail-section"><h3>请求</h3><pre v-if="selectedRow.result" class="api-monitor-detail-code">{{ formatValue(selectedRow.result.request) }}</pre><p v-else class="api-monitor-detail-empty">{{ selectedRow.status === 'pending' ? '尚未开始执行，没有请求记录。' : selectedRow.status === 'unreturned' ? '执行异常结束，没有回传请求记录。' : '正在执行，尚无实际请求快照。' }}</p></section>
-          <section class="api-monitor-detail-section"><h3>响应</h3><template v-if="selectedRow.result"><p class="api-monitor-result-status">实际状态：{{ selectedRow.result.actualStatus === undefined ? '未收到响应状态' : `HTTP ${selectedRow.result.actualStatus}` }} · 耗时 {{ selectedRow.result.durationMs }} ms</p><pre v-if="selectedRow.result.actualStatus !== undefined" class="api-monitor-detail-code">{{ formatValue(selectedRow.result.actualResponseBody !== undefined ? selectedRow.result.actualResponseBody : selectedRow.result.responseBody) }}</pre><p v-else class="api-monitor-detail-empty">请求错误，没有响应体。</p></template><p v-else class="api-monitor-detail-empty">{{ selectedRow.status === 'pending' ? '尚未开始执行，没有响应。' : selectedRow.status === 'unreturned' ? '执行异常结束，没有回传响应。' : '正在执行，尚无响应。' }}</p></section>
-          <section class="api-monitor-detail-section"><h3>断言与返回体一致度</h3><pre class="api-monitor-detail-code">期望状态：{{ selectedRow.testCase.expectedStatus }}
-返回体一致度阈值：{{ monitor.snapshot.options.responseBodyMatchThreshold ?? 100 }}%
-{{ selectedRow.testCase.assertions.join('\n') || '未配置附加断言' }}</pre><p v-if="!selectedRow.result" class="api-monitor-detail-empty">尚无断言执行结果。</p><template v-else><p class="api-monitor-result-status">执行结论：{{ apiMonitorStatusLabel(selectedRow.result.status) }}</p><p v-if="selectedRow.result.responseBodyMatch" class="api-monitor-result-status">返回体参数一致度：{{ selectedRow.result.responseBodyMatch.ratio }}%</p><pre v-if="selectedRow.result.errorMessage" class="api-monitor-detail-code api-monitor-error">{{ selectedRow.result.errorMessage }}</pre></template></section>
-          <section class="api-monitor-detail-section"><h3>来源用例</h3><p class="api-monitor-result-status">{{ selectedRow.testCase.sourceCaseId }} · {{ selectedRow.testCase.project }} / {{ selectedRow.testCase.module }}</p><p class="api-monitor-result-status">开始 {{ selectedRow.startedAt || '未开始' }} · 结束 {{ selectedRow.endedAt || '未结束' }}</p></section>
+    <el-drawer v-model="detailVisible" class="api-monitor-drawer xp-drawer" size="min(650px, 100vw)"
+      :with-header="false" append-to-body aria-label="API 请求与断言详情" @closed="detailOpener?.focus({ preventScroll: true })">
+      <ExecutionPanel v-if="selectedRow" title="请求与断言" :icon="Braces" data-testid="api-monitor-detail" @close="closeDetail">
+        <div class="xp-meta">
+          <strong :data-status="selectedRow.status">{{ apiMonitorStatusLabel(selectedRow.status) }}</strong>
+          <span>{{ selectedRow.caseId }}</span><span>第 {{ selectedRow.loop }} 轮</span>
+          <span v-if="selectedRow.result">{{ selectedRow.result.durationMs }} ms</span>
         </div>
-        <footer class="api-monitor-drawer-actions"><p>本次执行实际记录</p><button type="button" @click="closeDetail">关闭详情</button></footer>
-      </div>
+        <h3 class="xp-name">{{ selectedRow.testCase.name }}</h3>
+        <code v-if="selectedRow.result" class="xp-url">{{ selectedRow.result.request.method }} {{ selectedRow.result.request.url }}</code>
+        <p v-if="selectedRow.result?.errorMessage" class="xp-issue">{{ selectedRow.result.errorMessage }}</p>
+        <ExecutionSections v-if="detailVisible" v-slot="{ active }" :key="selectedRow.caseId"
+          :labels="['断言', '请求', '响应', '来源用例']">
+          <section v-show="active === '请求'">
+            <pre v-if="selectedRow.result">{{ formatValue(selectedRow.result.request) }}</pre>
+            <p v-else class="xp-empty">{{ selectedRow.status === 'pending' ? '尚未开始执行，没有请求记录。' : selectedRow.status === 'unreturned' ? '执行异常结束，没有回传请求记录。' : '正在执行，尚无实际请求快照。' }}</p>
+          </section>
+          <section v-show="active === '响应'">
+            <template v-if="selectedRow.result">
+              <p class="xp-property">实际状态：{{ selectedRow.result.actualStatus === undefined ? '未收到响应状态' : `HTTP ${selectedRow.result.actualStatus}` }} · 耗时 {{ selectedRow.result.durationMs }} ms</p>
+              <pre v-if="selectedRow.result.actualStatus !== undefined">{{ formatValue(selectedRow.result.actualResponseBody !== undefined ? selectedRow.result.actualResponseBody : selectedRow.result.responseBody) }}</pre>
+              <p v-else class="xp-empty">请求错误，没有响应体。</p>
+            </template>
+            <p v-else class="xp-empty">{{ selectedRow.status === 'pending' ? '尚未开始执行，没有响应。' : selectedRow.status === 'unreturned' ? '执行异常结束，没有回传响应。' : '正在执行，尚无响应。' }}</p>
+          </section>
+          <section v-show="active === '断言'">
+            <dl class="xp-summary">
+              <div><dt>期望状态</dt><dd>{{ selectedRow.testCase.expectedStatus }}</dd></div>
+              <div v-if="selectedRow.result"><dt>实际状态</dt><dd>{{ selectedRow.result.actualStatus ?? '未收到响应状态' }}</dd></div>
+              <div><dt>返回体一致度阈值</dt><dd>{{ monitor.snapshot.options.responseBodyMatchThreshold ?? 100 }}%</dd></div>
+              <div v-if="selectedRow.result?.responseBodyMatch">
+                <dt>返回体参数一致度</dt><dd>{{ selectedRow.result.responseBodyMatch.ratio }}%</dd>
+              </div>
+              <div v-if="selectedRow.result"><dt>执行结论</dt><dd>{{ apiMonitorStatusLabel(selectedRow.result.status) }}</dd></div>
+            </dl>
+            <pre v-if="selectedRow.testCase.assertions.length">{{ selectedRow.testCase.assertions.join('\n') }}</pre>
+            <p v-else class="xp-empty">未配置附加断言</p>
+            <p v-if="!selectedRow.result" class="xp-empty">尚无断言执行结果。</p>
+          </section>
+          <section v-show="active === '来源用例'">
+            <dl class="xp-summary">
+              <div><dt>来源用例</dt><dd>{{ selectedRow.testCase.sourceCaseId }}</dd></div>
+              <div><dt>项目 / 模块</dt><dd>{{ selectedRow.testCase.project }} / {{ selectedRow.testCase.module }}</dd></div>
+              <div><dt>开始</dt><dd>{{ selectedRow.startedAt || '未开始' }}</dd></div>
+              <div><dt>结束</dt><dd>{{ selectedRow.endedAt || '未结束' }}</dd></div>
+            </dl>
+          </section>
+        </ExecutionSections>
+        <template #footer>
+          <button type="button" class="xp-button" @click="closeDetail">关闭详情</button>
+        </template>
+      </ExecutionPanel>
     </el-drawer>
   </section>
 </template>

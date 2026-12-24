@@ -42,6 +42,34 @@ async function mountView(section: 'fields' | 'types', persistImpl?: (config: Tem
 const rows = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('tbody tr').filter((row) => !row.classes('s-empty'))
 
 describe('模板字段页的新增字段抽屉', () => {
+  it('keeps the key immutable and restores the edit button on cancel', async () => {
+    const { wrapper, persist } = await mountView('fields')
+    const opener = wrapper.get('button[aria-label="编辑 caseId"]')
+    await opener.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-field="key"]').attributes('readonly')).toBeDefined()
+    expect(document.activeElement?.getAttribute('data-field')).toBe('label')
+    await wrapper.get('[data-field="label"]').setValue('暂存表头')
+    await wrapper.get('[data-drawer="field"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(persist).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it('keeps the draft open for invalid positions, then saves once', async () => {
+    const { wrapper, state, persist } = await mountView('fields')
+    await wrapper.get('button[aria-label="编辑 caseId"]').trigger('click')
+    await wrapper.get('#field-position').setValue('0')
+    await wrapper.get('[data-action="submit-field"]').trigger('click')
+    expect(wrapper.get('[role="alert"]').text()).toContain('排序位置')
+    expect(persist).not.toHaveBeenCalled()
+    await wrapper.get('#field-position').setValue('3')
+    await wrapper.get('[data-action="submit-field"]').trigger('click')
+    await flushPromises()
+    expect(state.selectedTemplateFields.value[2].key).toBe('caseId')
+    expect(persist).toHaveBeenCalledTimes(1)
+  })
+
   it('opens a draft drawer instead of inserting a row immediately', async () => {
     const { wrapper } = await mountView('fields')
     const before = rows(wrapper).length

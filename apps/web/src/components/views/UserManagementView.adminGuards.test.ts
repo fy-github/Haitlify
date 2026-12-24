@@ -73,7 +73,10 @@ describe('用户管理:抽屉保存的账号保护', () => {
     const { wrapper, writes } = await mountView('admin')
     await editUser('admin')
 
-    ;(document.querySelector('.studio-responsive-drawer .el-switch') as HTMLElement).click()
+    const toggle = wrapper.findComponent({ name: 'ElSwitch' })
+    expect(toggle.props('disabled')).toBe(true)
+    // Also exercise the submission guard if a stale event bypasses the disabled UI.
+    toggle.vm.$emit('update:modelValue', false)
     await flushPromises()
     await clickText('保存修改')
 
@@ -88,7 +91,9 @@ describe('用户管理:抽屉保存的账号保护', () => {
 
     const viewerOption = Array.from(document.querySelectorAll('.user-role-option'))
       .find((option) => (option.textContent || '').includes('观察者')) as HTMLButtonElement
-    viewerOption.click()
+    expect(viewerOption.disabled).toBe(true)
+    const { setupState: state } = wrapper.vm.$ as unknown as { setupState: { draft: { role: string } } }
+    state.draft.role = 'VIEWER'
     await flushPromises()
     await clickText('保存修改')
 
@@ -103,7 +108,9 @@ describe('用户管理:抽屉保存的账号保护', () => {
 
     const viewerOption = Array.from(document.querySelectorAll('.user-role-option'))
       .find((option) => (option.textContent || '').includes('观察者')) as HTMLButtonElement
-    viewerOption.click()
+    expect(viewerOption.disabled).toBe(true)
+    const { setupState: state } = wrapper.vm.$ as unknown as { setupState: { draft: { role: string } } }
+    state.draft.role = 'VIEWER'
     await flushPromises()
     await clickText('保存修改')
 
@@ -176,12 +183,12 @@ describe('用户管理:创建校验与检索', () => {
 })
 
 describe('用户管理:抽屉版式', () => {
-  it('抽屉宽 740px 且底部按钮使用设计稿 footer', async () => {
+  it('抽屉宽 488px 且底部按钮使用设计稿 footer', async () => {
     const { wrapper } = await mountView('admin')
     await editUser('admin')
 
     const drawer = document.querySelector('.studio-responsive-drawer') as HTMLElement
-    expect((drawer.getAttribute('style') || '')).toContain('740px')
+    expect((drawer.getAttribute('style') || '')).toContain('488px')
     const actions = document.querySelector('.studio-responsive-drawer .drawer-actions') as HTMLElement | null
     expect(actions).toBeTruthy()
     expect(actions?.textContent || '').toContain('取消')

@@ -1,7 +1,7 @@
 /*
  * Web 执行（准备 / 运行配置 / 确认 / 监控）的定稿样式。
  * 数值全部取自 docs/design-baselines/haitlify/recovered/haitlify-web-v1 的 computed 实测：
- * 页头 H1 24px/600，顶部动作 11px / 34–35px 高 / 20px 圆角，运行配置抽屉 740px，
+ * 页头 H1 24px/600，顶部动作 11px / 34–35px 高 / 20px 圆角，运行配置抽屉 524px，
  * 监控 H1 23px，监控动作 11px/34px/19px，三列 218px / minmax(280px,1fr) / 310px。
  *
  * 该文件由 WebAutomationWorkspace.vue 以全局样式引入，故全部选择器使用 web-ed- 前缀，
@@ -38,10 +38,11 @@
   line-height: 1.6;
 }
 
-.web-ed-head__meta {
+.web-ed-head__reason {
   margin: 0;
-  color: #8a9890;
-  font-size: 11px;
+  color: #a34536;
+  overflow-wrap: anywhere;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -112,13 +113,13 @@
 
 /* 执行模块统一：页头不再套一层渐变卡片，工作区与 API / 环境配置共享浅色画布 */
 .workspace.is-web-automation:has(.web-automation-workspace) {
-  background: var(--surface-page, #f2f7f5);
+  background: #f7f8fa;
 }
 
 .web-automation-workspace[data-testid="web-automation-workspace"] {
-  padding: 20px 24px 24px;
-  gap: 14px;
-  background: transparent;
+  padding: 16px 24px;
+  gap: 12px;
+  background: #f7f8fa;
 }
 
 .web-automation-workspace .web-task-header.web-ed-head {
@@ -135,6 +136,10 @@
   border-radius: 12px;
   background: #fff;
   box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+@media (min-width: 901px) {
+  .web-ed-head .web-ed-btn { min-height: 36px; padding: 7px 13px; font-size: 13px; }
 }
 
 @media (max-width: 900px) {
@@ -170,118 +175,21 @@
     font-size: 10px;
   }
 
+  .web-ed-actions .web-ed-btn:not(.web-ed-btn--primary) { flex: 1 1 auto; font-size: 12px; }
+
   .web-ed-actions .web-ed-btn--primary {
+    font-size: 13px;
     flex: 1 1 100%;
   }
 }
 
-/* ── 运行配置抽屉内的参数表单（定稿 .api-form / .loop-stepper 实测值） ───────── */
-.web-ed-runtime-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 19px;
-}
-
-.web-ed-runtime-form .web-ed-field:nth-child(3) {
-  /* 循环次数按定稿占半列，与运行环境 / 执行浏览器同宽，不做整行拉伸。 */
-  grid-column: auto;
-}
-
-.web-ed-field {
-  display: grid;
-  min-width: 0;
-  gap: 8px;
-}
-
-.web-ed-field > span {
-  color: #7b8a80;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.web-ed-field .el-select,
-.web-ed-field .el-select__wrapper {
-  width: 100%;
-}
-
-.web-ed-field .el-select__wrapper {
-  min-height: 38px;
-  padding-inline: 11px;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 0 0 1px #dce7df inset;
-  font-size: 12px;
-}
-
-.web-ed-stepper {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 32px;
-  height: 36px;
-  align-items: stretch;
-  overflow: hidden;
-  background: #fff;
-  border: 1px solid #dce7df;
-  border-radius: 10px;
-}
-
-.web-ed-stepper button {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  color: #56655d;
-  background: #f5f7f6;
-  border: 0;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.web-ed-stepper button:disabled {
-  color: #b6c1ba;
-  cursor: not-allowed;
-}
-
-.web-ed-stepper button:focus-visible,
-.web-ed-stepper input:focus-visible {
-  outline: 2px solid #0f766e;
-  outline-offset: -2px;
-}
-
-.web-ed-stepper input {
-  min-width: 0;
-  padding: 0 8px;
-  color: #4c6555;
-  background: #fff;
-  border: 0;
-  border-inline: 1px solid #e6ece8;
-  font-family: inherit;
-  font-size: 12px;
-  text-align: center;
-}
-
-.web-ed-stepper__error {
-  color: #b83b52;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-@media (max-width: 640px) {
-  .web-ed-runtime-form {
-    grid-template-columns: 1fr;
-  }
-
-  .web-ed-stepper {
-    height: 44px;
-    grid-template-columns: 40px minmax(0, 1fr) 40px;
-  }
-}
-
-/* ── 740px 运行配置抽屉（定稿 .drawer 实测：min(740px,100vw-48px) / 24px 左圆角） ─ */
 .web-automation-workspace > .web-automation-workspace__grid,
 .web-automation-workspace > .web-automation-workspace__grid.is-compact {
-  /* 运行参数移入抽屉后工作台只剩三行，主区显式跨到末行，避免父级四行模板把表格压扁。 */
+  /* Only reserve a toolbar row when suites or failed cases are present. */
+  grid-row: 2 / -1;
+}
+
+.web-automation-workspace > .web-automation-workspace__session-bar + .web-automation-workspace__grid {
   grid-row: 3 / -1;
 }
 
@@ -304,177 +212,7 @@
   }
 }
 
-.web-ed-drawer.el-drawer {
-  width: 740px;
-  max-width: calc(100vw - 48px);
-  background: #fff;
-  border-left: 1px solid #e3e8e6;
-  border-radius: 24px 0 0 24px;
-  box-shadow: -15px 0 70px rgba(38, 59, 48, 0.12);
-}
-
-.web-ed-drawer .el-drawer__body {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-.web-ed-drawer__inner {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.web-ed-kicker {
-  margin: 0;
-  color: #81908b;
-  font-size: 10px;
-  letter-spacing: 0.6px;
-  line-height: 1.4;
-}
-
-.web-ed-drawer__head {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 25px 28px 18px;
-  border-bottom: 1px solid #edf0ee;
-}
-
-.web-ed-drawer__title {
-  margin: 6px 0 0;
-  color: #222936;
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.6;
-}
-
-.web-ed-drawer__sub {
-  margin: 5px 0 0;
-  color: #7b8882;
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.web-ed-drawer__close {
-  display: grid;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  padding: 0;
-  color: #65756d;
-  background: #f3f6f4;
-  border: 0;
-  border-radius: 50%;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.web-ed-drawer__close:focus-visible {
-  outline: 2px solid #0f766e;
-  outline-offset: 2px;
-}
-
-.web-ed-drawer__body {
-  display: grid;
-  flex: 1;
-  align-content: start;
-  gap: 20px;
-  min-height: 0;
-  padding: 22px 28px;
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
-.web-ed-drawer__note {
-  margin: 0;
-  padding: 12px;
-  color: #718377;
-  background: #f4f8f5;
-  border-radius: 11px;
-  font-size: 11px;
-  line-height: 1.9;
-}
-
-.web-ed-drawer__section {
-  display: grid;
-  gap: 8px;
-  padding-top: 20px;
-  border-top: 1px solid #e8eeea;
-}
-
-.web-ed-drawer__section h3 {
-  margin: 0;
-  color: #465e4f;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.web-ed-drawer__section p {
-  margin: 0;
-  color: #7c8c81;
-  font-size: 11px;
-  line-height: 1.7;
-}
-
-.web-ed-drawer__readonly {
-  color: #6d7f73 !important;
-}
-
-.web-ed-drawer__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 15px;
-  padding: 13px 0;
-  color: #718177;
-  font-size: 11px;
-  line-height: 1.7;
-}
-
-.web-ed-drawer__row strong {
-  color: #546a5c;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.web-ed-drawer__row p {
-  margin: 5px 0 0;
-}
-
-.web-ed-drawer__error {
-  margin: 0;
-  padding: 10px 12px;
-  color: #b83b52;
-  background: #fff0f3;
-  border: 1px solid #efbdc8;
-  border-radius: 10px;
-  font-size: 11px;
-}
-
-.web-ed-drawer__foot {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 28px;
-  background: #fff;
-  border-top: 1px solid #edf0ee;
-}
-
-.web-ed-drawer__foot p {
-  margin: 0;
-  color: #8a9890;
-  font-size: 10px;
-}
+.web-ed-confirm .web-ed-btn { font-size: 13px; min-height: 36px; padding: 7px 14px; }
 
 /* ── 执行确认（定稿 #run-confirm：19px 标题 / 90px+1fr 摘要 / 完整检查） ─────── */
 .web-ed-confirm.el-dialog {
@@ -586,28 +324,6 @@
 }
 
 @media (max-width: 640px) {
-  .web-ed-drawer.el-drawer {
-    /* Element Plus receives the viewport-capped size prop; keep this local rule
-       as a belt-and-braces cap for its generated inline style. */
-    width: min(740px, calc(100vw - 48px));
-    max-width: calc(100vw - 48px);
-    border-radius: 0;
-    border-left: 0;
-  }
-
-  .web-ed-drawer__head {
-    padding: 20px 18px 15px;
-  }
-
-  .web-ed-drawer__body {
-    padding: 20px 18px;
-  }
-
-  .web-ed-drawer__foot {
-    padding: 13px 18px;
-    flex-wrap: wrap;
-  }
-
   .web-ed-confirm .el-dialog__header {
     padding: 18px 18px 0;
   }
@@ -1162,139 +878,6 @@
   line-height: 1.8;
 }
 
-/* ── 用例详情抽屉（独立于监控三列，取真实 case / result 字段） ──────────────── */
-.web-ed-detail-drawer.el-drawer {
-  width: 520px;
-  max-width: calc(100vw - 32px);
-  border-radius: 24px 0 0 24px;
-}
-
-.web-ed-detail-drawer .el-drawer__body {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-.web-ed-detail {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.web-ed-detail__body {
-  display: grid;
-  flex: 1;
-  align-content: start;
-  gap: 18px;
-  min-height: 0;
-  padding: 20px 28px;
-  overflow: auto;
-}
-
-.web-ed-detail__list {
-  display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
-  gap: 10px;
-  margin: 0;
-  font-size: 11px;
-}
-
-.web-ed-detail__list div {
-  display: contents;
-}
-
-.web-ed-detail__list dt {
-  color: #8a9890;
-}
-
-.web-ed-detail__list dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: #4c6555;
-  line-height: 1.6;
-}
-
-.web-ed-detail__section {
-  display: grid;
-  gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid #e8eeea;
-}
-
-.web-ed-detail__section h3 {
-  margin: 0;
-  color: #465e4f;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.web-ed-detail__section p {
-  margin: 0;
-  color: #7c8c81;
-  font-size: 11px;
-  line-height: 1.7;
-}
-
-.web-ed-detail__steps,
-.web-ed-detail__errors {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.web-ed-detail__steps li {
-  display: grid;
-  gap: 2px;
-  padding: 8px 0;
-  border-bottom: 1px solid #eef2ef;
-}
-
-.web-ed-detail__steps span {
-  color: #8b9a90;
-  font-size: 10px;
-}
-
-.web-ed-detail__steps strong {
-  color: #526b5b;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.web-ed-detail__steps small {
-  color: #8b9a90;
-  font-size: 10px;
-}
-
-.web-ed-detail__steps em,
-.web-ed-detail__errors li {
-  color: #bd765c;
-  font-size: 11px;
-  font-style: normal;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-
-.web-ed-detail__foot {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 14px 28px;
-  border-top: 1px solid #edf0ee;
-}
-
-.web-ed-detail__foot-actions {
-  display: flex;
-  gap: 8px;
-}
-
 @media (max-width: 1200px) {
   .web-ed-monitor__grid {
     grid-template-columns: 180px minmax(230px, 1fr) 248px;
@@ -1406,18 +989,5 @@
     min-height: 150px;
   }
 
-  .web-ed-detail-drawer.el-drawer {
-    width: 100%;
-    max-width: none;
-    border-radius: 0;
-  }
 
-  .web-ed-detail__body,
-  .web-ed-detail .web-ed-drawer__head {
-    padding-inline: 18px;
-  }
-
-  .web-ed-detail__foot {
-    padding: 12px 18px;
-  }
 }

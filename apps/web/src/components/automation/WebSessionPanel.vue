@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import WebSessionFrame from './WebSessionFrame.vue'
 import { RefreshCcw } from '@lucide/vue'
 import { listWebAutomationSessions } from '../../domain/webAutomationRunRepository'
 import type { WebAutomationSessionView } from '../../domain/webAutomation'
 import { getAuthSessionEpoch } from '../../domain/http'
 
-const props = defineProps<{ visible: boolean }>()
+const props = defineProps<{ visible: boolean; inline?: boolean }>()
 const emit = defineEmits<{ 'update:visible': [boolean] }>()
 
 const loading = ref(false)
@@ -91,14 +92,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="visible"
-    title="Session 状态"
-    width="min(720px, calc(100vw - 24px))"
-    :close-on-click-modal="false"
-    :teleported="false"
-    @update:model-value="updateVisible"
-  >
+  <WebSessionFrame :visible="visible" :inline="inline" @update:visible="updateVisible">
     <div class="web-session-panel" data-testid="web-session-panel">
       <div class="web-session-panel__toolbar">
         <span class="web-session-panel__count" data-testid="web-session-count" role="status" aria-live="polite">
@@ -110,8 +104,8 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="loading" class="web-session-panel__state" data-testid="web-session-loading">加载中…</div>
       <div v-else-if="error" class="web-session-panel__error" role="alert" data-testid="web-session-error">{{ error }}</div>
-      <el-empty v-else-if="!sessions.length" description="当前没有活跃的 runner 会话" :image-size="44" data-testid="web-session-empty" />
-      <div v-else class="web-session-panel__table-scroll" role="region" aria-label="Session 元数据表格" tabindex="0">
+      <el-empty v-else-if="!inline && !sessions.length" description="当前没有活跃的 runner 会话" :image-size="44" data-testid="web-session-empty" />
+      <div v-else-if="sessions.length" class="web-session-panel__table-scroll" role="region" aria-label="Session 元数据表格" tabindex="0">
       <table class="web-session-panel__table" data-testid="web-session-table">
         <thead>
           <tr>
@@ -138,7 +132,7 @@ onBeforeUnmount(() => {
       </table>
       </div>
     </div>
-  </el-dialog>
+  </WebSessionFrame>
 </template>
 
 <style scoped>

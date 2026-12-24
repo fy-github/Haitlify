@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { assistantReportKey } from './ui/assistantReport'
+import { provide, computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createAppWorkspace } from './ui/appWorkspace'
 import AppOverlays from './components/AppOverlays.vue'
 import AppRouteView from './components/AppRouteView.vue'
@@ -13,6 +14,7 @@ import HelpDrawer from './components/shell/HelpDrawer.vue'
 import AssistantChatPanel from './components/shell/AssistantChatPanel.vue'
 import DefectFailureBanner from './components/defects/DefectFailureBanner.vue'
 
+provide(assistantReportKey, ref(null))
 const { presentation, testAccess } = createAppWorkspace()
 defineExpose({ testAccess })
 const { authStatus, onLoginSuccess, isNarrowViewport, isCompactDesktop, narrowNavigationVisible, railCollapsed, sidebarGroups, activeSidebarItemId, sidebarBadges, isSettingsCenterNav, selectSidebarItem, expandStudioNavigation, helpVisible, globalSearch, studioProjectLabel, studioSectionLabel, workspaceSyncState, globalLongTaskLabel, currentUserInitials, currentUser, primaryAreas, activePrimaryId, toggleStudioNavigation, openActiveLongTask, selectPrimaryArea, toggleAssistantPanel, closeAssistantPanel, assistantPanelOpen, assistantWorkspace, handleLogout, openChangePasswordDialog, activeNav, generationKind, automationKind, isWorkbenchNav, templateConfigModule, workspaceSyncConflict, workspaceSyncConflictText, workspaceSyncLoading, pushLocalWorkspaceToBackend, reloadBackendWorkspace, dismissWorkspaceSyncConflict, isOnline, appRouteModel, caseEditorModel, curlPreviewModel, environmentEditorModel, webLoginDiscoveryModel, webLoginVerificationModel, executionLogModel, automationConversionModel, changePasswordModel, appRouteRef } = presentation
@@ -69,7 +71,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     :style="{ '--assistant-panel-width': `${dockedAssistantPanelWidth}px` }"
     :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
     :sidebar-visible="!isNarrowViewport"
-    :inspector-visible="!isCompactDesktop && assistantPanelOpen && activeNav !== 'assistant'"
+    :inspector-visible="!isCompactDesktop && (helpVisible || (assistantPanelOpen && activeNav !== 'assistant'))"
   >
     <template #sidebar>
       <PrimarySidebar
@@ -81,12 +83,15 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
         :settings-entry="!isSettingsCenterNav"
         @select="selectSidebarItem"
         @request-expand="expandStudioNavigation"
-        @help="helpVisible = true"
+        @help="helpVisible = !helpVisible"
       />
     </template>
 
     <template #topbar>
       <GlobalTopbar
+        :key="currentUser?.id ?? currentUser?.username"
+        :search-source="presentation.searchSource"
+        :notification-source="presentation.notificationSource"
         v-model:search-value="globalSearch"
         :sidebar-collapsed="isNarrowViewport ? !narrowNavigationVisible : railCollapsed"
         :project-label="studioProjectLabel"
@@ -95,6 +100,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
         :task-status-label="globalLongTaskLabel"
         :user-initials="currentUserInitials"
         :user-display-name="currentUser?.displayName || currentUser?.username || ''"
+        :assistant-open="assistantPanelOpen"
         :primary-areas="primaryAreas"
         :active-primary-id="activePrimaryId"
         @toggle-sidebar="toggleStudioNavigation"
@@ -107,7 +113,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     </template>
 
     <template #inspector>
-      <AssistantChatPanel
+      <div v-if="helpVisible" id="help-dock" />
+      <AssistantChatPanel v-else
         :user="currentUser"
         :workspace="assistantWorkspace"
         :width="dockedAssistantPanelWidth"
@@ -196,13 +203,13 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackAssistantViewpor
     />
   </ResponsiveDrawer>
 
-  <HelpDrawer v-if="authStatus === 'authenticated'" v-model="helpVisible" />
+  <HelpDrawer v-if="authStatus === 'authenticated'" v-model="helpVisible" :nav="activeNav" :compact="isCompactDesktop" :key="currentUser?.id ?? currentUser?.username" />
 
   <ResponsiveDrawer
     v-if="isCompactDesktop && activeNav !== 'assistant'"
     v-model="assistantPanelOpen"
     class="studio-assistant-drawer"
-    title="项目助手"
+    title="AI 助手"
     :size="assistantDrawerSize"
     direction="rtl"
   >

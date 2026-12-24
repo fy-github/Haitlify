@@ -69,7 +69,7 @@ describe('App global assistant panel', () => {
     await flushPromises()
     expect(panel.get('[role="log"]').text()).toContain('检查登录需求')
 
-    await panel.get('[aria-label="收起项目助手"]').trigger('click')
+    await panel.get('[aria-label="收起AI 助手"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="assistant-panel"]').exists()).toBe(false)
 
@@ -131,7 +131,7 @@ describe('App global assistant panel', () => {
     expect(window.location.pathname).toBe(homePath)
     expect(wrapper.find('[data-testid="assistant-panel"]').exists()).toBe(true)
 
-    await wrapper.get('[aria-label="收起项目助手"]').trigger('click')
+    await wrapper.get('[aria-label="收起AI 助手"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="assistant-panel"]').exists()).toBe(false)
 
@@ -165,6 +165,6 @@ describe('App global assistant panel', () => {
     await openPanel(wrapper)
     const reopened = wrapper.get('[data-testid="assistant-panel"]')
     expect(reopened.get('[role="log"]').text()).not.toContain('登出前的问题')
-    expect(reopened.text()).toContain('从一个问题开始')
+    expect(reopened.text()).toContain('想从哪里开始？')
   })
 })

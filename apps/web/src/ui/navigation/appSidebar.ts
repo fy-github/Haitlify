@@ -108,7 +108,7 @@ export interface SidebarGroup {
 
 export type SidebarBadges = Partial<Record<SidebarItemId, number | string>>
 
-/** 顶部一级工作区导航(白色胶囊)。一个工作区对应一个侧边栏分组,点击落到该分组的第一项。 */
+/** 顶部一级工作区导航(白色胶囊)。一个工作区对应一个侧边栏分组,首次进入时打开默认页面。 */
 export type PrimaryAreaId = 'home' | 'cases' | 'execution' | 'quality' | 'overview' | 'settings'
 
 export interface PrimaryArea {

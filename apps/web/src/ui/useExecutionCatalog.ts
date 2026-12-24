@@ -2,28 +2,17 @@ import { computed, reactive, ref } from 'vue'
 import { listSavedAutomationCases, type SavedAutomationCase } from '../domain/automationRepository'
 import { listSavedWebAutomationRunCases, type SavedWebAutomationRunCase } from '../domain/webAutomationRepository'
 import { type WebAutomationRunStatus } from '../domain/webAutomation'
-import { buildAutomationGenerationScope } from '../domain/automationGenerationScope'
 import { buildWebAutomationScope } from '../domain/webAutomationWorkspaceView'
-import { type SavedInterfaceCase } from '../domain/caseRepository'
 import { buildAutomationCaseIndex, collectAutomationMethods, collectAutomationModules, filterAutomationRecords } from '../domain/automationView'
 import type { WebCaseStatusFilter } from '../components/automation/WebAutomationCaseTable.vue'
 import { isDesignOriginAutomationCase } from '../domain/designOrigin'
-import type { SavedWebAutomationCase } from '../domain/webAutomationCase'
 import type { Ref } from 'vue'
-import type { ComputedRef } from 'vue'
-import type { CaseDesignNavKind } from '../domain/appNavigation'
-import type { SavedCaseLibraryItem } from '../domain/caseLibraryView'
 
 interface Dependencies {
   localStorage: Storage
   webAutomationStatusFilter: Ref<WebCaseStatusFilter, WebCaseStatusFilter>
   webAutomationResultStatus: (testCase: SavedWebAutomationRunCase) => WebAutomationRunStatus | "pending"
   webAutomationSelectedIds: Ref<string[], string[]>
-  libraryCaseKind: Ref<CaseDesignNavKind, CaseDesignNavKind>
-  filteredLibraryCases: ComputedRef<SavedInterfaceCase[]>
-  filteredWebLibraryCases: ComputedRef<SavedCaseLibraryItem[]>
-  automationGenerateProject: Ref<string, string>
-  automationGenerateModule: Ref<string, string>
 }
 
 export function createExecutionCatalog(deps: Dependencies) {
@@ -93,16 +82,6 @@ const effectiveWebAutomationScope = computed(() =>
   buildWebAutomationScope(filteredWebAutomationCases.value, deps.webAutomationSelectedIds.value)
 )
 
-const automationGenerationScope = computed(() => buildAutomationGenerationScope(
-  deps.libraryCaseKind.value,
-  deps.filteredLibraryCases.value,
-  deps.filteredWebLibraryCases.value as SavedWebAutomationCase[],
-  {
-    project: deps.automationGenerateProject.value,
-    module: deps.automationGenerateModule.value
-  }
-))
-
 const refreshAutomationCases = () => {
   automationCases.value = listSavedAutomationCases(deps.localStorage)
   webAutomationCases.value = listSavedWebAutomationRunCases(deps.localStorage)
@@ -143,7 +122,6 @@ return {
   filteredAutomationCases,
   filteredWebAutomationCases,
   effectiveWebAutomationScope,
-  automationGenerationScope,
   refreshAutomationCases,
   resetAutomationFilters,
   collectWebAutomationProjects,

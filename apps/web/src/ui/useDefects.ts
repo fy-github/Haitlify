@@ -141,7 +141,7 @@ function createDefectsState(deps: DefectsDeps) {
     get: () => defectListContexts[defectSource.value].page,
     set: (page: number) => { defectListContexts[defectSource.value].page = page }
   })
-  const defectPageSize = 6
+  const defectPageSize = 10
   const defectEditForm = reactive({
     summary: '',
     projectName: '',
@@ -174,7 +174,7 @@ function createDefectsState(deps: DefectsDeps) {
       if (value !== 'ALL' && value !== (key === 'project' ? row.projectName : row[key])) return false
     }
     const keyword = defectFilter.keyword.trim().toLowerCase()
-    return !keyword || [row.id, row.summary, row.description, row.issueKey, row.draft.sourceCaseId,
+    return !keyword || [row.id, row.summary, row.description, row.issueKey, row.assignee, row.draft.sourceCaseId,
       row.draft.sourceReportCaseId, row.draft.faultCategory].join(' ').toLowerCase().includes(keyword)
   }))
   const defectPageCount = computed(() => Math.max(1, Math.ceil(filteredDefectIssues.value.length / defectPageSize)))

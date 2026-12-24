@@ -7,6 +7,7 @@ const props = withDefaults(defineProps<{
   latestRunLabel: string
   executeLabel: string
   canExecute: boolean
+  blockingReason?: string
 }>(), {
   executeLabel: '执行',
   canExecute: false
@@ -32,8 +33,8 @@ const execute = () => {
   <header class="web-task-header web-ed-head">
     <div class="web-ed-head__identity">
       <h1 class="web-ed-head__title">Web 自动化</h1>
-      <p class="web-ed-head__sub">选择执行范围，确认运行配置，再进入任务监控。</p>
-      <p class="web-ed-head__meta"><span>{{ latestRunLabel }}</span></p>
+      <p class="web-ed-head__sub">本次范围 {{ executableCount }} 条 · {{ latestRunLabel }}</p>
+      <p v-if="!canExecute && blockingReason" role="status" class="web-ed-head__reason">{{ blockingReason }}</p>
     </div>
 
     <div class="web-task-header__actions web-ed-actions">
@@ -49,6 +50,7 @@ const execute = () => {
         <Settings :size="14" aria-hidden="true" />
         运行配置
       </button>
+      <slot name="suite" />
       <button type="button" class="web-ed-btn" data-testid="export-web-cases" @click="emit('exportCases')">
         <Download :size="14" aria-hidden="true" />
         导出

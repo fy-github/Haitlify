@@ -17,8 +17,8 @@ export interface SaveAutomationCasesResult {
   total: number
 }
 
-export const listSavedAutomationCases = (storage: Storage): SavedAutomationCase[] =>
-  readAutomationCases(storage).sort((left, right) => {
+export const listSavedAutomationCases = (storage: Storage, strict = false): SavedAutomationCase[] =>
+  readAutomationCases(storage, strict).sort((left, right) => {
     const orderDelta = left.runOrder - right.runOrder
     return orderDelta === 0 ? right.savedAt.localeCompare(left.savedAt) : orderDelta
   })
@@ -89,17 +89,19 @@ export const deleteAutomationCasesByScope = (
   return current.length - next.length
 }
 
-const buildAutomationLibraryId = (testCase: ApiAutomationCaseDraft): string =>
+export const buildAutomationLibraryId = (testCase: ApiAutomationCaseDraft): string =>
   [testCase.project, testCase.module, testCase.path, testCase.method, testCase.sourceCaseId].join(':')
 
-const readAutomationCases = (storage: Storage): SavedAutomationCase[] => {
+const readAutomationCases = (storage: Storage, strict = false): SavedAutomationCase[] => {
   const raw = storage.getItem(AUTOMATION_LIBRARY_STORAGE_KEY)
-  if (!raw) return []
+  if (raw === null) return []
 
   try {
     const parsed = JSON.parse(raw)
+    if (strict && (!Array.isArray(parsed) || !parsed.every(isSavedAutomationCase))) throw new Error('invalid records')
     return Array.isArray(parsed) ? parsed.filter(isSavedAutomationCase) : []
   } catch {
+    if (strict) throw new Error('自动化库数据无法完整读取，已停止转换')
     return []
   }
 }

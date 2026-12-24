@@ -24,6 +24,7 @@ export interface AppRouteViewModel {
   handleHomeNavigate: (target: HomeNavigateTarget) => void
   retryHomeWorkspace: () => void
   currentUser: { id?: number | null | undefined; username: string; displayName: string; avatar?: string | undefined; role: string; mustChangePassword: boolean; } | null
+  overviewProjects: import('../domain/projectOverview').WorkspaceProject[]
   overviewStatus: OverviewStatus
   overviewError: string
   overviewAvailabilityChecked: boolean
@@ -52,7 +53,7 @@ export interface AppRouteViewModel {
   environmentEditorKind: EnvironmentKind
   currentEnvironmentLibrary: ExecutionEnvironmentLibrary
   editingEnvironment: SavedExecutionEnvironment
-  switchEnvironmentManagementKind: (kind: "api" | "web") => void
+  switchEnvironmentManagementKind: (kind: "api" | "web", environmentId?: string) => void
   selectEnvironmentFromPage: (environmentId: string) => void
   returnToPreparationFromEnvironments: (kind: "api" | "web") => void
   addExecutionEnvironment: (kind?: "api" | "web") => void

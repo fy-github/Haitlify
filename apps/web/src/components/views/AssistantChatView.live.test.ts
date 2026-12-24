@@ -125,7 +125,7 @@ describe('AssistantChatView live stream and layout', () => {
     })
     const { wrapper } = await mountWithLiveChat(fetchImpl)
     await wrapper.get('#assistant-project').setValue('8'); await flushPromises()
-    await wrapper.get('[data-testid="conversation-picker"]').setValue('c-history'); await flushPromises()
+    await wrapper.get('[data-testid="conversation-picker"] button[value="c-history"]').trigger('click'); await flushPromises()
 
     const logText = wrapper.get('[role="log"]').text()
     expect(logText.split('原始未决请求').length - 1).toBe(1)

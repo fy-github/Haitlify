@@ -120,7 +120,7 @@ describe('WebAutomationCaseTable', () => {
 
   it('keeps native checkbox semantics with a polished stable control surface', () => {
     expect(componentSource).toMatch(/input\[type='checkbox'\]\s*\{[^}]*appearance:\s*none;[^}]*width:\s*16px;[^}]*border:\s*1px solid var\(--border-strong\);/s)
-    expect(componentSource).toMatch(/input\[type='checkbox'\]:checked\s*\{[^}]*background:\s*var\(--brand-primary\);/s)
+    expect(componentSource).toMatch(/input\[type='checkbox'\]:checked\s*\{[^}]*background:\s*#f2faf7;/s)
     expect(componentSource).toMatch(/input\[type='checkbox'\]:checked::after\s*\{[^}]*transform:\s*rotate\(45deg\) scale\(1\);/s)
   })
 

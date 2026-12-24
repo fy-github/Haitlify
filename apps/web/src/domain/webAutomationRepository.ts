@@ -8,8 +8,8 @@ export interface SavedWebAutomationRunCase extends WebAutomationRunCase {
   savedAt: string
 }
 
-export const listSavedWebAutomationRunCases = (storage: Storage): SavedWebAutomationRunCase[] =>
-  readCases(storage).sort((left, right) => {
+export const listSavedWebAutomationRunCases = (storage: Storage, strict = false): SavedWebAutomationRunCase[] =>
+  readCases(storage, strict).sort((left, right) => {
     const orderDelta = left.runOrder - right.runOrder
     return orderDelta === 0 ? right.savedAt.localeCompare(left.savedAt) : orderDelta
   })
@@ -66,17 +66,19 @@ export const deleteWebAutomationRunCases = (storage: Storage, automationLibraryI
   return current.length - next.length
 }
 
-const buildAutomationLibraryId = (testCase: WebAutomationRunCase): string =>
+export const buildAutomationLibraryId = (testCase: WebAutomationRunCase): string =>
   [testCase.project, testCase.module, testCase.pageName, testCase.startUrl, testCase.sourceCaseId].join(':')
 
-const readCases = (storage: Storage): SavedWebAutomationRunCase[] => {
+const readCases = (storage: Storage, strict = false): SavedWebAutomationRunCase[] => {
   const raw = storage.getItem(WEB_AUTOMATION_LIBRARY_STORAGE_KEY)
-  if (!raw) return []
+  if (raw === null) return []
 
   try {
     const parsed = JSON.parse(raw)
+    if (strict && (!Array.isArray(parsed) || !parsed.every(isSavedRunCase))) throw new Error('invalid records')
     return Array.isArray(parsed) ? parsed.filter(isSavedRunCase) : []
   } catch {
+    if (strict) throw new Error('自动化库数据无法完整读取，已停止转换')
     return []
   }
 }
