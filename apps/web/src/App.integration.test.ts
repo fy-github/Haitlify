@@ -218,7 +218,7 @@ describe('App.vue integration', () => {
     const { default: App } = await import('./App.vue')
     const wrapper = mount(App as never, { global: { plugins: [ElementPlus] } })
     await vi.waitFor(() => {
-      expect(wrapper.find('h1').text()).toContain('Haitlify AI 测试平台')
+      expect(wrapper.find('h1').text()).toContain('欢迎回来')
     })
   })
 
