@@ -20,7 +20,10 @@ services:
         source: mysql-data
         target: /var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      # `mysqladmin ping` without credentials returns success on the temporary
+      # init server after an access-denied response. Authenticate against the
+      # final TCP listener so platform cannot race MySQL startup.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P 3306 -u \"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\""]
       interval: 5s
       timeout: 3s
       retries: 30
