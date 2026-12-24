@@ -32,7 +32,29 @@ start, inspect/readback, firewall application and durable cleanup are intentiona
 not executable in this slice. The supplied inventory is a dry-run fixture, not
 trusted runtime inventory. The placeholder image digests are not available images.
 
-## New configure protocol (application-owned, not Hermes)
+## Edge control protocol (application-owned, not Hermes)
+
+New Worker edges must use two phases on the trusted host-only control socket:
+`prepare` with the seven public identity fields (no capability) returns an exact
+identity readback with `ready=false`; data requests remain denied. Only after the
+single grant is durably committed may the host send `activate` with that same
+identity and the capability. It must compare both the activate ACK and a separate
+status readback (`ready=true`) for **each** edge before admitting a worker turn.
+An uncertain or partial result requires revocation and quarantine, not a blind
+activate retry. Either a prepared or active edge can be revoked using its exact
+public identity; a revoked incarnation cannot be prepared or activated again.
+The CLI accepts `{"op":"prepare","expected":{...}}` and
+`{"op":"activate","expected":{...},"capability":"..."}` via stdin. Ellipses
+are explanatory, not literal values; capability never appears in receipts.
+
+The one-step `configure` request below remains available **only with
+`--local-test`** (loopback listener and upstream). Production edge processes,
+including `--internal-test`, reject it; that mode is not an authorization
+bypass for the new Worker. Existing local test fixtures still use `configure`
+to cover the older edge protocol. Neither phase constitutes a production host
+adapter, a committed grant, or evidence of physical cleanup.
+
+### Legacy local-test configure
 
 Send on the trusted edge Unix socket:
 
@@ -292,10 +314,11 @@ network. Before enabling real start, the parent implementation must:
    other slots and same-tenant/different-user/project destinations; verify permitted
    MCP/provider flows. Inspect root/caps/mounts/network membership and old-resource
    inventory before/after. This requires a separately authorized Linux drill.
-4. Wire production binding allocation to pair configure/readback then admission,
-   revocation, expiry, owner disconnect, generation fencing and durable tombstones.
-   Revoke receipts fence subsequent sends; in-flight effects remain reconciliation
-   work. On control/configure uncertainty, destroy/quarantine—not auto retry/reuse.
+4. Wire production binding allocation to pair prepare/readback without capability,
+   commit one grant, activate/readback each edge, then admission; include revocation,
+   expiry, owner disconnect, generation fencing and durable tombstones. Revoke
+   receipts fence subsequent sends; in-flight effects remain reconciliation work.
+   On control/activation uncertainty, destroy/quarantine—not auto retry/reuse.
 5. Implement bounded host create/inspect/remove with immediate ownership recheck,
    exact IDs, no prune, durable cleanup/retry state, and actual deletion readback.
 
@@ -403,7 +426,7 @@ list/call forwarding exists, but real Hermes MCP SDK negotiation through this
 edge and the platform endpoint remains unverified. No actual provider API was
 contacted. Docker `apply` remains **BLOCKED** and real isolation is unverified.
 
-## Opt-in Linux lifecycle entry (development slice; production BLOCKED)
+## Opt-in lifecycle entry (development slice; production BLOCKED)
 
 `worker_lifecycle.py` is a **new explicit entry**, not a replacement for
 `worker.py`, its default `serve`, deployment templates or original regression gates.
@@ -467,7 +490,9 @@ and real MCP/provider-edge flows remain separate, unverified acceptance gates.
 Trusted `POOL_STARTUP_SECONDS` is REQUIRED (integer seconds, positive and no greater
 than `POOL_MAX_LIFETIME_SECONDS`); it has no default and cannot come from RPC.
 Existing lifetime rules remain 1–300 seconds. Startup does not reset on activity.
-The developer fixture can be invoked on the selected Linux/CPython 3.14.7 target:
+The developer fixture can be invoked on any host with the required process
+capabilities (the preflight checks capabilities, not OS name or Python patch
+version):
 
 ```sh
 POOL_STARTUP_SECONDS=1 POOL_MAX_LIFETIME_SECONDS=4 \
@@ -484,26 +509,36 @@ python3 -B deploy/isolated/worker-pool/tests/verify_worker_lifecycle_mutations.p
 configured factory), but **real
 factory/dependency/HOME loading through this new entry is NOT integrated or
 accepted**. No model, provider, MCP or context-capacity policy was changed to make
-fixtures pass. This entry is not wired into the launcher or provisioner. Tests fail
-rather than silently skip on unsupported systems; macOS/default Python 3.9 remains
-BLOCKED. Local macOS bootstrap-only tests are development probes, not platform
-support. Current preflight permits only the verified Linux aarch64/glibc 2.41
-CPython 3.14.7 tuple and exact audited `subprocess.py` SHA256
-`6628ffdd65c093a6c08cae01ffe82877d3ced515aac9e7be0cff16512c30a7d9`, plus the declared 64-bit glibc
-sigaction ABI, waitid/WNOWAIT, default native SIGCHLD without SA_NOCLDWAIT, one
-Python thread and no pending Popen reaper list. Native/thread reaper exclusion
-beyond this narrow supervisor still needs independent call-graph/syscall review.
+fixtures pass. This entry is not wired into the launcher or provisioner. Preflight
+selects a host process backend by capability (`waitid`, POSIX `waitpid`, or the
+portable Popen fallback) instead of pinning an OS name, machine, libc version or
+Python patch release, and probes pipe-select transport before spawning. On the
+POSIX backend it requires default Python-visible and native SIGCHLD disposition;
+all backends require one Python thread with no pending Popen reaper list. The
+`waitid` backend additionally rejects SA_NOCLDWAIT; the `waitpid` backend is the
+POSIX fallback used where `waitid` is absent. Hosts without a known native
+ABI or selectable pipe transport fail closed at preflight.
+This slice makes no Windows support claim: the Popen backend remains an explicit
+capability boundary, and hosts without selectable pipe transport are blocked
+before spawn. Windows gateway process-tree cleanup is not an accepted gate here.
+The dedicated lifecycle mutation runner requires the `waitid` capability and
+exits `BLOCKED` on other backends; it never treats that as a pass. Unit tests
+that assert `waitid`-only behaviour are skipped rather than treated as passes.
+`/proc/self/status` and the native sigaction check are consulted only where that
+backend exists. Native/thread reaper exclusion beyond
+this narrow supervisor still needs independent call-graph/syscall review.
 
 The owner retains a partial `SpawnOnly` before construction and keeps caller-owned
 raw fds in a consume-before-close ledger. Owned cleanup has one destructive group
-signal, non-consuming live observation, sole-owner bounded exact waitid reap,
+signal, non-consuming live observation, sole-owner bounded host-backend reap,
 SIGKILL exit verification, post-reap ESRCH and both endpoint closes. Candidate is
 not terminal: holding and GREEN resource cleanup are required before publication.
 Protocol outcome and resource cleanup remain separate; injected permission/close
 errors cannot become success after natural EOF. Cleanup uses the fixed
-`min(cleanup-entry, execution-deadline)+1.5s` budget; final delivery shares one 250ms
-window. These cooperative checks cannot interrupt native process construction or
-kernel close. Delivery failure exits nonzero and is not proof that cleanup failed.
+`min(cleanup-entry, execution-deadline)+1.5s` budget; the cleanup publication window is
+250ms, and the single terminal frame afterwards opens its own 250ms window capped by the
+execution deadline. These cooperative checks cannot interrupt native process construction
+or kernel close. Delivery failure exits nonzero and is not proof that cleanup failed.
 
 Before publication, control draining has a shared **128-frame / 65,536-byte /
 25ms** budget, capped by the final-delivery deadline. Health and denial writes use
@@ -516,7 +551,11 @@ readiness. Exact byte/time exhaustion conservatively fails even if the queue may
 already be empty. Caps are not silently raised and no request is replayed.
 
 An uncertain drain **must not publish `complete`**: it exits 1 and, if output is
-still usable, emits the existing fixed `error`/empty-text terminal payload. An I/O
+still usable, emits the existing fixed `error`/empty-text terminal payload. A pending
+stop ACK and that single terminal frame share a window opened **after** the drain
+(250 ms, capped by the execution deadline), so a drain that spends or overruns its cap
+cannot consume the only budget left to report the outcome; a slow drip that spans the
+drain time cap therefore still emits the fixed `error` frame. An I/O
 failure can instead terminate without a final event. No interrupt/close ACK is
 invented for an unconsumed request (uncertainty suppresses even pending stop ACKs).
 Resource cleanup may independently remain GREEN. Fully queued requests are not
@@ -529,8 +568,7 @@ The deadline checks bound cooperative I/O, not Python parsing or OS scheduling.
 New tests queue controls behind a real HELD barrier; they cover 127/128/256 health
 frames plus cancel, byte-cap/below-cap queues, buffered versus kernel remainder,
 real 1MiB input, time-barrier/slow-drip and actual stdout backpressure. These are
-lifecycle fixtures, not a real MCP/model acceptance claim. The mutation runner
-retains its original ten sites and adds publication-specific sites. Classification
+lifecycle fixtures, not a real MCP/model acceptance claim. The mutation runner retains its lifecycle sites and adds publication-specific sites. Classification
 requires a green baseline, exactly one started test, exact failure/subtest IDs and
 counts, and the specified AssertionError diagnostic. Duplicate identities,
 unrelated failures, errors, skips and timeouts cannot pass the gate.

@@ -74,6 +74,28 @@ class CaseTemplateControllerTest {
             .andExpect(jsonPath("$.updatedAt").isNotEmpty());
     }
 
+    @Test
+    void defaultTemplateIsPersistedSoEveryResponseCarriesAStableTimestamp() throws Exception {
+        long projectId = createProject("TPLDEF");
+
+        // 前端把「缺少有效 updatedAt」当成契约违约并永久挂起「模板配置未确认」横幅，
+        // 因此首次读取（尚未保存过任何模板）也必须给出真实、可持久比较的时间戳。
+        MvcResult first = mockMvc.perform(get("/api/projects/{projectId}/case-template/interface", projectId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.updatedAt").isNotEmpty())
+            .andReturn();
+        String firstTimestamp = com.jayway.jsonpath.JsonPath.read(
+            first.getResponse().getContentAsString(), "$.updatedAt");
+
+        // 第二次读取必须是同一版本，而不是每次重新生成一个「新时间」。
+        MvcResult second = mockMvc.perform(get("/api/projects/{projectId}/case-template/interface", projectId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.updatedAt").value(firstTimestamp))
+            .andReturn();
+        org.assertj.core.api.Assertions.assertThat(
+            second.getResponse().getContentAsString()).contains("caseId");
+    }
+
     private long createProject(String code) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/projects")
                 .contentType(MediaType.APPLICATION_JSON)

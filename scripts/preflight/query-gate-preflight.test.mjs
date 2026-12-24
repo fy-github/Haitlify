@@ -87,6 +87,11 @@ test('checked-in query compose passes with test-only credentials', () => {
   assert.equal(r.status, 0, r.stdout)
 })
 
+test('query-gate MySQL healthcheck authenticates over the final TCP listener', () => {
+  const compose = readFileSync(path.join(root, 'deploy/isolated/query-gate/compose.yaml'), 'utf8')
+  assert.match(compose, /test: \["CMD-SHELL", "mysqladmin ping -h 127\.0\.0\.1 -P 3306 -u \\\"\$\$MYSQL_USER\\\" -p\\\"\$\$MYSQL_PASSWORD\\\""\]/)
+})
+
 const negatives = [
   ['mutable java base', c => c.replace(/eclipse-temurin@sha256:b{64}/, 'eclipse-temurin:21-jdk'), 'query-gate-contract'],
   ['missing container', c => c.replace('    container_name: haitlify-isolated-query-gate-platform\n', ''), 'query-gate-contract'],
