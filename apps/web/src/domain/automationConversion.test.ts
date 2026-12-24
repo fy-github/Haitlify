@@ -7,11 +7,19 @@ import { generateAutomationCasesFromInterfaceCases } from './apiAutomation'
 import { generateWebAutomationCasesFromSavedCases } from './webAutomation'
 import { saveWebAutomationRunCases } from './webAutomationRepository'
 
-const row = { caseId: 'C1', title: '查询', project: '甲', module: '信息', priority: 'P1', caseType: '功能' }
+const row = {
+  caseId: 'C1', title: '查询', project: '甲', module: '信息', priority: 'P1', caseType: '功能',
+  tags: '信息,功能', remark: '', sourceFile: 'manual.yaml', viewport: '1440x900'
+}
 const item = { libraryId: 'source', savedAt: '2026-12-01', row,
   metadata: { path: '/list', method: 'GET', expectedStatus: 200, assertions: ['ok'], headers: { Authorization: 'sample-value' } } }
-const web = { ...item, row: { ...row, pageName: '列表', startUrl: '/home' },
-  metadata: { steps: [{ action: 'click', target: '#test' }], locators: [{ confirmed: true }] } }
+const web = { ...item, row: { ...row, pageName: '列表', startUrl: '/home', title: '查询' },
+  metadata: {
+    sourceFile: 'manual.yaml', sourceDocumentType: 'yaml', pageName: '列表', startUrl: '/home', browser: 'chromium', viewport: '1440x900',
+    steps: [{ id: 'step-1', name: '点击查询', action: 'click', targetType: 'locator', target: '#test' }],
+    locators: [{ id: 'locator-1', name: '查询按钮', locatorType: 'css', value: '#test', confirmed: true }],
+    assertions: [], variables: {}, runOrder: 1
+  } }
 
 describe('automation conversion snapshot', () => {
   beforeEach(() => localStorage.clear())
