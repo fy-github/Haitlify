@@ -23,12 +23,11 @@ export class AssistantGenerationRequestError extends Error {
   }
 }
 
-const generationStates = ['WAITING_WORKER', 'CONFIGURING', 'UNKNOWN', 'FAILED', 'RUNNING', 'READY'] as const
 export interface AssistantGenerationReceipt {
   generationId: string
   conversationId: string
   requestId: string
-  state: typeof generationStates[number]
+  state: 'WAITING_WORKER' | 'CONFIGURING' | 'UNKNOWN' | 'FAILED' | 'RUNNING' | 'READY'
   createdAt: string
   reconcileRequired: boolean
   targetRevision: string
@@ -101,10 +100,10 @@ function parseReceipt(value: unknown, conversationId: string, generationId?: str
     || !text(value.requestId) || (request && value.requestId !== request.requestId)
     || !text(value.targetRevision) || (request && value.targetRevision !== request.targetRevision)
     || !text(value.createdAt) || !Number.isFinite(Date.parse(value.createdAt))
-    || !generationStates.some(state => state === value.state)
+    || !['WAITING_WORKER', 'CONFIGURING', 'UNKNOWN', 'FAILED', 'RUNNING', 'READY'].includes(String(value.state))
     || typeof value.reconcileRequired !== 'boolean'
     || value.reconcileRequired !== (value.state === 'UNKNOWN')) invalid()
-  if (request && (value as AssistantGenerationReceipt).state !== 'WAITING_WORKER') invalid()
+  if (request && String((value as Record<string, unknown>).state) !== 'WAITING_WORKER') invalid()
   return value as unknown as AssistantGenerationReceipt
 }
 
@@ -208,7 +207,6 @@ export async function getAssistantGenerationRequest(
   const response = await (options.fetchImpl ?? authedFetch)(
     `${urlFor(options, conversationId)}/${encodeURIComponent(generationId)}`, { signal: options.signal })
   if (!response.ok) throw requestError(response.status, '生成状态读取失败')
-  if (response.status !== 200) invalid()
   return parseReceipt(await response.json().catch(() => undefined), conversationId, generationId)
 }
 
@@ -219,7 +217,6 @@ export async function getAssistantGenerationRequestByRequestId(
   const response = await (options.fetchImpl ?? authedFetch)(
     `${urlFor(options, conversationId)}?requestId=${encodeURIComponent(requestId)}`, { signal: options.signal })
   if (!response.ok) throw requestError(response.status, '生成状态读取失败')
-  if (response.status !== 200) invalid()
   const receipt = parseReceipt(await response.json().catch(() => undefined), conversationId)
   if (receipt.requestId !== requestId) invalid()
   return receipt

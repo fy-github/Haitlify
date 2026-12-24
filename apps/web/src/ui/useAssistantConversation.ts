@@ -41,7 +41,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
   const historyReady = ref(true)
   const historyOffset = ref(0)
   const contextError = computed(() => {
-    if (!context.user?.username?.trim()) return '请先登录后使用AI 助手。'
+    if (!context.user?.username?.trim()) return '请先登录后使用项目助手。'
     if (!Number.isSafeInteger(context.projectId) || (context.projectId ?? 0) <= 0) return '请选择有效项目后发送消息。'
     return ''
   })
@@ -121,8 +121,7 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
    * 只建会话，不发送任何消息轮：生成需求走会话级受理端点，不能借普通聊天入口。
    */
   const ensureConversation = async (requestId: string): Promise<string | null> => {
-    if (disposed || busy.value || unresolved.value || !historyReady.value || contextError.value
-      || !/^[A-Za-z0-9._-]{1,64}$/.test(requestId)) return null
+    if (disposed || contextError.value || !/^[A-Za-z0-9._-]{1,64}$/.test(requestId)) return null
     if (conversationId.value) return conversationId.value
     const generation = epoch
     const active = () => !disposed && generation === epoch
@@ -132,7 +131,11 @@ export const useAssistantConversation = (context: AssistantConversationContext) 
       const result = await createConversation({ fetchImpl: context.fetchImpl, signal: controller.signal },
         { projectId: context.projectId!, requestId })
       if (!active()) return null
-      conversationId.value = result.conversationId
+      // 并发建会话只认第一个结果，后到者复用同一会话，避免受理落进不同会话。
+      if (!conversationId.value) {
+        conversationId.value = result.conversationId
+        historyReady.value = true
+      }
       return conversationId.value
     } catch {
       if (active()) error.value = '对话建立失败，本轮未提交任何生成请求。'

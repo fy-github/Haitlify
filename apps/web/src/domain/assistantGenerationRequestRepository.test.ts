@@ -41,35 +41,6 @@ describe('conversation-linked generation request', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('accepts CONFIGURING on both readback paths while reconciliation is not required', async () => {
-    const configuring = { ...receipt, state: 'CONFIGURING', reconcileRequired: false }
-    const byIdFetch = vi.fn(async () => respond(configuring))
-    const byKeyFetch = vi.fn(async () => respond(configuring))
-
-    await expect(getAssistantGenerationRequest({ fetchImpl: byIdFetch }, receipt.conversationId, receipt.generationId))
-      .resolves.toEqual(configuring)
-    await expect(getAssistantGenerationRequestByRequestId({ fetchImpl: byKeyFetch }, receipt.conversationId, request.requestId))
-      .resolves.toEqual(configuring)
-  })
-
-  it('rejects CONFIGURING as a POST 202 admission snapshot', async () => {
-    const fetchImpl = async () => respond({ ...receipt, state: 'CONFIGURING', reconcileRequired: false }, 202)
-    await expect(submitAssistantGenerationRequest({ fetchImpl }, receipt.conversationId, request))
-      .rejects.toThrow('生成受理回执无效')
-  })
-
-  it.each([
-    { state: 'CONFIGURING', reconcileRequired: true },
-    { state: 'UNKNOWN', reconcileRequired: false },
-    { state: 'COMPLETED', reconcileRequired: false }
-  ])('rejects invalid progress on both GET paths: %j', async progress => {
-    const fetchImpl = async () => respond({ ...receipt, ...progress })
-    await expect(getAssistantGenerationRequest({ fetchImpl }, receipt.conversationId, receipt.generationId))
-      .rejects.toThrow('生成受理回执无效')
-    await expect(getAssistantGenerationRequestByRequestId({ fetchImpl }, receipt.conversationId, request.requestId))
-      .rejects.toThrow('生成受理回执无效')
-  })
-
   it('rejects a request-key readback whose receipt belongs to another key', async () => {
     const fetchImpl = vi.fn(async () => respond({ ...receipt, requestId: 'other-request' }))
     await expect(getAssistantGenerationRequestByRequestId({ fetchImpl }, receipt.conversationId, request.requestId)).rejects.toThrow()

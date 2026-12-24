@@ -228,8 +228,8 @@ class Host:
     def close(self):
         if self.state == 'closed':
             return
-        # A failed revoke is terminal on the wire. The outer finally may only
-        # retry local teardown, never replay the protocol or issue a late ACK.
+        # A failed revoke is terminal on the wire. A later outer finally may
+        # retry only local teardown; it must never replay revoke or emit an ACK.
         retry = self.state == 'cleanup_failed'
         self.state = 'cleanup_failed'
         errors = []

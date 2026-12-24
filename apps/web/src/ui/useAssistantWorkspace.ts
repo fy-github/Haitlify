@@ -105,7 +105,8 @@ export function createAssistantWorkspace(options: AssistantWorkspaceOptions) {
     fetchImpl: options.fetchImpl
   })
 
-  // 侧栏和独立页面可能被重新挂载，受理键和回执必须与工作区同寿命。
+  // Keep generation admission with the shared workspace so the dock and page
+  // cannot create separate receipts or lose the request-key fence.
   const generation = useGenerationRequest({
     get user() { return options.getUser() },
     get project() { return project.value },
@@ -123,6 +124,7 @@ export function createAssistantWorkspace(options: AssistantWorkspaceOptions) {
     showGeneration.value = false
     chat.newConversation()
   }
+
   watch(() => [project.value?.id, project.value?.tenantId], loadConversations, { flush: 'sync' })
   const selectConversation = async (id: string) => {
     if (chat.busy.value || chat.unresolved.value || generationLocked.value) return false

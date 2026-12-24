@@ -53,7 +53,7 @@ describe('AssistantChatView', () => {
     const writes = () => fetchImpl.mock.calls.filter(([url, init]) => url.includes('/generation-requests') && init?.method === 'POST')
     expect(writes()).toHaveLength(1)
     expect(wrapper.find('#assistant-input').exists()).toBe(false)
-    await button(wrapper, '刷新进度').trigger('click'); await flushPromises()
+    await button(wrapper, '刷新状态').trigger('click'); await flushPromises()
     await form.get('form').trigger('submit'); await flushPromises()
     expect(wrapper.get('[data-testid="generation-receipt"]').text()).toContain('READY')
     expect(writes()).toHaveLength(1)
@@ -430,7 +430,7 @@ describe('AssistantChatView', () => {
     ])
     expect(wrapper.findAll('button').some(item => item.text() === '查看草稿')).toBe(false)
 
-    await button(wrapper, '刷新进度').trigger('click'); await flushPromises()
+    await button(wrapper, '刷新状态').trigger('click'); await flushPromises()
     expect(wrapper.get('[data-testid="generation-receipt"]').text()).toContain('READY')
     expect(generationCalls().map(call => `${call.method} ${call.path}`)).toEqual([
       'POST /api/assistant/conversations/c-new/generation-requests',

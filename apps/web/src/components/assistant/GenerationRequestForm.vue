@@ -7,17 +7,19 @@ defineProps<{ form: GenerationRequestForm }>()
 <template>
   <section class="generation" data-testid="generation-request-form" aria-label="生成 Web 用例">
     <form @submit.prevent="form.submit">
-      <label>需求引用 <input v-model="form.fields.requirementRef" name="requirementRef" required maxlength="512" :disabled="form.working.value || form.unknown.value" /></label>
-      <label>需求原文 <textarea v-model="form.fields.requirementText" name="requirementText" rows="4" required maxlength="65536" :disabled="form.working.value || form.unknown.value" /></label>
-      <label>目标 URL <input v-model="form.fields.targetUrl" name="targetUrl" type="url" required maxlength="2048" placeholder="https://example.com/" :disabled="form.working.value || form.unknown.value" /></label>
-      <label>目标版本 <input v-model="form.fields.targetRevision" name="targetRevision" required maxlength="128" :disabled="form.working.value || form.unknown.value" /></label>
+      <label>需求引用 <input v-model="form.fields.requirementRef" name="requirementRef" required maxlength="512" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>需求原文 <textarea v-model="form.fields.requirementText" name="requirementText" rows="4" required maxlength="65536" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>目标 URL <input v-model="form.fields.targetUrl" name="targetUrl" type="url" required maxlength="2048" placeholder="https://example.com/" :disabled="form.busy.value || form.unknown.value" /></label>
+      <label>目标版本 <input v-model="form.fields.targetRevision" name="targetRevision" required maxlength="128" :disabled="form.busy.value || form.unknown.value" /></label>
       <div class="actions">
         <button type="submit" :disabled="!form.canSubmit.value">
-          {{ form.receipt.value ? '已受理' : form.busy.value ? '正在核对…' : '提交需求' }}
+          {{ form.busy.value ? '正在受理…' : form.receipt.value ? '已受理' : '提交需求' }}
         </button>
-        <button v-if="form.unknown.value" type="button" :disabled="form.working.value" @click="form.refresh">回读核对</button>
-        <button v-else-if="form.receipt.value" type="button" :disabled="form.working.value" @click="form.refresh">刷新进度</button>
-        <button v-if="form.receipt.value" type="button" :disabled="form.working.value" @click="form.clearDisplay">清除回执，另建需求</button>
+        <button v-if="form.unknown.value" type="button" :disabled="form.busy.value" @click="form.refresh">回读核对</button>
+        <button v-if="form.receipt.value" type="button" :disabled="form.working.value" @click="form.refreshStatus">
+          {{ form.statusBusy.value ? '正在刷新…' : '刷新状态' }}
+        </button>
+        <button type="button" :disabled="form.busy.value || form.unknown.value" @click="form.clearDisplay">清除显示</button>
       </div>
     </form>
     <p v-if="form.contextError.value" class="error" role="alert">{{ form.contextError.value }}</p>
@@ -70,7 +72,7 @@ defineProps<{ form: GenerationRequestForm }>()
         <small>{{ form.compiled.value.stepCount }} 步 · digest: {{ form.compiled.value.digest }}</small>
       </header>
       <pre data-testid="runner-json-preview">{{ form.compiled.value.payloadJson }}</pre>
-      <button type="button" :disabled="form.working.value" @click="form.downloadCompiled">下载 Runner JSON</button>
+      <button type="button" @click="form.downloadCompiled">下载 Runner JSON</button>
     </section>
   </section>
 </template>
@@ -78,13 +80,9 @@ defineProps<{ form: GenerationRequestForm }>()
 <style scoped>
 .generation { min-width: 0; padding: 10px 0 0; color: var(--text-primary); }
 .generation *, .generation *::before { box-sizing: border-box; }
-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; margin-bottom: 16px; min-width: 0; }
-input, textarea { min-width: 0; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 8px; background: transparent; color: var(--text-primary); line-height: 1.6; }
-input:focus, textarea:focus { outline: none; border-color: var(--border-strong); box-shadow: none; }
-textarea { resize: vertical; min-height: 110px; }
-button[type=submit] { background: var(--brand-primary); color: var(--brand-primary-contrast); border-color: transparent; }
-button:enabled:hover { filter: brightness(.95); }
-button:enabled:active { transform: scale(.97); }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin-bottom: 8px; min-width: 0; }
+input, textarea { min-width: 0; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-raised); color: var(--text-primary); }
+textarea { resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 button { font: inherit; font-size: 13px; padding: 7px 12px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-raised); color: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -92,7 +90,7 @@ p { font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
 .error { color: var(--color-danger, #bd3947); }
 small { display: block; color: var(--text-secondary); margin-top: 2px; }
 .draft-load { margin: 6px 0 8px; }
-.draft, .runner { display: grid; gap: 8px; margin: 8px 0; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: transparent; min-width: 0; overflow-wrap: anywhere; }
+.draft, .runner { display: grid; gap: 8px; margin: 8px 0; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-subtle); min-width: 0; }
 .draft__steps { margin: 0; padding-left: 20px; font-size: 12px; display: grid; gap: 5px; }
 .draft__steps li { overflow-wrap: anywhere; }
 .draft__steps code { margin-right: 4px; }
