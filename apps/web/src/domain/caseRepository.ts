@@ -228,13 +228,23 @@ const writeWebAutomationCases = (storage: Storage, cases: SavedWebAutomationCase
 const isSavedInterfaceCase = (value: unknown): value is SavedInterfaceCase => {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
-  return typeof record.libraryId === 'string' && typeof record.savedAt === 'string'
+  return typeof record.libraryId === 'string'
+    && typeof record.savedAt === 'string'
+    && hasStringFields(record.row, ['caseId', 'project', 'module', 'caseType', 'tags', 'remark'])
 }
 
 const isSavedWebAutomationCase = (value: unknown): value is SavedWebAutomationCase => {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
-  return typeof record.libraryId === 'string' && typeof record.savedAt === 'string'
+  return typeof record.libraryId === 'string'
+    && typeof record.savedAt === 'string'
+    && hasStringFields(record.row, ['caseId', 'project', 'module', 'pageName', 'title', 'caseType', 'startUrl', 'tags', 'sourceFile', 'remark'])
+}
+
+const hasStringFields = (value: unknown, fields: string[]): boolean => {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return fields.every((field) => typeof record[field] === 'string')
 }
 
 /** Commit only the reviewed records. Check the complete set before the single storage write. */

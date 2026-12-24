@@ -19,4 +19,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 .environment-inline-surface { min-width: 0; height: 100%; min-height: 0; }
 .environment-inline-surface > .environment-drawer { display: block; height: 100%; min-height: 0; }
 .environment-inline-surface .environment-list { display: none; }
+.environment-inline-surface .environment-drawer-actions { position: static; }
+.environment-inline-surface:has(.web-logout-step-row) .environment-drawer-actions { position: static; }
 </style>

@@ -90,5 +90,10 @@ const writeCases = (storage: Storage, cases: SavedWebAutomationRunCase[]) => {
 const isSavedRunCase = (value: unknown): value is SavedWebAutomationRunCase => {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
-  return typeof record.automationLibraryId === 'string' && typeof record.savedAt === 'string'
+  return typeof record.automationLibraryId === 'string'
+    && typeof record.savedAt === 'string'
+    && hasStringFields(record, ['id', 'sourceCaseId', 'project', 'module', 'pageName', 'name', 'startUrl', 'browser', 'viewport', 'authenticationMode'])
 }
+
+const hasStringFields = (record: Record<string, unknown>, fields: string[]): boolean =>
+  fields.every((field) => typeof record[field] === 'string')

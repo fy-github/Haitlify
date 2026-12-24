@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   testResult?: { state: 'idle' | 'success' | 'failed' | 'stale'; message: string; target: string }
   /** 已保存配置快照,用于页内「未保存修改」判断 */
   savedSnapshot?: string
+  /** 当前草稿相对已保存快照的状态，由 JiraConfigView 显示在同一状态条。 */
+  dirty?: boolean
   /** 保存前的前端校验结果(空表示无错误) */
   validationError?: string
   // UserManagementView 透传
@@ -41,6 +43,7 @@ const props = withDefaults(defineProps<{
   canEdit: true,
   testResult: () => ({ state: 'idle', message: '', target: '' }),
   savedSnapshot: '',
+  dirty: false,
   validationError: ''
 })
 
@@ -76,6 +79,7 @@ const templateSection = computed<'fields' | 'types'>(() => props.activeNav === '
           :sync-jql-form="syncJqlForm"
           :test-result="testResult"
           :saved-snapshot="savedSnapshot"
+        :dirty="dirty"
           :validation-error="validationError"
         />
       </div>

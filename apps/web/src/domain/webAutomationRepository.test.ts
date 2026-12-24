@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  WEB_AUTOMATION_LIBRARY_STORAGE_KEY,
   listSavedWebAutomationRunCases,
   saveWebAutomationRunCases,
   deleteWebAutomationRunCase,
@@ -93,5 +94,15 @@ describe('webAutomationRepository', () => {
     const saved = listSavedWebAutomationRunCases(storage)
 
     expect(saved[0].sourceCaseId).toBe('WEB-DESIGN-0001')
+  })
+
+  it('drops malformed local records before the UI indexes their row fields', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(WEB_AUTOMATION_LIBRARY_STORAGE_KEY, JSON.stringify([
+      { automationLibraryId: 'broken', savedAt: '2026-06-22T10:00:00.000Z' },
+      { automationLibraryId: 'broken-row', savedAt: '2026-06-22T10:00:00.000Z', row: null }
+    ]))
+
+    expect(listSavedWebAutomationRunCases(storage)).toEqual([])
   })
 })
