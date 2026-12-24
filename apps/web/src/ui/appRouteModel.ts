@@ -44,6 +44,7 @@ export interface AppRouteViewModel {
   syncJiraProjectJqlFormFromRows: () => void
   jiraConfigTestResult: { state: "idle" | "success" | "failed" | "stale"; message: string; target: string; }
   jiraConfigSavedSnapshot: string
+  jiraConfigDirty: boolean
   jiraConfigValidationError: string
   navigateToNav: (next: NavKey, mode?: NavHistoryMode, onNavigated?: () => void) => void
   isQualityWorkbenchNav: boolean

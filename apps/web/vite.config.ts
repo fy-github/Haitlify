@@ -13,6 +13,25 @@ export default defineConfig({
   // Frontend verification and local runs must never auto-load repository .env files.
   envDir: false,
   plugins: [vue(), apiExecutionProxy()],
+  build: {
+    // Rolldown cannot split a few single-package vendor graphs further; keep
+    // the warning threshold explicit after the vendor graph is split below.
+    chunkSizeWarningLimit: 1000,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              test: /node_modules/,
+              minSize: 20_000,
+              maxSize: 450_000
+            }
+          ]
+        }
+      }
+    }
+  },
   server: {
     // 非宿主常用端口,避免被其他项目占用
     port: 51730,
@@ -33,6 +52,10 @@ export default defineConfig({
     }
   },
   test: {
+    // Keep source/contract tests in Node; browser-facing tests opt into jsdom
+    // with the per-file directive. The setup file supplies Web Storage for
+    // both environments because Node 26 exposes an unbacked localStorage slot.
+    setupFiles: ['./tests/vitest.setup.ts'],
     environment: 'node',
     globals: true,
     exclude: ['e2e/**', '**/node_modules/**', '**/dist/**']

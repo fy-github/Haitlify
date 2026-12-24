@@ -23,12 +23,14 @@ const props = withDefaults(defineProps<{
   syncJqlForm: () => void
   testResult?: { state: 'idle' | 'success' | 'failed' | 'stale'; message: string; target: string }
   savedSnapshot?: string
+  dirty?: boolean
   validationError?: string
 }>(), {
   canEdit: true,
   readState: 'idle',
   testResult: () => ({ state: 'idle', message: '', target: '' }),
   savedSnapshot: '',
+  dirty: false,
   validationError: ''
 })
 
@@ -99,6 +101,7 @@ const readStatus = computed(() => {
 
   <div class="j-state-bar">
     <span data-testid="jira-read-state" :data-state="loading ? 'loading' : readState" role="status" aria-live="polite">{{ readStatus }}</span>
+    <span class="j-dirty-state" :class="{ 'is-dirty': dirty }" data-testid="jira-dirty-state" role="status">{{ dirty ? '有未保存修改' : '无未保存修改' }}</span>
     <span v-if="!canEdit" class="j-readonly-note" role="status">只读角色：可查看配置，不能保存、测试或增删映射</span>
   </div>
 

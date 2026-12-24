@@ -23,7 +23,7 @@ import type { HomeProject } from '../domain/homeWorkbench'
 import type { HomeRun } from '../domain/homeWorkbench'
 import type { HomeWorkItem } from '../domain/homeWorkbench'
 const props = defineProps<{ model: AppRouteViewModel }>()
-const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, currentNav, assistantWorkspace } = toRefs(props.model)
+const { isCaseWorkbenchNav, activeNav, homeRuns, homeWorkItems, homeProjects, homeWorkspaceStatus, homeWorkspaceError, handleHomeNavigate, retryHomeWorkspace, currentUser, overviewProjects, overviewStatus, overviewError, overviewAvailabilityChecked, checkOverviewAvailability, isSettingsCenterNav, canEdit, jiraConfigForm, jiraConfigLoading, jiraConfigReadState, jiraConfigTesting, jiraProjectJqlRows, loadJiraSettingsFromBackend, saveJiraSettings, testJiraConnection, addJiraProjectJqlRow, removeJiraProjectJqlRow, syncJiraProjectJqlFormFromRows, jiraConfigTestResult, jiraConfigSavedSnapshot, jiraConfigDirty, jiraConfigValidationError, navigateToNav, isQualityWorkbenchNav, automationKind, apiExecutionPageModel, webExecutionPageModel, environmentEditorKind, currentEnvironmentLibrary, editingEnvironment, switchEnvironmentManagementKind, selectEnvironmentFromPage, returnToPreparationFromEnvironments, addExecutionEnvironment, currentNav, assistantWorkspace } = toRefs(props.model)
 const homeViewRef = ref<InstanceType<typeof HomeView>>()
 const apiExecutionPageRef = ref<InstanceType<typeof ApiExecutionPage>>()
 const webAutomationWorkspaceRef = ref<InstanceType<typeof WebExecutionPage>>()
@@ -85,6 +85,7 @@ defineExpose({ homeViewRef, apiExecutionPageRef, webAutomationWorkspaceRef })
           :sync-jql-form="syncJiraProjectJqlFormFromRows"
           :test-result="jiraConfigTestResult"
           :saved-snapshot="jiraConfigSavedSnapshot"
+          :dirty="jiraConfigDirty"
           :validation-error="jiraConfigValidationError"
           :current-username="currentUser?.username || ''"
           @open-section="(section: 'fields' | 'types') => navigateToNav(section === 'types' ? 'caseTypes' : 'settings')"
