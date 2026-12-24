@@ -100,7 +100,8 @@ function parseReceipt(value: unknown, conversationId: string, generationId?: str
     || !text(value.requestId) || (request && value.requestId !== request.requestId)
     || !text(value.targetRevision) || (request && value.targetRevision !== request.targetRevision)
     || !text(value.createdAt) || !Number.isFinite(Date.parse(value.createdAt))
-    || !['WAITING_WORKER', 'CONFIGURING', 'UNKNOWN', 'FAILED', 'RUNNING', 'READY'].includes(String(value.state))
+    || (typeof value.state !== 'string')
+    || !['WAITING_WORKER', 'CONFIGURING', 'UNKNOWN', 'FAILED', 'RUNNING', 'READY'].includes(value.state)
     || typeof value.reconcileRequired !== 'boolean'
     || value.reconcileRequired !== (value.state === 'UNKNOWN')) invalid()
   if (request && String((value as Record<string, unknown>).state) !== 'WAITING_WORKER') invalid()

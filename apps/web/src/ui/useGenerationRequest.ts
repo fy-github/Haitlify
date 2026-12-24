@@ -65,6 +65,14 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     busy.value || statusBusy.value || draftBusy.value || confirmBusy.value || compileBusy.value)
   const ensure = context.ensureConversation
   const currentConversation = () => context.conversationId
+  const requestId = (prefix = ''): string | null => {
+    try {
+      const value = crypto.randomUUID()
+      return `${prefix}${value}`
+    } catch {
+      return null
+    }
+  }
 
   const positiveId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
   const contextError = computed(() => {
@@ -106,6 +114,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   }
 
   const clearDisplay = () => {
+    const wasUnknown = unknown.value
     if (receipt.value) pendingRequestId = null
     version += 1
     controller?.abort()
@@ -119,7 +128,9 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     draftBusy.value = false
     confirmBusy.value = false
     compileBusy.value = false
-    unknown.value = false
+    // An uncertain admission remains locked across display clearing and input edits.
+    // Only a successful request-key readback or a proven 404 may release it.
+    unknown.value = wasUnknown
     resetDraftFlow()
   }
   // 改输入或切上下文都作废本次受理显示与请求标识：迟到的响应不能再落到新上下文里。
@@ -132,6 +143,12 @@ export function useGenerationRequest(context: GenerationRequestContext) {
   const resetContext = () => invalidate()
   watch(fields, () => {
     if (restoringFields) return
+    if (unknown.value && submittedFields) {
+      restoringFields = true
+      Object.assign(fields, submittedFields)
+      restoringFields = false
+      return
+    }
     if (busy.value && submittedFields) {
       restoringFields = true
       Object.assign(fields, submittedFields)
@@ -173,7 +190,11 @@ export function useGenerationRequest(context: GenerationRequestContext) {
     try {
       let conversationId = boundConversationId ?? currentConversation() ?? ''
       if (!conversationId) {
-        const conversationKey = pendingCreateKey ??= `gen-conv-${crypto.randomUUID()}`
+        const conversationKey = pendingCreateKey ??= requestId('gen-conv-') ?? ''
+        if (!conversationKey) {
+          if (current()) error.value = '未提交：无法生成请求标识。'
+          return
+        }
         creatingConversation = true
         try {
           conversationId = await ensure(conversationKey) ?? ''
@@ -189,7 +210,11 @@ export function useGenerationRequest(context: GenerationRequestContext) {
         if (!current()) return
         boundConversationId = conversationId
       }
-      const requestKey = pendingRequestId ??= crypto.randomUUID()
+      const requestKey = pendingRequestId ??= requestId() ?? ''
+      if (!requestKey) {
+        if (current()) error.value = '未提交：无法生成请求标识。'
+        return
+      }
       const request: AssistantGenerationRequest = {
         requestId: requestKey, taskType: 'web_case_generation',
         requirementRef: fields.requirementRef, requirementText: fields.requirementText,
@@ -243,14 +268,21 @@ export function useGenerationRequest(context: GenerationRequestContext) {
       if (current()) {
         busy.value = false
         controller = null
-        submittedFields = null
+        if (!unknown.value) submittedFields = null
       }
     }
   }
 
   /** 结果未知时的显式回读：证实已受理就采用，证实不存在才解除锁定。 */
   const refresh = async () => {
-    if (disposed || busy.value || !unknown.value || !pendingRequestId) return
+    if (disposed || busy.value) return
+    // 保留旧调用方的显式刷新入口：未知受理结果走 requestId 回读，
+    // 已有受理回执则走 generationId 状态回读。两条路径都不轮询、不重投。
+    if (!unknown.value) {
+      if (receipt.value) return refreshStatus()
+      return
+    }
+    if (!pendingRequestId) return
     const currentVersion = version
     const current = () => !disposed && currentVersion === version
     const conversationId = boundConversationId ?? currentConversation() ?? ''
@@ -285,6 +317,7 @@ export function useGenerationRequest(context: GenerationRequestContext) {
       && receipt.value?.conversationId === expected.conversationId
     actionError.value = ''
     statusBusy.value = true
+    busy.value = true
     const { controller: item, options } = lifecycleOptions()
     try {
       const next = await getAssistantGenerationRequest(options, expected.conversationId, expected.generationId)
@@ -294,16 +327,22 @@ export function useGenerationRequest(context: GenerationRequestContext) {
         || next.requestId !== expected.requestId
         || next.targetRevision !== expected.targetRevision) {
         actionError.value = '生成状态回执身份不一致，已拒绝。'
+        error.value = '刷新失败：生成状态回执身份不一致，已拒绝。'
         return
       }
       receipt.value = next
       if (next.state !== 'READY') resetDraftFlow()
     } catch (failure) {
       if (!current()) return
-      actionError.value = failureMessage(failure, '生成状态刷新失败，结果未确认。')
+      const message = failureMessage(failure, '生成状态刷新失败，结果未确认。')
+      actionError.value = message
+      error.value = `刷新失败：${message}`
     } finally {
       lifecycleControllers.delete(item)
-      if (!disposed && currentVersion === version) statusBusy.value = false
+      if (!disposed && currentVersion === version) {
+        statusBusy.value = false
+        busy.value = false
+      }
     }
   }
 

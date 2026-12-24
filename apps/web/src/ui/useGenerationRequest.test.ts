@@ -106,6 +106,38 @@ describe('conversation-linked generation request form', () => {
     } finally { stop() }
   })
 
+  it.each(['requestId', 'generationId'])('adopts CONFIGURING via %s without replaying POST', async lookup => {
+    const path = '/api/assistant/conversations/conv-1/generation-requests'
+    const calls: string[] = []
+    let key = ''
+    const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl: async (url, init) => {
+      const target = at(url)
+      calls.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search}`)
+      if (init?.method === 'POST') {
+        key = json(init).requestId
+        if (lookup === 'requestId') throw new TypeError('lost reply')
+        return ok(admitted(key), 202)
+      }
+      return ok({ ...admitted(key), state: 'CONFIGURING', reconcileRequired: false })
+    } })
+    try {
+      await form.submit()
+      expect(key).toBeTruthy()
+      if (lookup === 'generationId') {
+        expect(form.receipt.value).toEqual(admitted(key))
+        await form.refresh()
+      }
+      const suffix = lookup === 'requestId' ? `?requestId=${encodeURIComponent(key)}` : '/gen-1'
+      expect(calls).toEqual([`POST ${path}`, `GET ${path}${suffix}`])
+      expect(form.receipt.value).toEqual({ ...admitted(key), state: 'CONFIGURING', reconcileRequired: false })
+      expect(form.unknown.value).toBe(false)
+      expect(form.error.value).toBe('')
+      expect(form.canSubmit.value).toBe(false)
+      await form.submit()
+      expect(calls).toHaveLength(2)
+    } finally { stop() }
+  })
+
   it('locks the request id when the readback cannot prove anything', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (at(url).searchParams.has('requestId')) return ok({ message: 'boom' }, 503)
@@ -139,6 +171,35 @@ describe('conversation-linked generation request form', () => {
       await form.submit()
       expect(seen).toHaveLength(2)
       expect(new Set(seen).size).toBe(1)
+    } finally { stop() }
+  })
+
+  it('never replays an accepted POST after live readback, even via direct submit', async () => {
+    let key = ''
+    const methods: string[] = []
+    const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl: async (url, init) => {
+      methods.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') {
+        key = json(init).requestId
+        return ok(admitted(key), 202)
+      }
+      return at(url).pathname.endsWith('/generation-requests/gen-1')
+        ? ok({ ...admitted(key), state: 'READY' }) : ok({}, 404)
+    } })
+    try {
+      await form.submit()
+      await form.submit()
+      expect(methods).toEqual(['POST'])
+      expect(form.canSubmit.value).toBe(false)
+      await form.refresh()
+      await form.submit()
+      expect(methods).toEqual(['POST', 'GET'])
+      expect(form.receipt.value).toEqual({ ...admitted(key), state: 'READY' })
+      form.fields.requirementText += '（新版）'
+      expect(form.canSubmit.value).toBe(true)
+      const previous = key
+      await form.submit()
+      expect(key).not.toBe(previous)
     } finally { stop() }
   })
 
@@ -224,9 +285,122 @@ describe('conversation-linked generation request form', () => {
     } finally { stop() }
   })
 
+  it('allows edits after a request-key readback has confirmed admission', async () => {
+    let key = ''
+    let revision = 'different'
+    const methods: string[] = []
+    const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl: async (url, init) => {
+      methods.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') {
+        key = json(init).requestId
+        throw new TypeError('lost reply')
+      }
+      return ok({ ...admitted(at(url).searchParams.get('requestId')), targetRevision: revision })
+    } })
+    try {
+      await form.submit()
+      expect(form.unknown.value).toBe(false)
+      form.clearDisplay()
+      form.fields.targetRevision = 'edited'
+      expect(form.unknown.value).toBe(false)
+      expect(form.fields.targetRevision).toBe('edited')
+      expect(methods).toEqual(['POST', 'GET'])
+    } finally { stop() }
+  })
+
+  it.each([{ requestId: 'other' }, { targetRevision: 'other' }, { state: ['READY'] }, { generationId: 'other' }])(
+    'retains the last confirmed status on invalid live GET %j', async mismatch => {
+      let key = ''
+      const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl: async (_url, init) => {
+        if (init?.method === 'POST') {
+          key = json(init).requestId
+          return ok(admitted(key), 202)
+        }
+        return ok({ ...admitted(key), state: 'READY', ...mismatch })
+      } })
+      try {
+        await form.submit()
+        await form.refresh()
+        expect(form.receipt.value).toEqual(admitted(key))
+        expect(form.error.value).toContain('刷新失败')
+        expect(form.canSubmit.value).toBe(false)
+      } finally { stop() }
+    })
+
+  it.each(['user', 'project', 'conversation'])('ignores a late progress read after switching %s', async axis => {
+    const actor = ref(user), selected = ref(project), conversation = ref('conv-1')
+    let release!: (result: Response) => void
+    let key = ''
+    const scope = effectScope()
+    const form = scope.run(() => useGenerationRequest({
+      get user() { return actor.value }, get project() { return selected.value },
+      get conversationId() { return conversation.value }, ensureConversation: async () => null,
+      fetchImpl: async (_url, init) => {
+        if (init?.method === 'POST') {
+          key = json(init).requestId
+          return ok(admitted(key, conversation.value), 202)
+        }
+        return new Promise<Response>(resolve => { release = resolve })
+      }
+    }))!
+    try {
+      Object.assign(form.fields, body)
+      await form.submit()
+      const first = key
+      const pending = form.refresh()
+      expect(form.busy.value).toBe(true)
+      if (axis === 'user') actor.value = { ...user, id: 74 }
+      if (axis === 'project') selected.value = { ...project, id: 9 }
+      if (axis === 'conversation') conversation.value = 'conv-2'
+      expect(form.fields.requirementText).toBe('')
+      Object.assign(form.fields, body)
+      await form.submit()
+      expect(key).not.toBe(first)
+      release(ok({ ...admitted(first), state: 'READY' }))
+      await pending
+      expect(form.receipt.value).toEqual(admitted(key, conversation.value))
+      expect(form.error.value).toBe('')
+    } finally { scope.stop() }
+  })
+
+  it('keeps a conflicting key blocked until the user changes intent', async () => {
+    const keys: string[] = []
+    const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl: async (_url, init) => {
+      keys.push(json(init).requestId)
+      return ok({}, 409)
+    } })
+    try {
+      await form.submit()
+      await form.clearDisplay()
+      await form.submit()
+      expect(keys).toHaveLength(1)
+      expect(form.unknown.value).toBe(true)
+      expect(form.error.value).toBe('')
+      form.fields.requirementText += '（新版）'
+      expect(form.fields.requirementText).toBe(body.requirementText)
+      expect(new Set(keys).size).toBe(1)
+    } finally { stop() }
+  })
+
+  it('does not strand the form when it cannot allocate a request key', async () => {
+    vi.stubGlobal('crypto', {})
+    const fetchImpl = vi.fn()
+    const { form, stop } = setup({ conversationId: 'conv-1', fetchImpl })
+    try {
+      await form.submit()
+      expect(fetchImpl).not.toHaveBeenCalled()
+      expect(form.unknown.value).toBe(false)
+      expect(form.error.value).toContain('未提交')
+    } finally { stop() }
+  })
+
   it('drops a late receipt after the conversation context changes', async () => {
     let release!: (value: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve })))
+    let key = ''
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>(resolve => {
+      key = json(init).requestId
+      release = resolve
+    })))
     const conversationId = ref('conv-1')
     const scope = effectScope()
     const form = scope.run(() => useGenerationRequest({
@@ -237,7 +411,7 @@ describe('conversation-linked generation request form', () => {
       const pending = form.submit()
       await Promise.resolve()
       conversationId.value = 'conv-2'
-      release(ok(admitted('request-1'), 202))
+      release(ok(admitted(key), 202))
       await pending
       expect(form.receipt.value).toBeNull()
     } finally { scope.stop() }
@@ -328,7 +502,7 @@ describe('generation status refresh and human draft review flow', () => {
       expect(form.draft.value).toBeNull()
       expect(form.compiled.value).toBeNull()
 
-      await form.refreshStatus()
+      await form.refresh()
       expect(form.receipt.value?.state).toBe('READY')
       expect(paths(calls)).toEqual([
         'POST /api/assistant/conversations/conv-1/generation-requests',
@@ -355,7 +529,7 @@ describe('generation status refresh and human draft review flow', () => {
       })
       try {
         await form.submit()
-        await form.refreshStatus()
+        await form.refresh()
         expect(form.receipt.value?.state).toBe(state)
         expect(form.receipt.value?.reconcileRequired).toBe(state === 'UNKNOWN')
         await form.loadDraft()
@@ -380,10 +554,10 @@ describe('generation status refresh and human draft review flow', () => {
     try {
       await form.submit()
       const admittedReceipt = form.receipt.value
-      await form.refreshStatus()
+      await form.refresh()
       expect(form.receipt.value).toBe(admittedReceipt)
       expect(form.receipt.value?.state).toBe('WAITING_WORKER')
-      expect(form.actionError.value).not.toBe('')
+      expect(form.error.value).toContain('刷新失败')
       expect(form.draft.value).toBeNull()
     } finally { stop() }
   })
@@ -410,7 +584,7 @@ describe('generation status refresh and human draft review flow', () => {
     Object.assign(form.fields, body)
     try {
       await form.submit()
-      const pending = form.refreshStatus()
+      const pending = form.refresh()
       await Promise.resolve()
       conversationId.value = 'conv-2'
       release(ok({ ...admitted(requestId, 'conv-1'), state: 'READY' }))
@@ -446,7 +620,7 @@ describe('generation status refresh and human draft review flow', () => {
     Object.assign(form.fields, body)
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       const pending = form.loadDraft()
       await Promise.resolve()
       conversationId.value = 'conv-2'
@@ -462,7 +636,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ draft: () => ok({ ...draftBody, state: 'APPROVED' }) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       expect(form.draft.value).toBeNull()
       expect(form.actionError.value).not.toBe('')
@@ -473,7 +647,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ draft: () => ok({ ...draftBody, targetRevision: 'r-other' }) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       expect(form.draft.value).toBeNull()
       expect(form.actionError.value).toContain('目标版本')
@@ -484,7 +658,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, calls, stop } = createFlow()
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       expect(form.draft.value?.state).toBe('DRAFT')
       expect(form.canConfirm.value).toBe(false)
@@ -518,7 +692,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ confirm: () => ok(reply) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       await form.confirmDraft()
@@ -537,7 +711,7 @@ describe('generation status refresh and human draft review flow', () => {
     })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       expect(form.canConfirm.value).toBe(false)
@@ -555,7 +729,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ confirm: () => new Promise<Response>(resolve => { release = resolve }) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       const pending = form.confirmDraft()
@@ -575,7 +749,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, calls, stop } = createFlow()
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       expect(form.canCompile.value).toBe(false)
       await form.compileDraft()
@@ -602,7 +776,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ compile: () => ok({ ...compiledBody, extra: true }) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       await form.confirmDraft()
@@ -617,7 +791,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow({ compile: () => new Promise<Response>(resolve => { release = resolve }) })
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       await form.confirmDraft()
@@ -653,7 +827,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow()
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.downloadCompiled()
       expect(createObjectURL).not.toHaveBeenCalled()
@@ -684,7 +858,7 @@ describe('generation status refresh and human draft review flow', () => {
     const { form, stop } = createFlow()
     try {
       await form.submit()
-      await form.refreshStatus()
+      await form.refresh()
       await form.loadDraft()
       form.confirmationChecked.value = true
       await form.confirmDraft()

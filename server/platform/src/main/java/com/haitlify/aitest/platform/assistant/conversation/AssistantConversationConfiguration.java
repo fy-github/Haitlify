@@ -78,8 +78,9 @@ class AssistantConversationConfiguration {
     @ConditionalOnProperty(name = "app.assistant.mcp.query.enabled", havingValue = "true")
     AssistantReadOnlyQueryProvisioner assistantReadOnlyQueryProvisioner(
             ReadOnlyCaseCapabilityRegistry registry,
+            ReadOnlyCaseQueryService queries,
             @Value("${app.assistant.mcp.query.public-base-url:}") String baseUrl) {
-        return new AssistantReadOnlyQueryProvisioner(registry, baseUrl);
+        return new AssistantReadOnlyQueryProvisioner(registry, baseUrl, queries);
     }
 
     @Bean(destroyMethod = "shutdown")

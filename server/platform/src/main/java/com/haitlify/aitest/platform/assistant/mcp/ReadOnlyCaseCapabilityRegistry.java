@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** Short-lived opaque capability for one read-only case query turn. */
 public final class ReadOnlyCaseCapabilityRegistry {
@@ -41,7 +42,8 @@ public final class ReadOnlyCaseCapabilityRegistry {
         do {
             value = Base64.getUrlEncoder().withoutPadding().encodeToString(random.generateSeed(TOKEN_BYTES));
         } while (entries.containsKey(value));
-        entries.put(value, new Entry(actorId, tenantId, projectId, conversationId, requestId, clock.instant().plus(ttl)));
+        entries.put(value, new Entry(new Resolved(actorId, tenantId, projectId, conversationId, requestId,
+            clock.instant().plus(ttl)), new ReentrantLock(true), new ReentrantLock(true)));
         return value;
     }
 
@@ -49,15 +51,61 @@ public final class ReadOnlyCaseCapabilityRegistry {
         purge();
         if (capability == null || capability.length() != 43) return Optional.empty();
         Entry entry = entries.get(capability);
-        if (entry == null || !entry.expiresAt().isAfter(clock.instant())) {
-            entries.remove(capability);
-            return Optional.empty();
-        }
-        return Optional.of(new Resolved(entry.actorId(), entry.tenantId(), entry.projectId(), entry.conversationId(), entry.requestId(), entry.expiresAt()));
+        if (entry == null || !entry.scope().expiresAt().isAfter(clock.instant())) return Optional.empty();
+        return Optional.of(entry.scope());
     }
 
-    public synchronized boolean revoke(String capability) {
-        return capability != null && entries.remove(capability) != null;
+    public boolean revoke(String capability) {
+        Entry entry;
+        synchronized (this) { entry = entries.get(capability); }
+        if (entry == null) return false;
+        if (entry.commit().isHeldByCurrentThread()) throw new IllegalStateException("reentrant capability revocation");
+        // Never wait for JDBC while holding the registry monitor. A successful revoke
+        // either wins before the final authorization check or follows physical commit.
+        entry.commit().lock();
+        try {
+            synchronized (this) { return entries.remove(capability, entry); }
+        } finally {
+            entry.commit().unlock();
+        }
+    }
+
+    CommitFence fence(String capability) {
+        Entry entry;
+        synchronized (this) { entry = entries.get(capability); }
+        // Serialize writers before taking any row lock. Revocation uses only the
+        // commit lock, so it can still win while a writer waits for the database.
+        if (entry != null) entry.writer().lock();
+        return new CommitFence(capability, entry);
+    }
+
+    final class CommitFence implements AutoCloseable {
+        private final String capability;
+        private final Entry entry;
+        private boolean held;
+
+        private CommitFence(String capability, Entry entry) {
+            this.capability = capability;
+            this.entry = entry;
+        }
+
+        boolean acquire(Resolved scope) {
+            if (entry == null || held || entry.commit().isHeldByCurrentThread()) return false;
+            entry.commit().lock();
+            held = true;
+            synchronized (ReadOnlyCaseCapabilityRegistry.this) {
+                return entries.get(capability) == entry && entry.scope().equals(scope)
+                    && scope.expiresAt().isAfter(clock.instant());
+            }
+        }
+
+        @Override public void close() {
+            if (held) {
+                held = false;
+                entry.commit().unlock();
+            }
+            if (entry != null) entry.writer().unlock();
+        }
     }
 
     public synchronized int size() {
@@ -71,13 +119,14 @@ public final class ReadOnlyCaseCapabilityRegistry {
 
     private void purge() {
         Instant now = clock.instant();
-        entries.entrySet().removeIf(item -> !item.getValue().expiresAt().isAfter(now));
+        // Expiry denies new calls immediately, but must not detach an in-flight
+        // commit from its revocation barrier.
+        entries.values().removeIf(entry -> !entry.scope().expiresAt().isAfter(now) && !entry.commit().isLocked());
     }
 
     private static boolean blank(String value) { return value == null || value.isBlank(); }
 
-    private record Entry(long actorId, long tenantId, long projectId, String conversationId,
-                         String requestId, Instant expiresAt) {}
+    private record Entry(Resolved scope, ReentrantLock commit, ReentrantLock writer) {}
 
     public record Resolved(long actorId, long tenantId, long projectId, String conversationId,
                            String requestId, Instant expiresAt) {}
