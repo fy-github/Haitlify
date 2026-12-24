@@ -347,6 +347,44 @@
 .quality-list .r-table .r-mini-actions { justify-content: flex-start; }
 .quality-list .r-table .q-row .q-abnormal:focus-visible { color: #a33127; }
 
+/* Defect workspace polish: make hierarchy legible while keeping the list dense. */
+.defect-page .report-filter-panel {
+  gap: 8px;
+  padding: 8px 10px;
+  border-color: #e3e9ec;
+  background: #fbfcfc;
+}
+.defect-page .report-filter-panel .el-select__wrapper,
+.defect-page .report-filter-panel .el-input__wrapper,
+.defect-page .report-filter-panel .d-picker select {
+  min-height: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+}
+.defect-page .report-filter-panel :is(.el-select__wrapper:hover, .el-input__wrapper:hover, .d-picker select:hover) {
+  background: #f4f8f7;
+}
+.defect-page .report-filter-panel :is(.el-select__wrapper.is-focused, .el-input__wrapper.is-focus, .d-picker select:focus) {
+  box-shadow: 0 0 0 2px #3b927a22;
+  border-color: #74aa9a;
+  background: #fff;
+}
+.defect-page .d-table tbody .q-row { transition: background-color .16s ease, box-shadow .16s ease; }
+.defect-page .d-table tbody .q-row:hover { background: #f8fbfa; box-shadow: inset 3px 0 #8ab9aa; }
+.defect-page .d-table tbody .q-row:has(.d-check-cell input:checked) { background: #f2f8f6; }
+.defect-page .d-table tbody .q-row td { height: 47px; }
+.defect-page .d-table-top { padding-block: 8px; }
+.defect-page .d-table-actions button { transition: color .16s ease, background-color .16s ease, transform .12s ease; }
+.defect-page .d-table-actions button:active { transform: translateY(1px); }
+.quality-drawer .el-drawer__body { padding: 0; background: #fff; }
+.quality-drawer .xp-shell { border-left: 1px solid #e3e9ec; }
+.quality-drawer .d-detail-scroll { scrollbar-color: #cbd8d5 transparent; }
+.quality-drawer .d-form input,
+.quality-drawer .d-form textarea,
+.quality-drawer .d-form select { background: transparent; border-color: #dbe4e5; }
+.quality-drawer .d-form :is(input, textarea, select):focus { background: #fff; border-color: #75a999; box-shadow: 0 0 0 2px #3b927a1c; }
+
 
 .quality-list .d-table-top.has-selection .d-table-actions { width: 100%; }
 .quality-list .d-table-top.has-selection .d-selection-note { margin-right: auto; }
