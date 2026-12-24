@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import { KeyRound, LogIn, User } from '@lucide/vue'
+import { KeyRound, LogIn, User, Eye, EyeOff } from '@lucide/vue'
 import { login, type AuthUser } from '../../domain/authRepository'
 import { getAuthSessionEpoch } from '../../domain/http'
 
@@ -12,6 +12,8 @@ const username = ref('')
 const password = ref('')
 const errorMessage = ref('')
 const submitting = ref(false)
+const passwordVisible = ref(false)
+const statusMessage = ref('')
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
 
@@ -25,6 +27,7 @@ const submit = async (): Promise<void> => {
 
   submitting.value = true
   errorMessage.value = ''
+  statusMessage.value = ''
   // login() advances the session before dispatch; capture that request's epoch.
   const pending = login(trimmedUsername, password.value)
   const epoch = getAuthSessionEpoch()
@@ -57,11 +60,8 @@ const describeLoginError = (error: unknown): string => {
   <main class="login-screen">
     <form class="login-card" @submit.prevent="submit">
       <div class="login-card__brand">
-        <span class="login-card__mark" aria-hidden="true">
-          <KeyRound :size="22" />
-        </span>
-        <h1 class="login-card__title">Haitlify AI 测试平台</h1>
-        <p class="login-card__subtitle">请使用管理员账号登录</p>
+        <span class="login-card__mark" aria-hidden="true">h</span>
+        <div class="login-card__brand-copy"><h1 class="login-card__title">欢迎回来</h1><p class="login-card__subtitle">登录后继续你的测试工作</p></div>
       </div>
 
       <label class="login-field">
@@ -85,13 +85,17 @@ const describeLoginError = (error: unknown): string => {
           <KeyRound :size="16" aria-hidden="true" />
           <input
             v-model="password"
-            type="password"
+            :type="passwordVisible ? 'text' : 'password'"
             name="password"
             autocomplete="current-password"
             :disabled="submitting"
             aria-label="密码"
           />
+          <button type="button" class="login-field__password-toggle" :disabled="submitting" :aria-label="passwordVisible ? '隐藏密码' : '显示密码'" @click="passwordVisible = !passwordVisible">
+            <EyeOff v-if="passwordVisible" :size="15" /><Eye v-else :size="15" />{{ passwordVisible ? '隐藏' : '显示' }}
+          </button>
         </span>
+        <div class="login-field__tools"><button type="button" @click="password = ''">清空</button><span>管理员账号</span></div>
       </label>
 
       <p v-if="errorMessage" class="login-card__error" role="alert">{{ errorMessage }}</p>
@@ -100,161 +104,12 @@ const describeLoginError = (error: unknown): string => {
         <LogIn :size="16" aria-hidden="true" />
         <span>{{ submitting ? '登录中…' : '登录' }}</span>
       </button>
+      <p v-if="statusMessage" class="login-card__status">{{ statusMessage }}</p>
+      <div class="login-card__meta"><span>本地工作区</span><span>·</span><span>安全连接</span></div>
     </form>
   </main>
 </template>
 
 <style scoped>
-.login-screen {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  /* Teal 青绿氛围:两侧柔和光晕,主体走页面底色 token */
-  background:
-    radial-gradient(1000px 520px at 18% -8%, rgba(15, 118, 110, 0.1), transparent 60%),
-    radial-gradient(860px 480px at 92% 112%, rgba(14, 116, 144, 0.1), transparent 55%),
-    var(--surface-page);
-}
-
-.login-card {
-  width: 100%;
-  max-width: 352px;
-  padding: 30px 26px;
-  border-radius: var(--radius-xl);
-  background: var(--surface-glass);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(14px);
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.login-card__brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.login-card__mark {
-  width: 42px;
-  height: 42px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-lg);
-  color: var(--text-inverse);
-  background: var(--gradient-primary);
-  box-shadow: 0 3px 9px var(--brand-primary-shadow);
-}
-
-.login-card__title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--text-primary);
-}
-
-.login-card__subtitle {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-
-.login-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.login-field__label {
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--text-primary);
-}
-
-.login-field__control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 11px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  color: var(--text-placeholder);
-  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
-}
-
-.login-field__control:focus-within {
-  border-color: var(--brand-primary-border);
-  background: var(--surface-raised);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-primary-focus) 48%, transparent);
-}
-
-.login-field__control input {
-  flex: 1;
-  min-width: 0;
-  padding: 9px 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text-primary);
-  caret-color: var(--brand-primary);
-}
-
-.login-field__control input::selection {
-  background: color-mix(in srgb, var(--brand-primary-soft) 72%, white);
-  color: var(--text-primary);
-}
-
-.login-card__error {
-  margin: 0;
-  font-size: 13px;
-  color: var(--color-danger);
-}
-
-.login-card__submit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--radius-control);
-  background: var(--gradient-primary);
-  color: var(--text-inverse);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
-}
-
-.login-card__submit:hover:not(:disabled) {
-  opacity: 0.92;
-  transform: translateY(-1px);
-}
-
-.login-card__submit:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-/* 键盘焦点环:输入框焦点态由容器承担,避免内外双重高亮 */
-.login-card__submit:focus-visible,
-.login-field__control input:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 2px;
-}
-
-.login-field__control input:focus-visible {
-  outline: none;
-}
+.login-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f7faf9;position:relative;overflow:hidden}.login-screen:before{content:"";position:absolute;width:660px;height:660px;border:1px solid #dcece7;border-radius:50%;box-shadow:0 0 0 34px #f0f8f6,0 0 0 80px #f5faf9;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}.login-card{position:relative;width:100%;max-width:410px;padding:30px;border-radius:18px;background:rgba(255,255,255,.96);border:1px solid #dce9e6;box-shadow:0 24px 70px #173f3a12;display:flex;flex-direction:column;gap:16px;animation:login-enter .35s ease-out}.login-card__brand{display:flex;align-items:center;gap:11px;margin-bottom:8px}.login-card__mark{width:39px;height:39px;display:grid;place-items:center;border-radius:12px;background:#54d9b5;color:#123d34;font-size:20px;font-weight:700}.login-card__brand-copy{min-width:0}.login-card__title{margin:0;font-size:21px;font-weight:600;color:#24313b}.login-card__subtitle{margin:2px 0 0;font-size:12px;color:#7b8a94}.login-field{display:flex;flex-direction:column;gap:6px}.login-field__label{font-size:12px;color:#536675}.login-field__control{height:43px;display:flex;align-items:center;gap:8px;padding:0 11px;border:1px solid #d5e1e0;border-radius:10px;color:#8a9aa2;transition:border-color .15s,box-shadow .15s}.login-field__control:focus-within{border-color:#71aa9f;box-shadow:0 0 0 3px #54d9b51c}.login-field__control input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;color:#25323d;caret-color:#08776d}.login-field__password-toggle{display:inline-flex;align-items:center;gap:4px;height:27px;padding:0 8px;border:1px solid #d5e1e0;border-radius:7px;background:#f8fbfa;color:#48636a;font-size:12px}.login-field__password-toggle:hover{background:#eaf6f2;color:#08776d}.login-field__tools{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#8b989e}.login-field__tools button{padding:0;border:0;background:none;color:#08776d;font-size:12px}.login-card__error{margin:0;padding:9px 11px;border-radius:8px;background:#fff1ed;color:#b4483d;font-size:12px}.login-card__submit{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:43px;border:0;border-radius:10px;background:#173d38;color:#fff;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,transform .12s}.login-card__submit:hover:not(:disabled){background:#0d6b61}.login-card__submit:active:not(:disabled){transform:scale(.98)}.login-card__submit:disabled{opacity:.6;cursor:not-allowed}.login-card__status{text-align:center;margin:0;color:#6c8784;font-size:12px;min-height:18px}.login-card__meta{display:flex;justify-content:center;gap:7px;color:#9aa6ab;font-size:11px;margin-top:2px}.login-card:after{content:"HAITLIFY WORKSPACE";position:absolute;top:15px;right:18px;color:#a0b8b3;font:9px ui-monospace,monospace;letter-spacing:.08em}@keyframes login-enter{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}@media(max-width:700px){.login-screen{padding:16px}.login-screen:before{width:420px;height:420px}.login-card{padding:23px 19px;border-radius:16px}.login-card:after{display:none}.login-card__title{font-size:19px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 </style>
