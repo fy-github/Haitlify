@@ -27,6 +27,7 @@ import {
   paginateSavedCases
 } from '../domain/caseLibraryView'
 import { downloadCsv, exportCasesToCsv } from '../domain/csvExport'
+import { caseExportAdapters, downloadCaseExport, type CaseExportFormat } from '../domain/caseExport'
 import { isDesignOriginWebCase } from '../domain/designOrigin'
 import { summarizeDesignOriginStats } from '../domain/designOriginStats'
 import { exportDesignOriginSummaryCsv } from '../domain/designOriginReportExport'
@@ -359,6 +360,21 @@ export function createCasesState(deps: CasesDeps) {
     downloadCsv(`${projectLabel}-用例库-${kindLabel}.csv`, csv)
   }
 
+  const exportSavedCases = async (format: CaseExportFormat = 'xlsx') => {
+    const isInterfaceKind = libraryCaseKind.value === 'interface'
+    const scoped = isInterfaceKind
+      ? (librarySelection.value.length ? interfaceLibrarySelection.value : filteredLibraryCases.value)
+      : (librarySelection.value.length ? librarySelection.value : filteredWebLibraryCases.value) as SelectableLibraryCase[]
+    if (!scoped.length) { ElMessage.warning('没有可导出的已保存用例'); return }
+    const fields = isInterfaceKind ? interfaceFields.value : webAutomationFields.value
+    const adapter = caseExportAdapters[format]
+    const blob = await adapter.build(fields, scoped.map(testCase => testCase.row as unknown as Record<string, unknown>))
+    const projectLabel = libraryFilter.project !== 'ALL' ? libraryFilter.project : '全部项目'
+    const kindLabel = isInterfaceKind ? '接口测试用例' : 'Web自动化用例'
+    downloadCaseExport(blob, `${projectLabel}-用例库-${kindLabel}.${adapter.extension}`)
+    ElMessage.success(`已导出 ${scoped.length} 条用例`)
+  }
+
   const exportDesignOriginSummary = () => {
     const csv = exportDesignOriginSummaryCsv(designOriginStats.value, designLocatorProgress.value)
     downloadCsv('设计稿来源汇总报表.csv', csv)
@@ -631,6 +647,7 @@ export function createCasesState(deps: CasesDeps) {
     convertWebLibraryCasesToAutomation,
     convertWebLibraryCaseToAutomation,
     exportSavedCsv,
+    exportSavedCases,
     exportDesignOriginSummary,
     openBulkEditDialog,
     closeBatch,

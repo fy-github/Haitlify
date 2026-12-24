@@ -48,6 +48,7 @@ const {
   refreshSavedCases,
   beginCaseBackup,
   exportSavedCsv,
+  exportSavedCases,
   exportDesignOriginSummary,
   openAutomationGenerateDialog,
   openBulkEditDialog,
@@ -236,10 +237,11 @@ watch(columnKind, () => {
         <Upload :size="14" />
         恢复数据
       </el-button>
-      <el-button type="primary" @click="exportSavedCsv">
+      <el-button type="primary" @click="exportSavedCases('xlsx')">
         <Download :size="14" />
-        导出
+        导出 Excel
       </el-button>
+      <el-button @click="exportSavedCases('csv')">导出 CSV</el-button>
     </div>
   </header>
 
