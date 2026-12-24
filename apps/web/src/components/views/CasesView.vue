@@ -23,6 +23,7 @@ import CaseColumnsDialog from '../cases/CaseColumnsDialog.vue'
 import CaseBackupDialog from '../cases/CaseBackupDialog.vue'
 import { ElMessage } from 'element-plus'
 import CaseBatchDialog from '../cases/CaseBatchDialog.vue'
+import CaseExportDialog from '../cases/CaseExportDialog.vue'
 import DataPagination from '../ui/DataPagination.vue'
 
 const {
@@ -41,6 +42,8 @@ const {
   designLocatorProgress,
   pagedLibraryCases,
   pagedWebLibraryCases,
+  filteredLibraryCases,
+  filteredWebLibraryCases,
   hasFilteredDesignOriginWebLibraryCases,
   bulkEditVisible,
   batchSaving,
@@ -77,6 +80,13 @@ const { interfaceFields, webAutomationFields } = useTemplateConfig()
 const isInterface = computed(() => libraryCaseKind.value === 'interface')
 const columnKind = computed<'interface' | 'web_automation'>(() => (isInterface.value ? 'interface' : 'web_automation'))
 const sourceCases = computed(() => (isInterface.value ? savedCases.value : savedWebCases.value))
+const exportOpen = ref(false)
+const exportRows = computed(() => {
+  const selected = librarySelection.value.length ? librarySelection.value : (isInterface.value ? filteredLibraryCases.value : filteredWebLibraryCases.value)
+  return selected.map(item => item.row as unknown as Record<string, unknown>)
+})
+const exportFields = computed(() => isInterface.value ? interfaceFields.value : webAutomationFields.value)
+const openExport = () => { exportOpen.value = true }
 
 const props = defineProps<{ userId?: number | null }>()
 const owner = caseLibraryPreferenceOwner(props.userId)
@@ -237,11 +247,10 @@ watch(columnKind, () => {
         <Upload :size="14" />
         恢复数据
       </el-button>
-      <el-button type="primary" @click="exportSavedCases('xlsx')">
+      <el-button type="primary" @click="openExport">
         <Download :size="14" />
-        导出 Excel
+        导出用例
       </el-button>
-      <el-button @click="exportSavedCases('csv')">导出 CSV</el-button>
     </div>
   </header>
 
@@ -536,6 +545,7 @@ watch(columnKind, () => {
   </section>
 
   <CaseBackupDialog v-if="transfer && session" :mode="transfer" :kind="columnKind" :session="session" @close="endTransfer" />
+  <CaseExportDialog v-if="exportOpen" :kind="columnKind" :fields="exportFields" :rows="exportRows" :selected-count="librarySelection.length" @close="exportOpen = false" />
   <CaseColumnsDialog v-if="columns.dialogVisible.value" :columns="columns" :kind="columnKind" :rows="pageRows" />
   <CaseBatchDialog v-if="isInterface && (bulkEditVisible || fieldAssignmentVisible)" />
 </template>
