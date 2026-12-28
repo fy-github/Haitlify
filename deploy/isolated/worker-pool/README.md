@@ -1,5 +1,32 @@
 # Independent worker pool — local slice, production BLOCKED
 
+## Host gateway development slice
+
+`worker_gateway.py` is the first network boundary for a Linux Worker Host. It
+is intentionally opt-in and only forwards the fenced `prepare/status/activate/
+generate/revoke` protocol to an operator-owned `worker.command`. It does not
+create Docker containers itself and it does not prove cleanup or isolation.
+
+Run it on the Linux host, outside the platform container, with a private token
+and an absolute worker command:
+
+```bash
+HAITLIFY_WORKER_GATEWAY_TOKEN='use-a-long-random-token' \
+HAITLIFY_WORKER_COMMAND='/absolute/path/to/worker-host-command' \
+HAITLIFY_WORKER_CONFIG='/absolute/path/to/worker-config.json' \
+HAITLIFY_WORKER_GATEWAY_HOST='0.0.0.0' \
+HAITLIFY_WORKER_GATEWAY_PORT=39423 \
+python3 deploy/isolated/worker-pool/worker_gateway.py
+```
+
+The platform side selects it only with
+`APP_ASSISTANT_WORKER_ENABLED=true` and
+`APP_ASSISTANT_WORKER_TRANSPORT=remote`, plus a matching gateway URL and token.
+The gateway must be restricted by the host firewall to the isolated platform
+network. This development slice remains blocked for production until the H1
+host adapter, pair readback, lease expiry, quarantine and physical cleanup
+gates are independently verified.
+
 This directory is independent of `deploy/isolated/compose.yaml` and its existing
 preflight rules. **No existing deployment, Java code, Hermes fork, personal config,
 credential store or running container was modified.**

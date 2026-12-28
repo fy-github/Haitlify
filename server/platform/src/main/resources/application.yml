@@ -143,3 +143,18 @@ app:
     token: ${APP_FIGMA_TOKEN:}
     base-url: ${APP_FIGMA_BASE_URL:https://api.figma.com}
     timeout-ms: ${APP_FIGMA_TIMEOUT_MS:3000}
+
+# Worker host transport. Disabled by default. The remote mode keeps Docker
+# access on the Linux host and leaves the platform container socket-free.
+haitlify:
+  assistant:
+    worker:
+      enabled: ${APP_ASSISTANT_WORKER_ENABLED:false}
+      transport: ${APP_ASSISTANT_WORKER_TRANSPORT:stdio}
+      command: ${APP_ASSISTANT_WORKER_COMMAND:}
+      gateway-url: ${APP_ASSISTANT_WORKER_GATEWAY_URL:}
+      gateway-token: ${APP_ASSISTANT_WORKER_GATEWAY_TOKEN:}
+      unit-id: ${APP_ASSISTANT_WORKER_UNIT_ID:linux-haitlify-worker-1}
+      timeout-ms: ${APP_ASSISTANT_WORKER_TIMEOUT_MS:120000}
+      ttl-seconds: ${APP_ASSISTANT_WORKER_TTL_SECONDS:300}
+      poll-ms: ${APP_ASSISTANT_WORKER_POLL_MS:1000}

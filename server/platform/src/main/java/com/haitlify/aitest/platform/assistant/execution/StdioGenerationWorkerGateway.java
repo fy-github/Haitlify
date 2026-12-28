@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
@@ -21,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** One trusted, foreground wrapper per lease. An ACK attests both proxies, not physical cleanup. */
 @Component
-@ConditionalOnProperty(name = "haitlify.assistant.worker.enabled", havingValue = "true")
+@ConditionalOnExpression("${haitlify.assistant.worker.enabled:false} == true && '${haitlify.assistant.worker.transport:stdio}' == 'stdio'")
 public final class StdioGenerationWorkerGateway implements GenerationWorkerGateway, AutoCloseable {
     private static final JsonMapper JSON = JsonMapper.builder()
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
