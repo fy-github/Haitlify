@@ -21,6 +21,8 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            // Keep Element Plus helpers and components together to preserve initialization order.
+            { name: 'element-plus', test: /node_modules\/element-plus\//, priority: 10 },
             {
               name: 'vendor',
               test: /node_modules/,
