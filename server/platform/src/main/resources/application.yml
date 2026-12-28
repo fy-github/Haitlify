@@ -42,6 +42,9 @@ server:
 app:
   # AI 对话与模型配置由 Hermes 执行单元持有；平台只保留业务链路配置。
   version: ${APP_VERSION:0.1.0-SNAPSHOT}
+  auth:
+    # 可选的固定初始密码。未提供时仍生成一次性密码文件。
+    bootstrap-password: ${APP_AUTH_BOOTSTRAP_PASSWORD:}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   jira:

@@ -87,6 +87,8 @@ services:
       APP_DB_PASSWORD: ${HAITLIFY_ISOLATED_DB_PASSWORD:?deploy/isolated/.env 缺少 HAITLIFY_ISOLATED_DB_PASSWORD}
       # 32 字节 Base64 密钥；没有则密钥明文存储，因此这里按必需凭据处理。
       APP_SECRET_KEY: ${HAITLIFY_ISOLATED_SECRET_KEY:?deploy/isolated/.env 缺少 HAITLIFY_ISOLATED_SECRET_KEY}
+      # 可选。为空时生成一次性密码文件，非空时按测试或运维要求使用指定初始密码。
+      APP_AUTH_BOOTSTRAP_PASSWORD: ${HAITLIFY_ISOLATED_BOOTSTRAP_ADMIN_PASSWORD:-}
       APP_ASSISTANT_HERMES_ENABLED: "true"
       APP_ASSISTANT_HERMES_TRANSPORT: tcp
       APP_ASSISTANT_HERMES_HOST: hermes
