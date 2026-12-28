@@ -281,6 +281,15 @@ class FlowHostTest(unittest.TestCase):
 class DockerCleanupTests(unittest.TestCase):
     cid, foreign = 'a' * 64, 'b' * 64
 
+    def test_local_host_uses_local_docker_without_ssh_alias(self):
+        cfg = {
+            'image': 'sha256:' + 'c' * 64, 'ssh_host': 'local', 'slot': 'slot-a',
+            'control_seconds': 1, 'startup_seconds': 1, 'lifetime_seconds': 10,
+            'upstream_seconds': 1, 'model': 'private-model', 'mcp_url': 'private-mcp',
+            'provider_url': 'private-url', 'provider_key_file': '/private-key-path'}
+        guest = DockerGuest(cfg)
+        self.assertEqual(guest.command('image', 'inspect', cfg['image']), ['docker', 'image', 'inspect', cfg['image']])
+
     def setUp(self):
         self.identity = grant()
         self.cap = self.identity.pop('capability')

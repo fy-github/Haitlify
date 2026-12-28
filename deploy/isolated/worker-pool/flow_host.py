@@ -670,11 +670,19 @@ class DockerGuest:
         self.deleted = None
         self.docker_error = None
         self.timeout = config['control_seconds']
-        self.ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                    '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
-                    '-o', 'ConnectTimeout=' + str(self.timeout), config['ssh_host']]
+        # The Linux H1 host may own the Docker daemon locally. Keep the
+        # explicit ``local`` mode separate from the SSH path so a host config
+        # cannot silently turn an alias typo into a remote execution target.
+        if config['ssh_host'] == 'local':
+            self.ssh = []
+        else:
+            self.ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                        '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
+                        '-o', 'ConnectTimeout=' + str(self.timeout), config['ssh_host']]
 
     def command(self, *args):
+        if not self.ssh:
+            return ['docker', *args]
         return self.ssh + [shlex.join(['docker', *args])]
 
     def docker(self, *args):
