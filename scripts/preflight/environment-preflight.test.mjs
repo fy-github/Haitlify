@@ -11,6 +11,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -58,6 +59,28 @@ function makeRepo() {
 function baselineCompose() {
   return readFileSync(REAL_COMPOSE, 'utf8')
 }
+
+test('远程 Worker 需要匹配的单元、HTTPS 地址及独立令牌，拒绝不完整的配置', () => {
+  const dir = makeRepo()
+  const env = path.join(dir, 'deploy', 'isolated', '.env')
+  const baseline = readFileSync(env, 'utf8')
+  const config = {
+    ENABLED: 'true', TRANSPORT: 'remote', UNIT_ID: randomUUID(),
+    GATEWAY_URL: `https://${randomUUID()}.invalid/v1/worker`, GATEWAY_TOKEN: randomUUID(),
+  }
+  for (const [override, valid] of [
+    [{}, true], [{ GATEWAY_TOKEN: '' }, false], [{ UNIT_ID: '' }, false],
+    [{ GATEWAY_URL: config.GATEWAY_URL.replace('https:', 'http:') }, false],
+    [{ TRANSPORT: 'stdio' }, false],
+  ]) {
+    const settings = Object.entries({ ...config, ...override }).map(([key, value]) => `HAITLIFY_ISOLATED_WORKER_${key}=${value}`)
+    writeFileSync(env, baseline + settings.join('\n') + '\n')
+    const result = check(dir)
+    assert.equal(result.stdout.includes(config.GATEWAY_TOKEN), false)
+    assert.equal(result.status === 0, valid)
+    if (!valid) assert.match(result.stdout, /\[FAIL\] service-startup-guard/)
+  }
+})
 
 function runPreflight(dir, args) {
   try {

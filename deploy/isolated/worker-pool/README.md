@@ -1,35 +1,85 @@
 # Independent worker pool — local slice, production BLOCKED
 
-## Host gateway development slice
+## Single-slot Linux integration
 
-`worker_gateway.py` is the first network boundary for a Linux Worker Host. It
-is intentionally opt-in and only forwards the fenced `prepare/status/activate/
-generate/revoke` protocol to an operator-owned `worker.command`. It does not
-create Docker containers itself and it does not prove cleanup or isolation.
+Use this flow for a disposable test tenant and a newly verified empty worker
+slot. The platform holds no Docker socket or provider key. The Linux gateway
+accepts one lease and stays spent after revoke or an ambiguous failure. A
+fresh process alone cannot certify cleanup or rearm the platform unit.
 
-Run it on the Linux host, outside the platform container, with a private token
-and an absolute worker command:
+### Build and check the image
+
+Build the Worker with a credential-free Hermes base that includes the MCP
+extra. The isolated Hermes build installs this dependency. Its base image
+without that step may lack both `mcp` and `httpx2`. The Worker build checks
+these imports. Pin the resulting Linux image by its full Docker image ID and
+verify the runtime source pins before assigning a fresh slot.
 
 ```bash
-HAITLIFY_WORKER_GATEWAY_TOKEN='use-a-long-random-token' \
-HAITLIFY_WORKER_COMMAND='/absolute/path/to/worker-host-command' \
-HAITLIFY_WORKER_CONFIG='/absolute/path/to/worker-config.json' \
-HAITLIFY_WORKER_GATEWAY_HOST='0.0.0.0' \
-HAITLIFY_WORKER_GATEWAY_PORT=39423 \
-python3 deploy/isolated/worker-pool/worker_gateway.py
+docker build --build-arg HERMES_BASE_IMAGE="$HERMES_MCP_BASE" \
+  -f deploy/isolated/worker-pool/Dockerfile.worker -t "$WORKER_TAG" deploy/isolated/worker-pool
+export HAITLIFY_WORKER_IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$WORKER_TAG")"
 ```
 
-The platform side selects it only with
-`APP_ASSISTANT_WORKER_ENABLED=true` and
-`APP_ASSISTANT_WORKER_TRANSPORT=remote`, plus a matching gateway URL and token.
-The gateway must be restricted by the host firewall to the isolated platform
-network. This development slice remains blocked for production until the H1
-host adapter, pair readback, lease expiry, quarantine and physical cleanup
-gates are independently verified.
+### Start the trusted host
 
-This directory is independent of `deploy/isolated/compose.yaml` and its existing
-preflight rules. **No existing deployment, Java code, Hermes fork, personal config,
-credential store or running container was modified.**
+Use a dedicated owner-only directory (0700) containing the private JSON
+configuration and a separate provider key file (both 0600). The configuration
+fields are documented in `flow_host.py`. Set `ssh_host` to `local` when the
+Linux host owns Docker. Set `slot` to the registered unit ID, `image` to
+the verified ID, `model` to the exact provider model, and optionally
+`reasoning_effort` to an effort supported by that model. Use trusted IPv4
+loopback endpoints for `mcp_url` (path `/mcp`) and `provider_url` (path
+`/v1/chat/completions`). Use private tunnels for upstreams on other hosts.
+Keep the provider key separate from both the gateway token and MCP grants.
+The provider and MCP edges authorize requests individually.
+
+Set `HAITLIFY_WORKER_CONFIG` to the absolute config path. Set
+`HAITLIFY_WORKER_COMMAND` to the absolute Python interpreter followed by
+`-B` and the absolute path of `flow_host.py`. The gateway appends
+`--config`. Supply a random `HAITLIFY_WORKER_GATEWAY_TOKEN` through a
+private secret source. Set `HAITLIFY_WORKER_GATEWAY_HOST` to the IPv4
+loopback address and `HAITLIFY_WORKER_GATEWAY_PORT` to an unused port.
+Run `python3 -B deploy/isolated/worker-pool/worker_gateway.py` on the host.
+
+The service accepts authenticated POST requests on `/v1/worker`. Use a
+private SSH tunnel for a local JVM or a restricted HTTPS reverse proxy
+for a containerized client. Preserve Content-Length and the Worker owner,
+unit and image headers. A receipt must be the exact positive host ACK for
+the same operation and identity, plus the cleanup epoch on revoke. The host
+issues each pair ACK only after checking both edges. Revocation additionally
+requires a clean child exit with no trailing output.
+
+### Opt-in verification
+
+Use an unused local MCP port forwarded from the host and an empty slot with
+no preexisting pending operations. Provide `HAITLIFY_WORKER_MCP_PORT`,
+`HAITLIFY_WORKER_TARGET_URL` (a public synthetic test URL),
+`HAITLIFY_WORKER_IMAGE_ID`, `APP_ASSISTANT_WORKER_UNIT_ID`,
+`APP_ASSISTANT_WORKER_GATEWAY_URL` and `APP_ASSISTANT_WORKER_GATEWAY_TOKEN`.
+The test uses an isolated in-memory H2 database, authenticated MockMvc
+requests, the real MCP HTTP listener and a real remote Worker. It may incur
+model charges. It never confirms or executes a test case.
+
+```bash
+cd server/platform
+HAITLIFY_WORKER_LIVE=true ./mvnw -B -Dtest=RemoteGenerationFlowTest test
+```
+
+For a separately provisioned isolated Compose stack, use the
+`HAITLIFY_ISOLATED_WORKER_*` settings in `deploy/isolated/.env.example`.
+The opt-in switch enables dispatch and the private MCP route together.
+Run the supported stack preflight and startup entrypoint. Production
+provisioning, TLS termination and automatic slot reuse remain open.
+
+Check the generation is READY, dispatch is COMPLETED, the grant is revoked
+and the immutable draft is readable at revision 1. Expect QUARANTINED on
+the execution. Separately verify the matching pending/completed pair with
+`PendingRecord.review` and inspect the daemon for the exact owned container.
+Keep unresolved evidence for reconciliation. Remove only test-owned resources
+after verification. Do not manually reset cleanup flags or prune Docker.
+
+## Historical provisioner scope
 
 ## What actually runs
 

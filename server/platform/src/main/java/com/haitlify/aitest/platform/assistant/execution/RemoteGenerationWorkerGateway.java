@@ -1,20 +1,20 @@
 package com.haitlify.aitest.platform.assistant.execution;
 
+import static com.haitlify.aitest.platform.assistant.execution.GenerationWorkerProtocol.*;
+
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 /**
  * Opt-in network adapter for a host-owned Worker Gateway.
@@ -25,15 +25,15 @@ import tools.jackson.databind.ObjectMapper;
  * on activate, never logged or returned in an error.</p>
  */
 @Component
-@ConditionalOnExpression("${haitlify.assistant.worker.enabled:false} == true && '${haitlify.assistant.worker.transport:stdio}' == 'remote'")
+@ConditionalOnProperty(name = "haitlify.assistant.worker.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "haitlify.assistant.worker.transport", havingValue = "remote")
 public final class RemoteGenerationWorkerGateway implements GenerationWorkerGateway {
     private final HttpClient client;
-    private final ObjectMapper json;
     private final URI endpoint;
     private final String gatewayToken;
     private final Duration timeout;
 
-    public RemoteGenerationWorkerGateway(ObjectMapper json,
+    public RemoteGenerationWorkerGateway(
             @Value("${haitlify.assistant.worker.gateway-url:}") String gatewayUrl,
             @Value("${haitlify.assistant.worker.gateway-token:}") String gatewayToken,
             @Value("${haitlify.assistant.worker.timeout-ms:120000}") long timeoutMillis) {
@@ -42,106 +42,89 @@ public final class RemoteGenerationWorkerGateway implements GenerationWorkerGate
         if (timeoutMillis < 1 || timeoutMillis > 3_600_000) throw new IllegalArgumentException("Invalid worker timeout");
         try {
             this.endpoint = URI.create(gatewayUrl);
-            if (!SetOfHttp.SCHEMES.contains(endpoint.getScheme()) || endpoint.getHost() == null
-                    || endpoint.getUserInfo() != null || endpoint.getFragment() != null) {
-                throw new IllegalArgumentException("Worker gateway URL must be an HTTP(S) origin");
-            }
-        } catch (RuntimeException invalid) {
-            throw new IllegalArgumentException("Invalid worker gateway URL", invalid);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid worker gateway URL");
         }
-        this.json = Objects.requireNonNull(json);
+        boolean tunnel = "http".equals(endpoint.getScheme())
+            && loopbackLiteral(endpoint.getHost());
+        if ((!tunnel && !"https".equals(endpoint.getScheme())) || endpoint.getHost() == null
+                || endpoint.getUserInfo() != null || endpoint.getFragment() != null || endpoint.getQuery() != null
+                || endpoint.getPort() == 0 || endpoint.getPort() > 65535) {
+            throw new IllegalArgumentException("Use HTTPS or an HTTP loopback tunnel for the worker gateway");
+        }
         this.gatewayToken = gatewayToken;
         this.timeout = Duration.ofMillis(timeoutMillis);
-        this.client = HttpClient.newBuilder().connectTimeout(timeout).build();
+        this.client = HttpClient.newBuilder().connectTimeout(timeout).proxy(HttpClient.Builder.NO_PROXY).build();
+    }
+
+    private static boolean loopbackLiteral(String host) {
+        if (host == null || !(host.matches("[0-9.]+") || host.startsWith("["))) return false;
+        try {
+            return InetAddress.getByName(host).isLoopbackAddress();
+        } catch (UnknownHostException invalid) {
+            return false;
+        }
     }
 
     @Override public PairReadback configure(Lease lease) {
-        return pair(lease, call(lease, "prepare", null));
+        return pair(lease, "prepare");
     }
 
     @Override public PairReadback readback(Lease lease) {
-        return pair(lease, call(lease, "status", null));
+        return pair(lease, "status");
+    }
+
+    private PairReadback pair(Lease lease, String op) {
+        Outcome result = exchange(lease, op, null, null);
+        return new PairReadback(lease, result, result);
     }
 
     @Override public Outcome acceptGrant(Lease lease, ExecutionBindingService.RawToken token) {
-        if (token == null) return Outcome.UNKNOWN;
-        String raw;
-        try { raw = token.reveal(); }
-        catch (RuntimeException unavailable) { return Outcome.UNKNOWN; }
-        JsonNode result = call(lease, "activate", Map.of("capability", raw));
-        return ok(result) ? Outcome.SUCCESS : Outcome.UNKNOWN;
+        return token == null ? Outcome.UNKNOWN : exchange(lease, "activate", token, null);
     }
 
     @Override public boolean generate(Lease lease) {
-        return ok(call(lease, "generate", null));
+        return exchange(lease, "generate", null, null) == Outcome.SUCCESS;
     }
 
     @Override public CleanupReadback revoke(Lease lease, String epoch) {
-        JsonNode result = call(lease, "revoke", Map.of("epoch", epoch));
-        String returnedEpoch = text(result, "epoch");
-        return new CleanupReadback(lease, returnedEpoch,
-            outcome(result, "modelProxyRevoked"), outcome(result, "toolProxyRevoked"));
+        Outcome result = epoch == null || epoch.isBlank() ? Outcome.UNKNOWN : exchange(lease, "revoke", null, epoch);
+        return new CleanupReadback(lease, epoch, result, result);
     }
 
-    private PairReadback pair(Lease lease, JsonNode result) {
-        return new PairReadback(lease, outcome(result, "modelProxy"), outcome(result, "toolProxy"));
-    }
-
-    private JsonNode call(Lease lease, String op, Map<String, Object> extra) {
-        if (lease == null || lease.binding() == null || !lease.binding().policyVersion().equals("mcp-three-v1")) {
-            return json.createObjectNode();
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("op", op);
-        body.put("identity", identity(lease));
-        if (extra != null) body.putAll(extra);
+    private Outcome exchange(Lease lease, String op, ExecutionBindingService.RawToken token, String epoch) {
         try {
-            HttpRequest request = HttpRequest.newBuilder(endpoint)
-                .timeout(timeout)
+            if (epoch == null && !valid(lease)) return Outcome.UNKNOWN;
+            var expected = new LinkedHashMap<String, Object>();
+            expected.put("op", op);
+            expected.put("identity", identity(lease));
+            if (epoch != null) expected.put("epoch", epoch);
+            var body = new LinkedHashMap<>(expected);
+            if (token != null) body.put("capability", token.reveal());
+            // flow_host only acknowledges after verifying BOTH edges. Neither
+            // a capability echo nor a response with additional fields is valid.
+            expected.put("ok", true);
+            var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                 .header("Authorization", "Bearer " + gatewayToken)
+                .header("X-Worker-Owner", lease.ownerId())
+                .header("X-Worker-Unit", lease.binding().workerUnitId())
+                .header("X-Worker-Image", lease.binding().imageDigest())
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200 || response.body() == null || response.body().length() > 65536) {
-                return json.createObjectNode();
-            }
-            JsonNode parsed = json.readTree(response.body());
-            if (!parsed.isObject() || !parsed.path("ok").isBoolean() || !parsed.path("op").asString().equals(op)
-                    || !parsed.path("identity").isObject() || !sameIdentity(parsed.path("identity"), lease)) {
-                return json.createObjectNode();
-            }
-            return parsed;
-        } catch (Exception unavailable) {
-            return json.createObjectNode();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
+            var response = client.send(request, info -> {
+                long size = info.headers().firstValueAsLong("Content-Length").orElse(-1);
+                if (info.statusCode() != 200 || size <= 0 || size > MAX_RECEIPT_BYTES
+                        || info.headers().firstValue("Transfer-Encoding").isPresent())
+                    throw new IllegalStateException("Invalid worker response framing");
+                return HttpResponse.BodySubscribers.ofByteArray();
+            });
+            if (expected.equals(JSON.readValue(response.body(), Map.class)) && (epoch != null || live(lease)))
+                return Outcome.SUCCESS;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            // Do not log request, response or exception content.
         }
-    }
-
-    private static Map<String, Object> identity(Lease lease) {
-        var b = lease.binding();
-        return Map.of("protocol", "haitlify.worker.configure.v1", "binding", b.bindingId(),
-            "generation", b.generationId(), "lease", b.leaseGeneration(), "incarnation", lease.incarnation(),
-            "policy", b.policyVersion(), "expiry", b.expiresAt().getEpochSecond());
-    }
-
-    private static boolean sameIdentity(JsonNode actual, Lease lease) {
-        Map<String, Object> expected = identity(lease);
-        for (var entry : expected.entrySet()) {
-            JsonNode value = actual.get(entry.getKey());
-            if (value == null || !String.valueOf(entry.getValue()).equals(value.asString())) return false;
-        }
-        return actual.size() == expected.size();
-    }
-
-    private static boolean ok(JsonNode result) { return result.path("ok").asBoolean(false); }
-
-    private static Outcome outcome(JsonNode result, String field) {
-        return "SUCCESS".equals(result.path(field).asString()) ? Outcome.SUCCESS : Outcome.UNKNOWN;
-    }
-
-    private static String text(JsonNode result, String field) { return result.path(field).asString(""); }
-
-    private static final class SetOfHttp {
-        private static final java.util.Set<String> SCHEMES = java.util.Set.of("http", "https");
+        return Outcome.UNKNOWN;
     }
 }

@@ -154,7 +154,7 @@ haitlify:
       command: ${APP_ASSISTANT_WORKER_COMMAND:}
       gateway-url: ${APP_ASSISTANT_WORKER_GATEWAY_URL:}
       gateway-token: ${APP_ASSISTANT_WORKER_GATEWAY_TOKEN:}
-      unit-id: ${APP_ASSISTANT_WORKER_UNIT_ID:linux-haitlify-worker-1}
+      unit-id: ${APP_ASSISTANT_WORKER_UNIT_ID:}
       timeout-ms: ${APP_ASSISTANT_WORKER_TIMEOUT_MS:120000}
       ttl-seconds: ${APP_ASSISTANT_WORKER_TTL_SECONDS:300}
       poll-ms: ${APP_ASSISTANT_WORKER_POLL_MS:1000}

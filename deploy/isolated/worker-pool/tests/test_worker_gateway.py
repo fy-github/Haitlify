@@ -1,0 +1,123 @@
+"""Loopback-only gateway tests. No Docker daemon, provider or model is needed."""
+import http.client
+import json
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from test_protocol import grant
+
+POOL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(POOL))
+from worker_gateway import Gateway, PATH, Rejected, Slot, validate_frame
+
+
+class GatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.identity = grant()
+        self.cap = self.identity.pop('capability')
+        self.token = secrets.token_urlsafe()
+        self.owner = secrets.token_hex()
+        self.slot = secrets.token_hex()
+        self.image = 'sha256:' + secrets.token_hex(32)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        key = root / 'provider-key'
+        key.touch(mode=0o600)
+        key.write_text(secrets.token_urlsafe())
+        self.config = root / 'settings'
+        self.config.touch(mode=0o600)
+        self.settings = dict(ssh_host='local', slot=self.slot, image=self.image,
+                             control_seconds=3, upstream_seconds=5, startup_seconds=5, lifetime_seconds=20,
+                             model=secrets.token_hex(), provider_key_file=str(key))
+        self.command = [sys.executable, '-B', str(POOL / 'flow_host.py'), '--config', str(self.config)]
+
+    def start(self):
+        server = Gateway(('127.0.0.1', 0), self.token, self.command, self.settings)
+        self.addCleanup(server.server_close)
+        self.server = server
+        origin = 'http://%s:%s' % server.server_address
+        self.config.write_text(json.dumps(dict(self.settings, provider_url=origin+'/v1/chat/completions',
+                                               mcp_url=origin+'/mcp')))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def call(self, op, code=200, headers=None, **extra):
+        wire = dict(op=op, identity=self.identity, **extra)
+        h = {'Content-Type': 'application/json', 'Authorization': 'Bearer '+self.token,
+             'X-Worker-Owner': self.owner, 'X-Worker-Unit': self.slot, 'X-Worker-Image': self.image}
+        h.update(headers or {})
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=self.settings['upstream_seconds'])
+        try:
+            conn.request('POST', PATH, json.dumps(wire), h)
+            response = conn.getresponse()
+            body = response.read()
+            self.assertEqual(response.status, code)
+            self.assertNotIn(self.cap.encode(), body)
+            self.assertNotIn(self.token.encode(), body)
+            if code == 200:
+                wire.pop('capability', None)
+                self.assertEqual(json.loads(body), dict(wire, ok=True))
+        finally:
+            conn.close()
+
+    def test_real_host_two_edges_and_single_use_revoke(self):
+        self.start()
+        self.call('prepare')
+        self.call('status', 403, {'X-Worker-Unit': secrets.token_hex()})
+        self.call('status', 503, {'X-Worker-Owner': secrets.token_hex()})
+        self.call('status')
+        self.call('activate', capability=self.cap)
+        self.call('activate', 503, capability=self.cap)
+        self.call('revoke', epoch=secrets.token_hex())
+        self.assertIsNone(self.server.slot.process)
+        self.call('prepare', 503)
+
+    def test_rejects_before_launch(self):
+        self.start()
+        with patch('worker_gateway.subprocess.Popen') as launch:
+            self.call('prepare', 401, {'Authorization': 'Bearer '+secrets.token_urlsafe()})
+            self.call('prepare', 403, {'X-Worker-Image': 'sha256:'+secrets.token_hex(32)})
+            self.call('prepare', 400, capability=self.cap)
+            self.call('generate', 503)
+            for change in [dict(lease=True), dict(expiry=0), dict(policy=''), dict(extra=True)]:
+                with self.assertRaises(Rejected):
+                    validate_frame(dict(op='prepare', identity=dict(self.identity, **change)))
+            launch.assert_not_called()
+
+    def test_malformed_child_never_acknowledged_or_reused(self):
+        for mutation in ['reply.update(ok=1)', 'reply.update(extra=True)',
+                         "reply['identity'].update(lease=True)", 'reply.update(ok=False)',
+                         "reply.update(op='generate')", 'reply.update(capability="unexpected")']:
+            with self.subTest(mutation=mutation):
+                code = ('import json,sys\nreply=dict(json.loads(input()),ok=True)\n'
+                        + mutation + '\nprint(json.dumps(reply),flush=True)\n')
+                slot = Slot([sys.executable, '-c', code], self.settings['lifetime_seconds'],
+                            self.settings['control_seconds'])
+                with self.assertRaises(Rejected):
+                    slot.invoke(dict(op='prepare', identity=self.identity), self.owner)
+                self.assertIsNone(slot.process)
+                with self.assertRaises(Rejected):
+                    slot.invoke(dict(op='prepare', identity=self.identity), self.owner)
+
+    def test_unclean_process_cannot_ack_revoke(self):
+        for finish in ['sys.exit(1)', 'print("extra")']:
+            code = """import json, sys
+for line in sys.stdin:
+    req=json.loads(line)
+    print(json.dumps(dict(req,ok=True)),flush=True)
+    if req['op']=='revoke': break
+""" + finish
+            slot = Slot([sys.executable, '-c', code], self.settings['lifetime_seconds'],
+                        self.settings['control_seconds'])
+            self.addCleanup(slot.close)
+            slot.invoke(dict(op='prepare', identity=self.identity), self.owner)
+            with self.assertRaises(Rejected):
+                slot.invoke(dict(op='revoke', identity=self.identity, epoch=secrets.token_hex()), self.owner)

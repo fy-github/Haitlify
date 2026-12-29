@@ -1,168 +1,208 @@
 #!/usr/bin/env python3
-"""Host-owned HTTP bridge for the fenced generation worker protocol.
-
-This process belongs on the Linux Worker Host, never inside ``platform``. It
-keeps Docker access and provider credentials on the host, while the platform
-sees only the exact prepare/status/activate/generate/revoke protocol. The
-default command is empty and the listener is not started until an operator
-explicitly configures a gateway token and worker command.
-"""
+"""Private, single-slot HTTP bridge to a trusted flow_host process on Linux."""
 from __future__ import annotations
 
+import contextlib
 import hmac
+import ipaddress
 import json
 import os
+import re
+import select
 import shlex
 import subprocess
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from edge import strict_json
+from flow_host import private_file, read_config
+from protocol import Rejected, validate, validate_public
 
 MAX_BODY = 65536
 PATH = "/v1/worker"
-IDENTITY_FIELDS = ("protocol", "binding", "generation", "lease", "incarnation", "policy", "expiry")
+FIELDS = {"prepare": set(), "status": set(), "activate": {"capability"},
+          "generate": set(), "revoke": {"epoch"}}
 
 
-def required_env(name: str) -> str:
-    value = os.environ.get(name, "")
-    if not value:
-        raise SystemExit(f"missing {name}")
-    return value
+def validate_frame(body):
+    if not isinstance(body, dict) or not isinstance(body.get("op"), str) or body["op"] not in FIELDS:
+        raise Rejected("invalid operation")
+    op = body["op"]
+    if set(body) != {"op", "identity"} | FIELDS[op]:
+        raise Rejected("invalid fields")
+    identity = validate_public(body["identity"], active=op != "revoke")
+    if op == "activate":
+        validate(dict(identity, capability=body["capability"]))
+    if op == "revoke" and not (isinstance(body["epoch"], str)
+                               and re.fullmatch("[a-zA-Z0-9-]{1,64}", body["epoch"])):
+        raise Rejected("invalid epoch")
+    return op, identity
 
 
-TOKEN = required_env("HAITLIFY_WORKER_GATEWAY_TOKEN")
-COMMAND = required_env("HAITLIFY_WORKER_COMMAND")
-CONFIG = os.environ.get("HAITLIFY_WORKER_CONFIG", "")
+class Slot:
+    """A lost acknowledgement quarantines this host until operator reconciliation."""
 
+    def __init__(self, command, lifetime, control):
+        self.command, self.lifetime, self.control = command, lifetime, control
+        self.process = self.identity = None
+        self.next_op = "prepare"
+        self.owner = None
 
-def identity_valid(value: object) -> bool:
-    return isinstance(value, dict) and set(value) == set(IDENTITY_FIELDS) and all(
-        isinstance(value[field], (str, int)) and not isinstance(value[field], bool)
-        for field in IDENTITY_FIELDS
-    )
-
-
-class Session:
-    def __init__(self, identity: dict):
-        self.identity = identity
-        self.process: subprocess.Popen[str] | None = None
-        self.lock = threading.Lock()
-
-    def invoke(self, message: dict) -> dict:
-        with self.lock:
-            if message.get("identity") != self.identity:
-                raise ValueError("identity mismatch")
-            op = message.get("op")
+    def invoke(self, message, owner):
+        op, identity = validate_frame(message)
+        if op == "prepare" and self.next_op == op:
+            self.identity = identity
+            self.owner = owner
+            self.deadline = time.monotonic() + min(self.lifetime, identity["expiry"] - time.time())
+        elif (self.process is None or owner != self.owner or identity != self.identity
+              or op not in (self.next_op, "revoke")):
+            raise Rejected("unavailable or unexpected phase")
+        try:
             if op == "prepare":
-                if self.process is not None:
-                    raise ValueError("already prepared")
-                argv = shlex.split(COMMAND)
-                if CONFIG:
-                    argv.extend(("--config", CONFIG))
-                self.process = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    env={},
-                )
-            if self.process is None or self.process.stdin is None or self.process.stdout is None:
-                raise ValueError("worker is not prepared")
-            self.process.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
-            self.process.stdin.flush()
-            line = self.process.stdout.readline(MAX_BODY + 1)
-            if not line or len(line.encode()) > MAX_BODY:
-                raise ValueError("worker did not return a bounded receipt")
-            result = json.loads(line)
-            if not isinstance(result, dict) or result.get("op") != op or result.get("identity") != self.identity:
-                raise ValueError("worker receipt mismatch")
+                self.process = subprocess.Popen(self.command, env={}, bufsize=0, stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            receipt = self.exchange(op, message)
             if op == "revoke":
                 self.close()
-            return result
+            # A terminal host is never rearmed, even if both edges returned a clean ACK.
+            self.next_op = {"prepare": "status", "status": "activate", "activate": "generate",
+                            "generate": "revoke", "revoke": None}[op]
+            return receipt
+        except Exception:
+            self.close()
+            raise
 
-    def close(self) -> None:
-        process, self.process = self.process, None
-        if process is None:
-            return
+    def exchange(self, op, message):
+        proc = self.process
+        deadline = self.deadline if op != "revoke" else time.monotonic() + self.control
+        frame = json.dumps(message, separators=(",", ":")).encode() + b"\n"
+        if time.monotonic() >= deadline or proc.stdin.write(frame) != len(frame):
+            raise Rejected("worker unavailable")
+        if op == "revoke":
+            proc.stdin.close()
+        data = bytearray()
+        while not data.endswith(b"\n"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+                raise Rejected("worker timeout")
+            chunk = proc.stdout.read(MAX_BODY - len(data))
+            if not chunk:
+                raise Rejected("incomplete worker reply")
+            data.extend(chunk)
+        if data.count(b"\n") != 1:
+            raise Rejected("multiple worker frames")
         try:
-            if process.stdin is not None:
-                process.stdin.close()
-        finally:
+            result = strict_json(data)
+        except (ValueError, RecursionError):
+            raise Rejected("malformed worker reply") from None
+        expected = dict(op=op, identity=self.identity, ok=True)
+        if op == "revoke":
+            expected["epoch"] = message["epoch"]
+        if result != expected or result["ok"] is not True:
+            raise Rejected("invalid worker reply")
+        validate_public(result["identity"], active=op != "revoke")
+        if op == "revoke":
+            if proc.wait(timeout=deadline - time.monotonic()) != 0 or proc.stdout.read(1):
+                raise Rejected("unclean exit")
+        elif proc.poll() is not None:
+            raise Rejected("worker stopped")
+        return expected
+
+    def close(self):
+        self.next_op = None
+        proc, self.process = self.process, None
+        if proc is None:
+            return
+        with contextlib.closing(proc.stdout), contextlib.closing(proc.stdin):
+            proc.stdin.close()
             try:
-                process.wait(timeout=10)
+                proc.wait(timeout=self.control)
             except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+                proc.kill()
+                proc.wait(timeout=self.control)
 
 
-sessions: dict[str, Session] = {}
-sessions_lock = threading.Lock()
+class Gateway(HTTPServer):
+    """The loopback listener and one child share one serialized lifecycle."""
+
+    def __init__(self, address, token, command, settings):
+        self.bearer = ("Bearer " + token).encode()
+        self.slot = Slot(command, settings["lifetime_seconds"], settings["control_seconds"])
+        self.unit, self.image = settings["slot"], settings["image"]
+        super().__init__(address, Handler)
+
+    def get_request(self):
+        conn, source = super().get_request()
+        conn.settimeout(self.slot.control)
+        return conn, source
+
+    def service_actions(self):
+        if self.slot.process is not None and time.monotonic() >= self.slot.deadline:
+            self.slot.close()
+
+    def server_close(self):
+        self.slot.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HaitlifyWorkerGateway/1"
+    def log_message(self, *_args):
+        pass
 
-    def log_message(self, _format: str, *_args: object) -> None:
-        return
-
-    def do_POST(self) -> None:
+    def do_POST(self):
         if self.path != PATH:
-            self.send_error(404)
-            return
-        auth = self.headers.get("Authorization", "")
-        if not hmac.compare_digest(auth, "Bearer " + TOKEN):
-            self.send_error(401)
-            return
+            return self.send_error(404)
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), self.server.bearer):
+            return self.send_error(401)
+        owners = self.headers.get_all("X-Worker-Owner", [])
+        if (len(owners) != 1 or not owners[0].strip()
+                or self.headers.get_all("X-Worker-Unit") != [self.server.unit]
+                or self.headers.get_all("X-Worker-Image") != [self.server.image]):
+            return self.send_error(403)
         try:
-            length = int(self.headers.get("Content-Length", "-1"))
-            if length <= 0 or length > MAX_BODY:
-                raise ValueError("invalid body length")
-            body = json.loads(self.rfile.read(length))
-            if not isinstance(body, dict) or set(body) - {"op", "identity", "capability", "epoch"}:
-                raise ValueError("invalid request fields")
-            if body.get("op") not in {"prepare", "status", "activate", "generate", "revoke"}:
-                raise ValueError("invalid operation")
-            if not identity_valid(body.get("identity")):
-                raise ValueError("invalid identity")
-            if body["op"] == "activate" and not isinstance(body.get("capability"), str):
-                raise ValueError("missing capability")
-            if body["op"] == "revoke" and not isinstance(body.get("epoch"), str):
-                raise ValueError("missing epoch")
-            key = str(body["identity"]["generation"])
-            with sessions_lock:
-                session = sessions.get(key)
-                if body["op"] == "prepare":
-                    if session is not None:
-                        raise ValueError("generation already exists")
-                    session = Session(body["identity"])
-                    sessions[key] = session
-            result = session.invoke(body)
-            if body["op"] == "revoke":
-                with sessions_lock:
-                    sessions.pop(key, None)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps(result, separators=(",", ":")).encode())
+            lengths = self.headers.get_all("Content-Length", [])
+            if (len(lengths) != 1 or "Transfer-Encoding" in self.headers
+                    or self.headers.get_content_type() != "application/json"
+                    or not lengths[0].isascii() or not lengths[0].isdigit()
+                    or not 0 < int(lengths[0]) <= MAX_BODY):
+                raise Rejected("invalid framing")
+            payload = self.rfile.read(int(lengths[0]))
+            if len(payload) != int(lengths[0]):
+                raise Rejected("truncated request")
+            body = strict_json(payload)
+            validate_frame(body)
+        except (ValueError, OSError, RecursionError):
+            return self.send_error(400)
+        try:
+            data = json.dumps(self.server.slot.invoke(body, owners[0]), separators=(",", ":")).encode()
         except Exception:
-            self.send_error(503)
+            return self.send_error(503)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
 
-def main() -> None:
-    host = os.environ.get("HAITLIFY_WORKER_GATEWAY_HOST", "0.0.0.0")
-    port = int(os.environ.get("HAITLIFY_WORKER_GATEWAY_PORT", "39423"))
-    if not (1 <= port <= 65535):
-        raise SystemExit("invalid gateway port")
-    server = ThreadingHTTPServer((host, port), Handler)
-    try:
+def main():
+    host = os.environ["HAITLIFY_WORKER_GATEWAY_HOST"]
+    port = int(os.environ["HAITLIFY_WORKER_GATEWAY_PORT"])
+    command = shlex.split(os.environ["HAITLIFY_WORKER_COMMAND"])
+    config = os.environ["HAITLIFY_WORKER_CONFIG"]
+    token = os.environ.pop("HAITLIFY_WORKER_GATEWAY_TOKEN")
+    if (not ipaddress.IPv4Address(host).is_loopback or not token.strip()
+            or not command or not Path(command[0]).is_absolute()):
+        raise SystemExit("use loopback, a private token and an absolute command")
+    settings = read_config(config)
+    private_file(settings["provider_key_file"])
+    directory = Path(config).parent
+    if directory.is_symlink() or directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077:
+        raise SystemExit("use a private gateway configuration directory")
+    with Gateway((host, port), token, [*command, "--config", config], settings) as server:
         server.serve_forever()
-    finally:
-        server.shutdown()
-        with sessions_lock:
-            for session in sessions.values():
-                session.close()
-            sessions.clear()
 
 
 if __name__ == "__main__":

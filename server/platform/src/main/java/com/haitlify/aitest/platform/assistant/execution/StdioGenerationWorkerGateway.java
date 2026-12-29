@@ -1,5 +1,7 @@
 package com.haitlify.aitest.platform.assistant.execution;
 
+import static com.haitlify.aitest.platform.assistant.execution.GenerationWorkerProtocol.*;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -12,21 +14,15 @@ import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.StreamReadFeature;
-import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.json.JsonMapper;
 
 /** One trusted, foreground wrapper per lease. An ACK attests both proxies, not physical cleanup. */
 @Component
-@ConditionalOnExpression("${haitlify.assistant.worker.enabled:false} == true && '${haitlify.assistant.worker.transport:stdio}' == 'stdio'")
+@ConditionalOnProperty(name = "haitlify.assistant.worker.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "haitlify.assistant.worker.transport", havingValue = "stdio", matchIfMissing = true)
 public final class StdioGenerationWorkerGateway implements GenerationWorkerGateway, AutoCloseable {
-    private static final JsonMapper JSON = JsonMapper.builder()
-        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.USE_LONG_FOR_INTS)
-        .build();
     private enum Phase { NEW, PREPARED, VERIFIED, ACTIVE, REVOKE_ONLY }
     private final String command;
     private final long timeoutNanos;
@@ -98,22 +94,6 @@ public final class StdioGenerationWorkerGateway implements GenerationWorkerGatew
         if (!allowed) return null;
         current.busy = true;
         return current;
-    }
-
-    private static boolean valid(Lease lease) {
-        var b = lease.binding();
-        return b != null && id(b.bindingId()) && id(b.generationId()) && id(lease.incarnation())
-            && lease.ownerId() != null && !lease.ownerId().isBlank() && b.leaseGeneration() > 0
-            && "mcp-three-v1".equals(b.policyVersion()) && b.expiresAt() != null && live(lease);
-    }
-
-    private static boolean id(String value) {
-        return value != null && value.matches("[a-zA-Z0-9-]{1,64}");
-    }
-
-    private static boolean live(Lease lease) {
-        long remaining = lease.binding().expiresAt().getEpochSecond() - Instant.now().getEpochSecond();
-        return remaining > 0 && remaining <= 3600;
     }
 
     private Outcome invoke(Lease lease, String op, ExecutionBindingService.RawToken token, String epoch) {
@@ -188,10 +168,7 @@ public final class StdioGenerationWorkerGateway implements GenerationWorkerGatew
 
         Session(Lease lease) {
             this.lease = lease;
-            var b = lease.binding();
-            identity = Map.of("protocol", "haitlify.worker.configure.v1", "binding", b.bindingId(),
-                "generation", b.generationId(), "lease", b.leaseGeneration(), "incarnation", lease.incarnation(),
-                "policy", b.policyVersion(), "expiry", b.expiresAt().getEpochSecond());
+            identity = GenerationWorkerProtocol.identity(lease);
         }
 
         long remaining() { return deadline - System.nanoTime(); }
@@ -274,7 +251,7 @@ public final class StdioGenerationWorkerGateway implements GenerationWorkerGatew
     }
 
     private static String readLine(InputStream input) throws IOException {
-        byte[] frame = new byte[8192];
+        byte[] frame = new byte[MAX_RECEIPT_BYTES];
         for (int i = 0; i < frame.length; i++) {
             int b = input.read();
             if (b < 0) break;
