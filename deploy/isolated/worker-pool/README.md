@@ -59,6 +59,15 @@ JSON boolean `true` in the private host configuration, then enable
 `HAITLIFY_ISOLATED_WORKER_VERIFIED_REUSE` in the private environment file.
 Both switches default to off. Keep the two settings aligned.
 
+For the first registration only, set `HAITLIFY_ISOLATED_WORKER_ENROLL_IMAGE`
+in the private isolated environment file (or `APP_ASSISTANT_WORKER_ENROLL_IMAGE`
+on a standalone JVM) to the verified full image ID. Leave it empty for
+externally provisioned slots. Start the trusted gateway before the platform.
+The gateway checks its local Linux image and Docker inventory on both
+sides of registration. A lost second response leaves the new slot fenced.
+The platform never resets a registered slot, including one with incomplete
+cleanup. A conflicting image or policy is rejected.
+
 After publishing a verified draft the dispatcher requests `evidence` and
 then `verify`. Each operation reopens the pending and completion files,
 checks the binding, generation, lease, incarnation, slot and image, and

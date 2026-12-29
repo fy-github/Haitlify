@@ -83,6 +83,7 @@ class DeletionVerifier:
         """Read-only. A pair alone cannot attest that the platform committed cleanup."""
         if previous["unit"] != self.settings["slot"] or previous["image"] != self.settings["image"]:
             raise Rejected("different slot or image")
+        self.require_image()
         files = list(self.directory.glob("worker-pending-*.json"))
         if len(files) != previous["lease"]:
             raise Rejected("checkpoint differs from inventory")
@@ -112,6 +113,12 @@ class DeletionVerifier:
         self.require_inventory(names - self.verified)
         self.verified = names
         return latest
+
+    def require_image(self):
+        info = strict_json(self.guest.docker("image", "inspect", self.settings["image"]))
+        if (len(info) != 1 or info[0]["Id"] != self.settings["image"]
+                or info[0]["Os"] != "linux" or info[0]["Config"].get("Volumes")):
+            raise Rejected("unverified worker image")
 
     def require_inventory(self, current=frozenset()):
         names = {p.name for p in self.directory.iterdir() if p.name.startswith(
@@ -167,6 +174,7 @@ class Slot:
         else:
             if self.checkpoint != previous:
                 raise Rejected("changed cleanup checkpoint")
+            self.verifier.require_image()
             self.verifier.require_inventory()
         self.prepared_for = (owner, previous["lease"] + 1)
         return dict(op="ready", ok=True, nonce=message["nonce"], lease=previous["lease"])

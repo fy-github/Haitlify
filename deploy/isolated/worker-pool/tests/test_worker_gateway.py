@@ -96,7 +96,9 @@ class GatewayTests(unittest.TestCase):
 
     def completed_slot(self):
         directory = Path(self.directory.name)
-        docker = patch('worker_gateway.DockerGuest.docker', return_value='')
+        image = json.dumps([dict(Id=self.image, Os='linux', Config={})])
+        docker = patch('worker_gateway.DockerGuest.docker',
+                       side_effect=lambda *args: image if args[:2] == ('image', 'inspect') else '')
         self.addCleanup(docker.stop)
         self.inventory = docker.start()
         verifier = DeletionVerifier(directory, self.settings)
@@ -185,14 +187,24 @@ class GatewayTests(unittest.TestCase):
                 change = 0 if field == 'lease' else secrets.token_hex()
                 with self.subTest(field=field), self.assertRaises(Rejected):
                     self.restart().ready(dict(message, previous=dict(message['previous'], **{field:change})), self.owner)
-            self.inventory.return_value = self.cid
+        original = self.inventory.side_effect
+        self.inventory.side_effect = lambda *args: self.cid if args[0] == 'ps' else original(*args)
             with self.assertRaises(Rejected):
                 self.restart().ready(message, self.owner)
-            self.inventory.return_value = ''
+        self.inventory.side_effect = original
             next(Path(self.directory.name).glob('worker-completed-*')).unlink()
             with self.assertRaises((OSError, Rejected)):
                 self.restart().ready(message, self.owner)
             launch.assert_not_called()
+
+    def test_wrong_or_missing_image_rejects_initial_readiness(self):
+        initial = dict(unit=self.slot, image=self.image, lease=0, owner=None, epoch=None, digest=None, container=None)
+        message = dict(op='ready', nonce=str(uuid.uuid4()), previous=initial)
+        for image in [[], [dict(Id=secrets.token_hex(), Os='linux', Config={})],
+                      [dict(Id=self.image, Os='linux', Config={'Volumes': {'/data': {}}})]]:
+            with patch('worker_gateway.DockerGuest.docker', return_value=json.dumps(image)):
+                with self.assertRaises(Rejected):
+                    self.restart().ready(message, self.owner)
 
     def test_restart_cannot_ignore_uncommitted_local_history(self):
         message = self.checkpoint()

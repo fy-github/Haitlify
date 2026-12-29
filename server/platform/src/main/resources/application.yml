@@ -151,6 +151,7 @@ haitlify:
     worker:
       enabled: ${APP_ASSISTANT_WORKER_ENABLED:false}
       verified-reuse: ${APP_ASSISTANT_WORKER_VERIFIED_REUSE:false}
+      enroll-image: ${APP_ASSISTANT_WORKER_ENROLL_IMAGE:}
       transport: ${APP_ASSISTANT_WORKER_TRANSPORT:stdio}
       command: ${APP_ASSISTANT_WORKER_COMMAND:}
       gateway-url: ${APP_ASSISTANT_WORKER_GATEWAY_URL:}
