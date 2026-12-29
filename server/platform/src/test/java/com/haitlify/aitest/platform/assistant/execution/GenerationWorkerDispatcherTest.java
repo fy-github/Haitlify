@@ -1,6 +1,7 @@
 package com.haitlify.aitest.platform.assistant.execution;
 
 import static org.assertj.core.api.Assertions.*;
+import com.haitlify.aitest.platform.assistant.execution.WorkerCleanupReceiptService.*;
 import com.haitlify.aitest.platform.assistant.generation.tool.GenerationDraftTools;
 import com.haitlify.aitest.platform.security.SecretCipher;
 import java.time.*;
@@ -78,6 +79,17 @@ class GenerationWorkerDispatcherTest {
     private final List<String> calls = new ArrayList<>();
     private String fault = "none";
     private final GenerationWorkerGateway gateway = new GenerationWorkerGateway() {
+        public boolean requiresCheckpoint() { return fault.startsWith("checkpoint-"); }
+        public boolean ready(Checkpoint previous, String owner) {
+            record("ready");
+            assertThat(previous.unit()).isEqualTo(unit);
+            assertThat(previous.lease()).isZero();
+            assertThat(previous.digest()).isNull();
+            if (fault.equals("checkpoint-change")) {
+                jdbc.update("update assistant_execution_worker_units set cleanup_confirmed=false where unit_id=?", unit);
+            }
+            return !fault.equals("checkpoint-offline");
+        }
         private void record(String step) {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             calls.add(step);
@@ -142,6 +154,28 @@ class GenerationWorkerDispatcherTest {
             return new CleanupReadback(lease, fault.equals("epoch") ? "wrong" : epoch,
                 fault.equals("model") ? Outcome.UNKNOWN : Outcome.SUCCESS, fault.equals("tool") ? Outcome.UNKNOWN : Outcome.SUCCESS);
         }
+
+        public Optional<CleanupReceipt> deletionEvidence(Lease lease, String epoch) {
+            if (!fault.startsWith("cleanup-")) return Optional.empty();
+            record("evidence");
+            assertThat(state()).isEqualTo("READY");
+            assertThat(attempt().status()).isEqualTo("QUARANTINED");
+            isolated();
+            var binding = lease.binding();
+            var ticket = new ExecutionBindingService.CleanupTicket(unit, binding.bindingId(),
+                binding.leaseGeneration(), fault.equals("cleanup-stale") ? UUID.randomUUID().toString() : epoch);
+            var cid = UUID.randomUUID().toString();
+            return Optional.of(new CleanupReceipt(UUID.randomUUID().toString(), ticket, lease.ownerId(), lease.incarnation(),
+                new ResourceIdentities(cid, "mode:none", Map.of("slot", unit)),
+                new DeletionReadback(true, true), new Evidence("evidence://" + cid, binding.imageDigest())));
+        }
+
+        public VerificationResult verifyDeletion(Lease lease, CleanupReceipt receipt) {
+            record("verify");
+            isolated();
+            if (fault.equals("cleanup-lost")) throw new IllegalStateException();
+            return fault.equals("cleanup-refused") ? VerificationResult.FAILED : VerificationResult.VERIFIED;
+        }
     };
 
     GenerationWorkerDispatcher worker() {
@@ -156,6 +190,54 @@ class GenerationWorkerDispatcherTest {
     void isolated() {
         assertThat(jdbc.queryForObject("select cleanup_confirmed from assistant_execution_worker_units where unit_id=?", Boolean.class, unit)).isFalse();
         assertThat(jdbc.queryForObject("select count(*) from assistant_execution_grants where binding_id=? and revoked=false", Integer.class, attempt().binding().bindingId())).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"cleanup-stale", "cleanup-lost", "cleanup-refused", "cleanup-commit", "cleanup-ok"})
+    void onlyVerifiedAndCommittedCleanupReleasesTheSlot(String outcome) {
+        fault = outcome;
+        String constraint = "deny_" + generation.replace("-", "");
+        if (outcome.equals("cleanup-commit")) jdbc.execute(
+            "alter table assistant_worker_cleanup_receipts add constraint " + constraint
+                + " check (generation_id <> '" + generation + "' or status <> 'CLEANED')");
+        try {
+            worker().poll();
+            assertThat(state()).isEqualTo("READY");
+            assertThat(intent()).isEqualTo("COMPLETED");
+            assertThat(calls).endsWith(outcome.equals("cleanup-stale") ? "evidence" : "verify");
+            if (outcome.equals("cleanup-ok")) {
+                assertThat(attempt().status()).isEqualTo("CLEANED");
+                assertThat(jdbc.queryForObject("select cleanup_confirmed from assistant_execution_worker_units where unit_id=?",
+                    Boolean.class, unit)).isTrue();
+            } else {
+                isolated();
+                assertThat(attempt().status()).isIn("UNKNOWN", "QUARANTINED");
+                assertThat(jdbc.queryForObject("select count(*) from assistant_worker_cleanup_receipts where generation_id=? and status='CLEANED'",
+                    Integer.class, generation)).isZero();
+            }
+        } finally {
+            if (outcome.equals("cleanup-commit"))
+                jdbc.execute("alter table assistant_worker_cleanup_receipts drop constraint " + constraint);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"checkpoint-offline", "checkpoint-change"})
+    void unsuccessfulReadinessOrChangedUnitCannotConsumeTheRequest(String failure) {
+        fault = failure;
+        worker().poll();
+        assertThat(calls).containsExactly("ready");
+        assertThat(intent()).isEqualTo("PENDING");
+        assertThat(state()).isEqualTo("WAITING_WORKER");
+        assertThat(attempt()).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_execution_bindings where generation_id=?",
+            Integer.class, generation)).isZero();
+        if (failure.equals("checkpoint-offline")) {
+            fault = "checkpoint-online";
+            worker().poll();
+            assertThat(state()).isEqualTo("READY");
+            assertThat(calls).containsExactly("ready", "ready", "configure", "readback", "grant", "generate", "revoke");
+        }
     }
 
     @Test void generatesOnceAfterGrantAndOnlyPublishesAfterRevocation() {

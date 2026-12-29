@@ -7,4 +7,7 @@ COPY gate.py protocol.py edge.py worker.py runtime-manifest.json /opt/pool/
 USER 10001:10001
 ENV HOME=/home/worker HERMES_HOME=/home/worker/.hermes PYTHONDONTWRITEBYTECODE=1
 WORKDIR /workspace
+# The pinned runtime alone may omit its optional MCP extra. Refuse that image
+# at build time, before the host takes a generation lease.
+RUN python3 -B -c 'import mcp, httpx2'
 ENTRYPOINT ["python3", "/opt/pool/worker.py"]

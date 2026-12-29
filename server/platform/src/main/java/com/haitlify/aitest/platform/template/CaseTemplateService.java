@@ -3,6 +3,7 @@ package com.haitlify.aitest.platform.template;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -43,7 +44,9 @@ class CaseTemplateService {
      * 不覆盖（覆盖会把别人的更新时间改成 now，制造虚假的版本变化）。
      */
     private CaseTemplateConfig materializeDefault(Long projectId) {
-        Instant now = Instant.now();
+        // MySQL's TIMESTAMP column stores whole seconds. Truncating before the
+        // insert keeps the API representation stable on both H2 and MySQL.
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         CaseTemplateConfig fresh = new CaseTemplateConfig(
             null,
             projectId,
@@ -64,7 +67,7 @@ class CaseTemplateService {
 
     CaseTemplateResponse saveInterfaceTemplate(Long projectId, SaveCaseTemplateRequest request) {
         CaseTemplateConfig current = repository.findByProjectIdAndKind(projectId, INTERFACE_KIND).orElse(null);
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         CaseTemplateConfig next = new CaseTemplateConfig(
             current == null ? null : current.getId(),
             projectId,

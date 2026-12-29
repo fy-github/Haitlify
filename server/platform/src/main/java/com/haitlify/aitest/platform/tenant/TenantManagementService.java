@@ -6,9 +6,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import com.haitlify.aitest.platform.auth.ProjectAccessService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
@@ -28,9 +30,11 @@ public class TenantManagementService {
     private static final Pattern CODE = Pattern.compile("^[a-z0-9][a-z0-9-]{1,31}$");
 
     private final JdbcTemplate jdbcTemplate;
+    private final ProjectAccessService projectAccess;
 
-    TenantManagementService(JdbcTemplate jdbcTemplate) {
+    TenantManagementService(JdbcTemplate jdbcTemplate, ProjectAccessService projectAccess) {
         this.jdbcTemplate = jdbcTemplate;
+        this.projectAccess = projectAccess;
     }
 
     public List<TenantView> list() {
@@ -99,13 +103,69 @@ public class TenantManagementService {
         }
     }
 
+    @Transactional
     public void removeMember(long tenantId, String username) {
+        requireAdministrator();
         requireTenant(tenantId);
+        String normalized = requireUsername(username);
         int removed = jdbcTemplate.update("delete from tenant_members where tenant_id = ? and username = ?",
-            tenantId, requireUsername(username));
+            tenantId, normalized);
         if (removed == 0) {
             throw new IllegalArgumentException("该用户不是租户成员：" + username);
         }
+        // Rejoining a tenant must not silently restore old project permissions.
+        jdbcTemplate.update("""
+            delete from project_members where username = ?
+                and project_id in (select id from projects where tenant_id = ?)
+            """, normalized, tenantId);
+    }
+
+    private void requireAdministrator() {
+        if (!projectAccess.isAdmin()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "管理员权限已失效");
+    }
+
+    public List<MemberView> projectMembers(long tenantId, long projectId) {
+        requireAdministrator();
+        return jdbcTemplate.query("""
+            select m.username, m.created_at, u.role
+            from project_members m
+            join projects p on p.id=m.project_id
+            join platform_users u on u.username=m.username
+            where p.tenant_id=? and p.id=? order by m.id
+            """, (rs, row) -> new MemberView(rs.getString("username"), rs.getString("role"),
+                rs.getTimestamp("created_at").toInstant()), tenantId, projectId);
+    }
+
+    @Transactional
+    public void addProjectMember(long tenantId, long projectId, String username) {
+        requireAdministrator();
+        String name = requireUsername(username);
+        // Serialize with tenant removal before granting the narrower scope.
+        var eligible = jdbcTemplate.queryForList("""
+            select u.username from tenant_members m
+            join platform_users u on u.username=m.username
+            join tenants t on t.id=m.tenant_id
+            join projects p on p.tenant_id=t.id
+            where p.id=? and t.id=? and m.username=?
+              and p.active=true and t.active=true and u.enabled=true for update
+            """, String.class, projectId, tenantId, name);
+        if (eligible.size() != 1) throw new IllegalArgumentException("请检查用户是否属于该租户，以及账号、租户与项目是否已启用");
+        try {
+            jdbcTemplate.update("insert into project_members(project_id,username,created_at) values (?,?,?)",
+                projectId, eligible.getFirst(), Instant.now());
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该用户已是项目成员");
+        }
+    }
+
+    @Transactional
+    public void removeProjectMember(long tenantId, long projectId, String username) {
+        requireAdministrator();
+        int removed = jdbcTemplate.update("""
+            delete from project_members where username=? and project_id=?
+                and project_id in (select id from projects where tenant_id=?)
+            """, requireUsername(username), projectId, tenantId);
+        if (removed != 1) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到项目成员");
     }
 
     TenantView requireTenant(long tenantId) {

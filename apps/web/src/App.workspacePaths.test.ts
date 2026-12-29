@@ -31,6 +31,21 @@ async function setup(route?: (url: string, init?: RequestInit) => Promise<Respon
   await flushPromises()
   return { w, s, fetch }
 }
+it('loads the single assigned project after login without posting a synthetic project', async () => {
+  const name = crypto.randomUUID()
+  const project = { id: 17, name, code: crypto.randomUUID(), tenantId: 4 }
+  const { fetch } = await setup(url => url === '/api/projects' ? Promise.resolve(reply({ items: [project] })) : undefined)
+  expect(fetch.mock.calls.some(([url]) => url === `/api/projects/${project.id}/case-template/interface`)).toBe(true)
+  expect(fetch.mock.calls.filter(([url, init]) => url === '/api/projects' && init?.method === 'POST')).toEqual([])
+})
+
+it('does not select an arbitrary project or create one when the context is ambiguous', async () => {
+  const items = [1, 2].map(id => ({ id, name: crypto.randomUUID(), code: crypto.randomUUID(), tenantId: id }))
+  const { fetch } = await setup(url => url === '/api/projects' ? Promise.resolve(reply({ items })) : undefined)
+  expect(fetch.mock.calls.filter(([url, init]) => url === '/api/projects' && init?.method === 'POST')).toEqual([])
+  expect(fetch.mock.calls.some(([url]) => url.includes('/case-template/interface'))).toBe(false)
+})
+
 async function boundary(kind: string, w: ReturnType<typeof mount>, s: any) {
   if (kind === 'unmount') { w.unmount(); wrappers.splice(wrappers.indexOf(w), 1) }
   else { s.handleSessionExpired(); s.onLoginSuccess(B); await flushPromises(); expect(s.currentUser.id).toBe(2) }
