@@ -187,11 +187,11 @@ class GatewayTests(unittest.TestCase):
                 change = 0 if field == 'lease' else secrets.token_hex()
                 with self.subTest(field=field), self.assertRaises(Rejected):
                     self.restart().ready(dict(message, previous=dict(message['previous'], **{field:change})), self.owner)
-        original = self.inventory.side_effect
-        self.inventory.side_effect = lambda *args: self.cid if args[0] == 'ps' else original(*args)
+            original = self.inventory.side_effect
+            self.inventory.side_effect = lambda *args: self.cid if args[0] == 'ps' else original(*args)
             with self.assertRaises(Rejected):
                 self.restart().ready(message, self.owner)
-        self.inventory.side_effect = original
+            self.inventory.side_effect = original
             next(Path(self.directory.name).glob('worker-completed-*')).unlink()
             with self.assertRaises((OSError, Rejected)):
                 self.restart().ready(message, self.owner)
