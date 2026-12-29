@@ -64,7 +64,12 @@ public final class GenerationWorkerDispatcher {
     @Scheduled(fixedDelayString = "${haitlify.assistant.worker.poll-ms:1000}")
     public void poll() {
         GenerationExecutionCoordinator.rejectAmbient();
-        Work work = repository.transaction.execute(this::reserve);
+        // Never take an intent while a restarted host cannot prove the last cleanup.
+        // No network I/O under a DB lock. Reserve rechecks the same checkpoint.
+        boolean checkHost = gateway.requiresCheckpoint();
+        var checkpoint = checkHost ? repository.availableCheckpoint(unit) : null;
+        if (checkHost && (checkpoint == null || !gateway.ready(checkpoint, owner))) return;
+        Work work = repository.transaction.execute(tx -> reserve(tx, checkpoint));
         if (work == null) return;
         boolean generated = false;
         try {
@@ -81,11 +86,12 @@ public final class GenerationWorkerDispatcher {
 
     // Unit first. claimNext joins this transaction: neither a stranded CLAIMED nor an
     // allocated binding can escape if the lease CAS or execution insert rolls back.
-    private Work reserve(TransactionStatus tx) {
+    private Work reserve(TransactionStatus tx, GenerationWorkerGateway.Checkpoint checkpoint) {
         if (jdbc.queryForList("""
             select unit_id from assistant_execution_worker_units where unit_id=? and active=true
                 and cleanup_confirmed=true and current_binding_id is null and cleanup_epoch is null for update
             """, String.class, unit).isEmpty()) return null;
+        if (checkpoint != null && !checkpoint.equals(repository.availableCheckpoint(unit))) return null;
         Claim c = dispatch.claimNext(owner).orElse(null);
         if (c == null) return null;
         // A revoked actor must not permanently block the queue. Undo the allocation

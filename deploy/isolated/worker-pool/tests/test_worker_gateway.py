@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import uuid
 from unittest.mock import patch
 
 from test_protocol import grant
@@ -136,6 +137,68 @@ class GatewayTests(unittest.TestCase):
             slot.invoke(dict(self.message, op='verify'), self.owner)
         with self.assertRaises(Rejected):
             DeletionVerifier(Path(self.directory.name), self.settings)
+
+    def restart(self):
+        verifier = DeletionVerifier(Path(self.directory.name), self.settings, allow_history=True)
+        slot = Slot(self.command, self.settings['lifetime_seconds'], self.settings['control_seconds'], verifier)
+        self.addCleanup(slot.close)
+        return slot
+
+    def checkpoint(self):
+        slot = self.completed_slot()
+        slot.invoke(self.message, self.owner)
+        proof = slot.invoke(dict(self.message, op='verify'), self.owner)['evidence']
+        return dict(op='ready', nonce=str(uuid.uuid4()), previous=dict(
+            unit=self.slot, image=self.image, lease=self.identity['lease'], owner=self.owner,
+            epoch=self.epoch, digest=proof['digest'], container=self.cid))
+
+    def test_restart_requires_durable_checkpoint_and_fresh_next_identity(self):
+        self.start()
+        message = self.checkpoint()
+        slot = self.restart()
+        candidate = dict(self.identity, generation=secrets.token_hex(), binding=secrets.token_hex(),
+                         incarnation=secrets.token_hex(), lease=self.identity['lease'] + 1)
+        prepare = dict(op='prepare', identity=candidate)
+        new_owner = secrets.token_hex()
+        with patch('worker_gateway.subprocess.Popen') as launch:
+            with self.assertRaises(Rejected):
+                slot.invoke(prepare, new_owner)
+            ack = slot.ready(message, new_owner)
+            self.assertEqual(ack, dict(op='ready', nonce=message['nonce'], ok=True, lease=self.identity['lease']))
+            self.assertEqual(slot.identity, self.identity)
+            for invalid in [self.identity, dict(candidate, lease=candidate['lease'] + 1),
+                            dict(candidate, binding=self.identity['binding'])]:
+                with self.assertRaises(Rejected):
+                    slot.invoke(dict(prepare, identity=invalid), new_owner)
+            with self.assertRaises(Rejected):
+                slot.invoke(prepare, self.owner)
+            launch.assert_not_called()
+        slot.invoke(prepare, new_owner)
+        slot.invoke(dict(op='revoke', identity=candidate, epoch=secrets.token_hex()), new_owner)
+        with self.assertRaises(Rejected):
+            slot.ready(message, new_owner)
+
+    def test_restart_rejects_checkpoint_drift_incomplete_pairs_and_residue(self):
+        message = self.checkpoint()
+        with patch('worker_gateway.subprocess.Popen') as launch:
+            for field in message['previous']:
+                change = 0 if field == 'lease' else secrets.token_hex()
+                with self.subTest(field=field), self.assertRaises(Rejected):
+                    self.restart().ready(dict(message, previous=dict(message['previous'], **{field:change})), self.owner)
+            self.inventory.return_value = self.cid
+            with self.assertRaises(Rejected):
+                self.restart().ready(message, self.owner)
+            self.inventory.return_value = ''
+            next(Path(self.directory.name).glob('worker-completed-*')).unlink()
+            with self.assertRaises((OSError, Rejected)):
+                self.restart().ready(message, self.owner)
+            launch.assert_not_called()
+
+    def test_restart_cannot_ignore_uncommitted_local_history(self):
+        message = self.checkpoint()
+        initial = dict(message['previous'], lease=0, owner=None, epoch=None, digest=None, container=None)
+        with self.assertRaises(Rejected):
+            self.restart().ready(dict(message, previous=initial), self.owner)
 
     def test_late_docker_residue_prevents_reuse(self):
         for resource in ['network', 'volume', 'ps']:

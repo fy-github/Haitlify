@@ -64,6 +64,23 @@ class RemoteGenerationWorkerGatewayTest {
 
     @AfterEach void stop() { server.stop(0); }
 
+    @Test void readinessRequiresExactLeaseAndFreshNonce() {
+        var client = new RemoteGenerationWorkerGateway(url, token, timeout.toMillis(), true);
+        var previous = new GenerationWorkerGateway.Checkpoint(lease.binding().workerUnitId(),
+            lease.binding().imageDigest(), 0, null, null, null, null);
+        UnaryOperator<String> ack = data -> {
+            var request = GenerationWorkerProtocol.JSON.readTree(data).asObject();
+            request.put("lease", request.remove("previous").required("lease").asLong());
+            return request.toString();
+        };
+        reply = ack;
+        assertThat(client.ready(previous, lease.ownerId())).isTrue();
+        reply = data -> ack.apply(data).replace("\"lease\":0", "\"lease\":1");
+        assertThat(client.ready(previous, lease.ownerId())).isFalse();
+        reply = data -> ack.apply(data).replace("\"nonce\":", "\"stale\":");
+        assertThat(client.ready(previous, lease.ownerId())).isFalse();
+    }
+
     @Test void exactHostAcksAndEpochOnly() {
         assertThat(gateway.configure(lease)).isEqualTo(new WorkerPoolGateway.PairReadback(lease, SUCCESS, SUCCESS));
         assertThat(gateway.readback(lease).toolProxy()).isEqualTo(SUCCESS);

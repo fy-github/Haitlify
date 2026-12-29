@@ -69,12 +69,21 @@ observation must match the first, including the digest, owner and epoch.
 The JVM commits its cleanup receipt, binding and unit release together.
 The next lease must advance exactly once and use a new execution identity.
 
-An ambiguous operation leaves the unit unavailable. A failed database
-commit prevents reallocation even if Docker deletion succeeded. The
-already published draft stays readable. The gateway refuses a directory
-with records from a previous process. Preserve the records for operator
-reconciliation and never manually reset the cleanup flags. This mode
-does not automate crash recovery or multi-host ownership transfer.
+Before claiming a waiting request, the dispatcher reads the last committed
+cleanup receipt and probes the authenticated gateway with a fresh nonce.
+It rechecks the same state under the unit lock. A failed probe leaves new
+requests pending. One gateway holds an exclusive lock on the evidence
+directory. Restart it with the same directory, unit and image. On the first
+probe after restart it reopens the historical file pairs, checks contiguous
+leases and distinct container IDs, matches the last digest and container
+against the committed checkpoint, and checks the Docker inventory again.
+Only the next lease can start. No prior request is replayed.
+
+An interrupted in-flight operation, missing evidence or a failed database
+commit leaves the unit unavailable. Already published drafts stay readable.
+Preserve the records for reconciliation. Never reset cleanup flags or delete
+records to force recovery. A supervisor must restart the gateway process.
+Recovery of ambiguous attempts and multi-host transfer remain manual.
 
 ### Opt-in verification
 
@@ -107,7 +116,7 @@ For a separately provisioned isolated Compose stack, use the
 `HAITLIFY_ISOLATED_WORKER_*` settings in `deploy/isolated/.env.example`.
 The opt-in switch enables dispatch and the private MCP route together.
 Run the supported stack preflight and startup entrypoint. Production
-provisioning, TLS termination and recovery after gateway loss remain open.
+provisioning, TLS termination and recovery of ambiguous attempts remain open.
 
 Check the generation is READY, dispatch is COMPLETED, the grant is revoked
 and the immutable draft is readable at revision 1. Expect QUARANTINED on

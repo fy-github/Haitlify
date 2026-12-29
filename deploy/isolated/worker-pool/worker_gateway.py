@@ -19,7 +19,7 @@ from pathlib import Path
 from edge import strict_json
 from flow_host import DockerGuest, PendingRecord, private_file, read_config
 from provisioner import POOL
-from protocol import Rejected, validate, validate_public
+from protocol import FIELDS as LEASE_FIELDS, Rejected, validate, validate_public
 
 MAX_BODY = 65536
 PATH = "/v1/worker"
@@ -43,15 +43,75 @@ def validate_frame(body):
     return op, identity
 
 
+def validate_ready(body):
+    if (not isinstance(body, dict) or set(body) != {"op", "nonce", "previous"}
+            or body["op"] != "ready" or not isinstance(body["nonce"], str)
+            or not re.fullmatch("[a-f0-9-]{36}", body["nonce"])):
+        raise Rejected("invalid readiness request")
+    previous = body["previous"]
+    if (not isinstance(previous, dict)
+            or set(previous) != {"unit", "image", "lease", "owner", "epoch", "digest", "container"}
+            or type(previous["lease"]) is not int or previous["lease"] < 0):
+        raise Rejected("invalid checkpoint")
+    for field in ("owner", "epoch", "digest", "container"):
+        value = previous[field]
+        if previous["lease"] == 0:
+            if value is not None:
+                raise Rejected("unexpected initial checkpoint")
+        elif not isinstance(value, str) or not value:
+            raise Rejected("incomplete checkpoint")
+    return previous
+
+
+def evidence_digest(record, owner, epoch):
+    data = dict(record=record, owner=owner, epoch=epoch)
+    return "sha256:" + hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 class DeletionVerifier:
     """Check the private record pair and perform a fresh daemon inventory on every call."""
 
-    def __init__(self, directory, settings):
+    def __init__(self, directory, settings, *, allow_history=False):
         self.directory = directory
         self.guest = DockerGuest(settings)
         self.settings = settings
         self.verified = set()
-        self.require_inventory()
+        if not allow_history:
+            self.require_inventory()
+
+    def recover(self, previous):
+        """Read-only. A pair alone cannot attest that the platform committed cleanup."""
+        if previous["unit"] != self.settings["slot"] or previous["image"] != self.settings["image"]:
+            raise Rejected("different slot or image")
+        files = list(self.directory.glob("worker-pending-*.json"))
+        if len(files) != previous["lease"]:
+            raise Rejected("checkpoint differs from inventory")
+        names, containers, leases = set(), set(), set()
+        latest = None
+        for pending in files:
+            owner = pending.stem.removeprefix("worker-pending-")
+            record = PendingRecord.review(self.directory, owner)
+            labels = record["labels"]
+            lease = int(labels["lease"])
+            if (labels["slot"] != previous["unit"] or labels["image"] != previous["image"]
+                    or lease in leases or lease > previous["lease"] or record["container_id"] in containers):
+                raise Rejected("inconsistent worker history")
+            names.update((pending.name, "worker-completed-" + owner + ".json"))
+            leases.add(lease)
+            containers.add(record["container_id"])
+            if lease == previous["lease"]:
+                if (previous["container"] != record["container_id"]
+                        or previous["digest"] != evidence_digest(record, previous["owner"], previous["epoch"])):
+                    raise Rejected("checkpoint proof mismatch")
+                latest = {k: labels[k] for k in LEASE_FIELDS - {"capability"}}
+                latest.update(lease=lease, expiry=int(labels["expiry"]))
+        if previous["lease"] and latest is None:
+            raise Rejected("missing latest record")
+        if latest and self.guest.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + previous["container"]):
+            raise Rejected("previous container remains")
+        self.require_inventory(names - self.verified)
+        self.verified = names
+        return latest
 
     def require_inventory(self, current=frozenset()):
         names = {p.name for p in self.directory.iterdir() if p.name.startswith(
@@ -78,10 +138,8 @@ class DeletionVerifier:
         # A labelled network or volume still blocks reuse.
         names = {pending[0].name, "worker-completed-" + resource_owner + ".json"}
         self.require_inventory(names)
-        data = dict(record=record, owner=owner, epoch=epoch)
-        digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         return dict(container=cid, resourceOwner=resource_owner, pool=POOL, networkMode="none",
-                    digest="sha256:" + digest), names
+                    digest=evidence_digest(record, owner, epoch)), names
 
 
 class Slot:
@@ -93,6 +151,25 @@ class Slot:
         self.next_op = "prepare"
         self.owner = None
         self.verifier, self.proof, self.epoch = verifier, None, None
+        self.prepared_for = None
+        self.checkpoint = None
+
+    def ready(self, message, owner):
+        previous = validate_ready(message)
+        if self.verifier is None or self.next_op != "prepare" or self.process is not None:
+            raise Rejected("slot not idle")
+        self.prepared_for = None
+        if self.identity is not None and self.identity["lease"] != previous["lease"]:
+            raise Rejected("stale checkpoint")
+        if self.checkpoint is None:
+            self.identity = self.verifier.recover(previous)
+            self.checkpoint = dict(previous)
+        else:
+            if self.checkpoint != previous:
+                raise Rejected("changed cleanup checkpoint")
+            self.verifier.require_inventory()
+        self.prepared_for = (owner, previous["lease"] + 1)
+        return dict(op="ready", ok=True, nonce=message["nonce"], lease=previous["lease"])
 
     def invoke(self, message, owner):
         op, identity = validate_frame(message)
@@ -103,6 +180,9 @@ class Slot:
                     or any(identity[key] == self.identity[key] for key in ("binding", "incarnation", "generation"))):
                 raise Rejected("stale worker lease")
             if self.verifier:
+                if self.prepared_for != (owner, identity["lease"]):
+                    raise Rejected("missing cleanup checkpoint")
+                self.prepared_for = None
                 self.verifier.require_inventory()
             self.identity = identity
             self.owner = owner
@@ -142,6 +222,9 @@ class Slot:
             if self.proof != proof:
                 raise Rejected("changed evidence")
             self.verifier.verified.update(names)
+            self.checkpoint = dict(unit=self.verifier.settings["slot"], image=self.verifier.settings["image"],
+                                   lease=self.identity["lease"], owner=owner, epoch=self.epoch,
+                                   digest=proof["digest"], container=proof["container"])
             self.next_op = "prepare"
         return dict(message, ok=True, evidence=proof, owner=owner,
                     unit=self.verifier.settings["slot"], image=self.verifier.settings["image"])
@@ -245,11 +328,13 @@ class Handler(BaseHTTPRequestHandler):
             if len(payload) != int(lengths[0]):
                 raise Rejected("truncated request")
             body = strict_json(payload)
-            validate_frame(body)
+            probe = isinstance(body, dict) and body.get("op") == "ready"
+            (validate_ready if probe else validate_frame)(body)
         except (ValueError, OSError, RecursionError):
             return self.send_error(400)
         try:
-            data = json.dumps(self.server.slot.invoke(body, owners[0]), separators=(",", ":")).encode()
+            call = self.server.slot.ready if probe else self.server.slot.invoke
+            data = json.dumps(call(body, owners[0]), separators=(",", ":")).encode()
         except Exception:
             return self.send_error(503)
         self.send_response(200)
@@ -277,9 +362,16 @@ def main():
     reuse = settings.get("verified_reuse", False)
     if type(reuse) is not bool:
         raise SystemExit("invalid verified_reuse")
-    verifier = DeletionVerifier(directory, settings) if reuse else None
-    with Gateway((host, port), token, [*command, "--config", config], settings, verifier) as server:
-        server.serve_forever()
+    with contextlib.ExitStack() as resources:
+        verifier = None
+        if reuse:
+            import fcntl
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            resources.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            verifier = DeletionVerifier(directory, settings, allow_history=True)
+        with Gateway((host, port), token, [*command, "--config", config], settings, verifier) as server:
+            server.serve_forever()
 
 
 if __name__ == "__main__":

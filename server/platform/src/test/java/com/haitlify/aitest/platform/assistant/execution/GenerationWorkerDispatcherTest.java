@@ -79,6 +79,17 @@ class GenerationWorkerDispatcherTest {
     private final List<String> calls = new ArrayList<>();
     private String fault = "none";
     private final GenerationWorkerGateway gateway = new GenerationWorkerGateway() {
+        public boolean requiresCheckpoint() { return fault.startsWith("checkpoint-"); }
+        public boolean ready(Checkpoint previous, String owner) {
+            record("ready");
+            assertThat(previous.unit()).isEqualTo(unit);
+            assertThat(previous.lease()).isZero();
+            assertThat(previous.digest()).isNull();
+            if (fault.equals("checkpoint-change")) {
+                jdbc.update("update assistant_execution_worker_units set cleanup_confirmed=false where unit_id=?", unit);
+            }
+            return !fault.equals("checkpoint-offline");
+        }
         private void record(String step) {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             calls.add(step);
@@ -207,6 +218,25 @@ class GenerationWorkerDispatcherTest {
         } finally {
             if (outcome.equals("cleanup-commit"))
                 jdbc.execute("alter table assistant_worker_cleanup_receipts drop constraint " + constraint);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"checkpoint-offline", "checkpoint-change"})
+    void unsuccessfulReadinessOrChangedUnitCannotConsumeTheRequest(String failure) {
+        fault = failure;
+        worker().poll();
+        assertThat(calls).containsExactly("ready");
+        assertThat(intent()).isEqualTo("PENDING");
+        assertThat(state()).isEqualTo("WAITING_WORKER");
+        assertThat(attempt()).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from assistant_execution_bindings where generation_id=?",
+            Integer.class, generation)).isZero();
+        if (failure.equals("checkpoint-offline")) {
+            fault = "checkpoint-online";
+            worker().poll();
+            assertThat(state()).isEqualTo("READY");
+            assertThat(calls).containsExactly("ready", "ready", "configure", "readback", "grant", "generate", "revoke");
         }
     }
 

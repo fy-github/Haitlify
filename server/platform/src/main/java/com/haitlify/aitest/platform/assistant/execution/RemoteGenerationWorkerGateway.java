@@ -100,12 +100,26 @@ public final class RemoteGenerationWorkerGateway implements GenerationWorkerGate
     }
 
     private Map<?, ?> post(Lease lease, Map<String, Object> body) {
+        return post(lease.ownerId(), lease.binding().workerUnitId(), lease.binding().imageDigest(), body);
+    }
+
+    @Override public boolean requiresCheckpoint() { return verifiedReuse; }
+
+    @Override public boolean ready(Checkpoint previous, String owner) {
+        if (!verifiedReuse || previous == null) return false;
+        var nonce = UUID.randomUUID().toString();
+        var request = Map.<String, Object>of("op", "ready", "nonce", nonce, "previous", previous);
+        return Map.of("ok", true, "op", "ready", "nonce", nonce, "lease", previous.lease())
+            .equals(post(owner, previous.unit(), previous.image(), request));
+    }
+
+    private Map<?, ?> post(String owner, String unit, String image, Map<String, Object> body) {
         try {
             var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                 .header("Authorization", "Bearer " + gatewayToken)
-                .header("X-Worker-Owner", lease.ownerId())
-                .header("X-Worker-Unit", lease.binding().workerUnitId())
-                .header("X-Worker-Image", lease.binding().imageDigest())
+                .header("X-Worker-Owner", owner)
+                .header("X-Worker-Unit", unit)
+                .header("X-Worker-Image", image)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
             var response = client.send(request, info -> {
