@@ -1,0 +1,42 @@
+name: Prepare Maven
+description: Restore the pinned Maven distribution and retry throttled bootstrap downloads.
+inputs:
+  retry-delays:
+    description: Space-separated delay in seconds before each retry
+    required: false
+    default: '10 30 60'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: maven
+    - uses: actions/cache@v4
+      with:
+        path: ~/.m2/wrapper/dists
+        key: maven-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/platform/.mvn/wrapper/maven-wrapper.properties', 'server/platform/.mvn/wrapper/maven-wrapper.jar') }}
+    - name: Check Maven Wrapper before running any tests
+      shell: bash
+      working-directory: server/platform
+      env:
+        RETRY_DELAYS: ${{ inputs.retry-delays }}
+      run: |
+        set -euo pipefail
+        read -r -a delays <<< "$RETRY_DELAYS"
+        log=$(mktemp)
+        trap 'rm -- "$log"' EXIT
+        for delay in 0 "${delays[@]}"; do
+          [[ "$delay" =~ ^[0-9]+$ ]] || exit 2
+          sleep "$delay"
+          if ./mvnw --version >"$log" 2>&1; then
+            cat "$log"
+            exit 0
+          else
+            rc=$?
+          fi
+          cat "$log" >&2
+          grep -Eiq 'response code: 429|HTTP[^[:space:]]* 429|error: 429|429 Too Many Requests' "$log" || exit "$rc"
+        done
+        exit "$rc"
