@@ -63,6 +63,26 @@ class TenantController {
         return Map.of("message", "已移出租户");
     }
 
+    @GetMapping("/{tenantId}/projects/{projectId}/members")
+    List<TenantManagementService.MemberView> projectMembers(@PathVariable long tenantId, @PathVariable long projectId) {
+        return tenantManagementService.projectMembers(tenantId, projectId);
+    }
+
+    @PostMapping("/{tenantId}/projects/{projectId}/members")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, String> addProjectMember(@PathVariable long tenantId, @PathVariable long projectId,
+                                         @RequestBody AddMemberRequest request) {
+        tenantManagementService.addProjectMember(tenantId, projectId, request.username());
+        return Map.of("message", "已加入项目");
+    }
+
+    @DeleteMapping("/{tenantId}/projects/{projectId}/members/{username}")
+    Map<String, String> removeProjectMember(@PathVariable long tenantId, @PathVariable long projectId,
+                                            @PathVariable String username) {
+        tenantManagementService.removeProjectMember(tenantId, projectId, username);
+        return Map.of("message", "已移出项目");
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     Map<String, String> handleBadRequest(IllegalArgumentException exception) {

@@ -94,8 +94,10 @@ no preexisting pending operations. Provide `HAITLIFY_WORKER_MCP_PORT`,
 `APP_ASSISTANT_WORKER_GATEWAY_URL` and `APP_ASSISTANT_WORKER_GATEWAY_TOKEN`.
 The test uses an isolated in-memory H2 database by default, authenticated
 MockMvc requests, the real MCP HTTP listener and a real remote Worker.
-With verified reuse it submits two tasks, checks distinct container IDs,
-and rereads the first draft after the second one finishes. It may incur
+With verified reuse, two editors in distinct tenants concurrently submit
+the same public request ID in different conversations. The test checks
+distinct drafts, leases and container IDs, cross-tenant denial, and that
+revoking one editor's project access leaves the other draft readable. It may incur
 model charges. It never confirms or executes a test case.
 
 For MySQL, create an empty, disposable instance with a loopback port or
