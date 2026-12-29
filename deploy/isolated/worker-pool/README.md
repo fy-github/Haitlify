@@ -1,8 +1,143 @@
 # Independent worker pool — local slice, production BLOCKED
 
-This directory is independent of `deploy/isolated/compose.yaml` and its existing
-preflight rules. **No existing deployment, Java code, Hermes fork, personal config,
-credential store or running container was modified.**
+## Single-slot Linux integration
+
+Use this flow for a disposable test tenant and a newly verified empty worker
+slot. The platform holds no Docker socket or provider key. The Linux gateway
+accepts a single lease by default. Verified reuse requires explicit configuration
+on both sides. Restarting the gateway cannot certify cleanup or rearm a unit.
+
+### Build and check the image
+
+Build the Worker with a credential-free Hermes base that includes the MCP
+extra. The isolated Hermes build installs this dependency. Its base image
+without that step may lack both `mcp` and `httpx2`. The Worker build checks
+these imports. Pin the resulting Linux image by its full Docker image ID and
+verify the runtime source pins before assigning a fresh slot.
+
+```bash
+docker build --build-arg HERMES_BASE_IMAGE="$HERMES_MCP_BASE" \
+  -f deploy/isolated/worker-pool/Dockerfile.worker -t "$WORKER_TAG" deploy/isolated/worker-pool
+export HAITLIFY_WORKER_IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$WORKER_TAG")"
+```
+
+### Start the trusted host
+
+Use a dedicated owner-only directory (0700) containing the private JSON
+configuration and a separate provider key file (both 0600). The configuration
+fields are documented in `flow_host.py`. Set `ssh_host` to `local` when the
+Linux host owns Docker. Set `slot` to the registered unit ID, `image` to
+the verified ID, `model` to the exact provider model, and optionally
+`reasoning_effort` to an effort supported by that model. Use trusted IPv4
+loopback endpoints for `mcp_url` (path `/mcp`) and `provider_url` (path
+`/v1/chat/completions`). Use private tunnels for upstreams on other hosts.
+Keep the provider key separate from both the gateway token and MCP grants.
+The provider and MCP edges authorize requests individually.
+
+Set `HAITLIFY_WORKER_CONFIG` to the absolute config path. Set
+`HAITLIFY_WORKER_COMMAND` to the absolute Python interpreter followed by
+`-B` and the absolute path of `flow_host.py`. The gateway appends
+`--config`. Supply a random `HAITLIFY_WORKER_GATEWAY_TOKEN` through a
+private secret source. Set `HAITLIFY_WORKER_GATEWAY_HOST` to the IPv4
+loopback address and `HAITLIFY_WORKER_GATEWAY_PORT` to an unused port.
+Run `python3 -B deploy/isolated/worker-pool/worker_gateway.py` on the host.
+
+The service accepts authenticated POST requests on `/v1/worker`. Use a
+private SSH tunnel for a local JVM or a restricted HTTPS reverse proxy
+for a containerized client. Preserve Content-Length and the Worker owner,
+unit and image headers. A receipt must be the exact positive host ACK for
+the same operation and identity, plus the cleanup epoch on revoke. The host
+issues each pair ACK only after checking both edges. Revocation additionally
+requires a clean child exit with no trailing output.
+
+### Verified sequential reuse
+
+Start with a dedicated, empty evidence directory and no Docker resources
+for the slot. Use one gateway process per slot. Set `verified_reuse` to the
+JSON boolean `true` in the private host configuration, then enable
+`APP_ASSISTANT_WORKER_VERIFIED_REUSE` on the JVM. For the isolated stack use
+`HAITLIFY_ISOLATED_WORKER_VERIFIED_REUSE` in the private environment file.
+Both switches default to off. Keep the two settings aligned.
+
+For the first registration only, set `HAITLIFY_ISOLATED_WORKER_ENROLL_IMAGE`
+in the private isolated environment file (or `APP_ASSISTANT_WORKER_ENROLL_IMAGE`
+on a standalone JVM) to the verified full image ID. Leave it empty for
+externally provisioned slots. Start the trusted gateway before the platform.
+The gateway checks its local Linux image and Docker inventory on both
+sides of registration. A lost second response leaves the new slot fenced.
+The platform never resets a registered slot, including one with incomplete
+cleanup. A conflicting image or policy is rejected.
+
+After publishing a verified draft the dispatcher requests `evidence` and
+then `verify`. Each operation reopens the pending and completion files,
+checks the binding, generation, lease, incarnation, slot and image, and
+queries Docker for the full container ID and all slot-labelled containers,
+networks and volumes. The worker runs with networking disabled, so the
+receipt stores `mode:none` in place of an allocated network ID. The second
+observation must match the first, including the digest, owner and epoch.
+The JVM commits its cleanup receipt, binding and unit release together.
+The next lease must advance exactly once and use a new execution identity.
+
+Before claiming a waiting request, the dispatcher reads the last committed
+cleanup receipt and probes the authenticated gateway with a fresh nonce.
+It rechecks the same state under the unit lock. A failed probe leaves new
+requests pending. One gateway holds an exclusive lock on the evidence
+directory. Restart it with the same directory, unit and image. On the first
+probe after restart it reopens the historical file pairs, checks contiguous
+leases and distinct container IDs, matches the last digest and container
+against the committed checkpoint, and checks the Docker inventory again.
+Only the next lease can start. No prior request is replayed.
+
+An interrupted in-flight operation, missing evidence or a failed database
+commit leaves the unit unavailable. Already published drafts stay readable.
+Preserve the records for reconciliation. Never reset cleanup flags or delete
+records to force recovery. A supervisor must restart the gateway process.
+Recovery of ambiguous attempts and multi-host transfer remain manual.
+
+### Opt-in verification
+
+Use an unused local MCP port forwarded from the host and an empty slot with
+no preexisting pending operations. Provide `HAITLIFY_WORKER_MCP_PORT`,
+`HAITLIFY_WORKER_TARGET_URL` (a public synthetic test URL),
+`HAITLIFY_WORKER_IMAGE_ID`, `APP_ASSISTANT_WORKER_UNIT_ID`,
+`APP_ASSISTANT_WORKER_GATEWAY_URL` and `APP_ASSISTANT_WORKER_GATEWAY_TOKEN`.
+The test uses an isolated in-memory H2 database by default, authenticated
+MockMvc requests, the real MCP HTTP listener and a real remote Worker.
+With verified reuse, two editors in distinct tenants concurrently submit
+the same public request ID in different conversations. The test checks
+distinct drafts, leases and container IDs, cross-tenant denial, and that
+revoking one editor's project access leaves the other draft readable. It may incur
+model charges. It never confirms or executes a test case.
+
+For MySQL, create an empty, disposable instance with a loopback port or
+private tunnel. Generate a schema name with `test_` followed by 24 random
+lowercase hexadecimal digits and a dedicated schema-only user of the same
+name. Provide `HAITLIFY_WORKER_TEST_MYSQL_PORT`,
+`HAITLIFY_WORKER_TEST_MYSQL_SCHEMA` and `HAITLIFY_WORKER_TEST_MYSQL_PASSWORD`
+through the test environment. The test runs Flyway and writes synthetic
+projects and drafts. Use a fresh instance per run. Remove the owned
+instance after collecting results.
+
+```bash
+cd server/platform
+HAITLIFY_WORKER_LIVE=true ./mvnw -B -Dtest=RemoteGenerationFlowTest test
+```
+
+For a separately provisioned isolated Compose stack, use the
+`HAITLIFY_ISOLATED_WORKER_*` settings in `deploy/isolated/.env.example`.
+The opt-in switch enables dispatch and the private MCP route together.
+Run the supported stack preflight and startup entrypoint. Production
+provisioning, TLS termination and recovery of ambiguous attempts remain open.
+
+Check the generation is READY, dispatch is COMPLETED, the grant is revoked
+and the immutable draft is readable at revision 1. Expect QUARANTINED on
+the execution by default, or CLEANED after verified reuse. Independently
+verify the matching pending/completed pair with
+`PendingRecord.review` and inspect the daemon for the exact owned container.
+Keep unresolved evidence for reconciliation. Remove only test-owned resources
+after verification. Do not manually reset cleanup flags or prune Docker.
+
+## Historical provisioner scope
 
 ## What actually runs
 

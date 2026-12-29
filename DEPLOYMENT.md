@@ -1,5 +1,7 @@
 # Haitlify 部署状态
 
+发布前由项目负责人逐项完成[人工验收待办](docs/上线前人工验收.md)。自动化测试结果可作为附件，不能代替签字。
+
 ## 旧 Compose 已退役
 
 新仓根目录的旧 `docker-compose.yml` 已删除，不再提供旧平台的一键启动、备份恢复或升级入口。旧配置包含固定容器名、旧数据库目标和资源复用指引，不适用于 Hermes 主助手重建。
@@ -95,6 +97,17 @@ scripts/preflight/start-isolated-stack.sh runtime   # 单独复验运行时护�
 **管理 API（ADMIN）**：`GET /api/tenants`、`POST /api/tenants {"code","name"}`、
 `PUT /api/tenants/{id} {"name","active"}`、`GET /api/tenants/{id}/members`、
 `POST /api/tenants/{id}/members {"username"}`、`DELETE /api/tenants/{id}/members/{username}`。
+
+给普通账号开通助手时，管理员先将账号加入租户，再按项目授权。项目列表按租户展示，可见项目仍需单独授权才能创建会话。项目成员接口沿用管理员登录会话和 CSRF 校验，添加成员不会把只读账号升级为编辑账号。
+
+| 操作 | 管理接口 | 预期结果 |
+|---|---|---|
+| 查看项目成员 | `GET /api/tenants/{id}/projects/{projectId}/members` | 只列出指定租户下该项目的成员 |
+| 授予项目权限 | `POST /api/tenants/{id}/projects/{projectId}/members`，请求体为 `{"username":"账号名"}` | 账号、租户、项目均启用且归属一致时返回 201，重复添加返回 409 |
+| 撤销项目权限 | `DELETE /api/tenants/{id}/projects/{projectId}/members/{username}` | 仅移除该项目关系，保留租户关系和其他授权 |
+
+**移出租户会在同一事务中撤销该租户内的项目授权**，其他租户不受影响。重新加入租户后需要重新授权项目。该行为只在调用移出租户接口时生效，无历史数据批量更改。
+
 `default` 租户不允许停用（无租户用户的兜底归属）。
 写操作走 Cookie 会话并校验 CSRF：curl 直调需先取 `XSRF-TOKEN` 再带 `X-XSRF-TOKEN`，否则 403。
 以下 SQL 仅作接口不可用时的兜底。

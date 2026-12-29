@@ -26,7 +26,7 @@ import org.springframework.util.StringUtils;
  * <p>The generated password is <b>never logged</b>: a log line survives in aggregators, CI output and
  * support bundles long after the operator changed the password, so printing it there converts a
  * one-time bootstrap secret into a permanent credential leak. Instead the password is written to a
- * 0600 file and only the path is logged; {@code APP_BOOTSTRAP_ADMIN_PASSWORD} may supply it
+ * 0600 file and only the path is logged; {@code APP_AUTH_BOOTSTRAP_PASSWORD} may supply it
  * explicitly, in which case no file is written. The admin changes it through the UI on first login.
  */
 @Component
@@ -78,7 +78,7 @@ class BootstrapAdminInitializer implements ApplicationRunner {
         log.info("已创建初始管理员账号");
         log.info("  用户名: {}", DEFAULT_USERNAME);
         if (supplied) {
-            log.info("  初始密码: 来自 APP_BOOTSTRAP_ADMIN_PASSWORD（不落日志）");
+            log.info("  初始密码: 来自 APP_AUTH_BOOTSTRAP_PASSWORD（不落日志）");
         } else {
             writePasswordFile(password);
             log.info("  初始密码: 已写入 {}（权限 0600，不落日志）", passwordFile);

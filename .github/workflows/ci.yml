@@ -21,11 +21,7 @@ jobs:
         working-directory: server/platform
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+      - uses: ./.github/actions/prepare-maven
       # Tests use the "test" profile (H2 in-memory, MODE=MySQL); no MySQL/Redis/MinIO needed.
       - name: Run Maven tests
         run: ./mvnw test
@@ -53,11 +49,7 @@ jobs:
           --health-retries=30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+      - uses: ./.github/actions/prepare-maven
       - name: Run Maven tests with MySQL reachable
         run: ./mvnw test
 
@@ -74,11 +66,7 @@ jobs:
     environment: ai-live-gates
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+      - uses: ./.github/actions/prepare-maven
       - name: Run opt-in live gates
         env:
           AI_LIVE_GATE_BASE_URL: ${{ secrets.AI_LIVE_GATE_BASE_URL }}
