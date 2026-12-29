@@ -4,6 +4,7 @@ import os
 import signal
 from pathlib import Path
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -111,6 +112,13 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(backend.was_killed(SimpleNamespace(si_code='EXITED', si_status=0)))
 
 class LinuxOwnerTests(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict(os.environ, POOL_HOME=home.name, POOL_HERMES_HOME=home.name)
+        env.start()
+        self.addCleanup(env.stop)
+
     def owner(self):
         import worker_lifecycle as lc
         lc.preflight(1,4)

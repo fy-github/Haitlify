@@ -71,8 +71,9 @@ def validate_terminal(event, sid):
 
 
 class EdgePair:
-    def __init__(self, root, model, mcp, provider, key, timeout):
+    def __init__(self, root, model, mcp, provider, key, timeout, reasoning_effort=None):
         self.root, self.model, self.key, self.timeout = Path(root), model, key, timeout
+        self.reasoning_effort = reasoning_effort
         self.targets = {'mcp': mcp, 'provider': provider}
         self.loopback = urlsplit(mcp).hostname
         self.children = {}
@@ -132,6 +133,14 @@ class EdgePair:
         check(all(type(v) is str and v.isascii() and v.isprintable() and len(v) <= 1024 for v in headers.values()))
         body = base64.b64decode(frame['body'], validate=True)
         check(0 < len(body) <= MAX)
+        if role == 'provider' and self.reasoning_effort is not None:
+            # Only the host's inference policy can override this field. The
+            # provider edge still independently checks the final request.
+            payload = strict_json(body)
+            check(isinstance(payload, dict))
+            payload['reasoning_effort'] = self.reasoning_effort
+            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+            check(len(body) <= MAX)
         conn = http.client.HTTPConnection(self.loopback, timeout=self.timeout)
         with contextlib.closing(conn), socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(self.timeout)
@@ -670,15 +679,25 @@ class DockerGuest:
         self.deleted = None
         self.docker_error = None
         self.timeout = config['control_seconds']
-        self.ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                    '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
-                    '-o', 'ConnectTimeout=' + str(self.timeout), config['ssh_host']]
+        # The Linux H1 host may own the Docker daemon locally. Keep the
+        # explicit ``local`` mode separate from the SSH path so a host config
+        # cannot silently turn an alias typo into a remote execution target.
+        if config['ssh_host'] == 'local':
+            self.ssh = []
+        else:
+            self.ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                        '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
+                        '-o', 'ConnectTimeout=' + str(self.timeout), config['ssh_host']]
 
     def command(self, *args):
+        if not self.ssh:
+            return ['docker', *args]
         return self.ssh + [shlex.join(['docker', *args])]
 
     def docker(self, *args):
-        result = subprocess.run(self.command(*args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        # Inventory and guest control must use the same Docker context, including
+        # when called from a gateway with a custom DOCKER_HOST in its environment.
+        result = subprocess.run(self.command(*args), env={}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=self.timeout, check=True)
         return result.stdout.decode().removesuffix('\n')
 
@@ -731,7 +750,7 @@ class DockerGuest:
 
     def generate(self, identity, edges):
         self.create(identity, edges.loopback)
-        self.proc = subprocess.Popen(self.command('start', '-ai', self.cid), stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(self.command('start', '-ai', self.cid), env={}, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if self.proc.stdin is None:
             raise Rejected('missing pipe')
@@ -808,6 +827,9 @@ class DockerGuest:
 def read_config(path):
     private_file(path)
     cfg = strict_json(Path(path).read_bytes())
+    if 'reasoning_effort' in cfg:
+        check(isinstance(cfg['reasoning_effort'], str) and
+              re.fullmatch(r'[a-zA-Z0-9_-]+', cfg['reasoning_effort']))
     check(re.fullmatch('[A-Za-z0-9][A-Za-z0-9@._-]{0,190}', cfg['ssh_host']) and
           re.fullmatch('[a-zA-Z0-9-]{1,64}', cfg['slot']) and re.fullmatch('sha256:[a-f0-9]{64}', cfg['image']))
     for name, ceiling in [('control_seconds', 30), ('upstream_seconds', 60), ('lifetime_seconds', 300),
@@ -827,7 +849,7 @@ def main():
     signal.signal(signal.SIGTERM, expire)
     with tempfile.TemporaryDirectory(prefix='flow-') as root, contextlib.ExitStack() as resources:
         edges = EdgePair(root, cfg['model'], cfg['mcp_url'], cfg['provider_url'],
-                         cfg['provider_key_file'], cfg['upstream_seconds'])
+                         cfg['provider_key_file'], cfg['upstream_seconds'], cfg.get('reasoning_effort'))
         host = Host(edges, DockerGuest(cfg, PendingRecord(config.parent, resources)))
         signal.alarm(cfg['lifetime_seconds'])
         try:

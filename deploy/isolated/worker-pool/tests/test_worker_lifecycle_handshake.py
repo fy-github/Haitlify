@@ -74,15 +74,17 @@ class ServeTests(unittest.TestCase):
                     '; from worker_lifecycle import serve; raise SystemExit(serve('
                     '"worker_lifecycle_fixture:home_config_factory",' +
                     repr([str(POOL), str(POOL/'tests')]) + '))')
-            p = subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', code],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-            try:
-                p.stdin.write((json.dumps({'jsonrpc':'2.0','id':1,'method':'session.create','params':{}})+'\n').encode()); p.stdin.flush()
-                self.assertEqual(json.loads(p.stdout.readline())['result']['incarnation'], 'local-test')
-                self.assertTrue((home / 'config.yaml').is_file(), 'FRESH_HOME_CONFIG')
-                p.stdin.close(); p.wait(timeout=5)
-            finally:
-                if p.poll() is None: p.kill(); p.wait()
+            with subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', code],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as p:
+                try:
+                    p.stdin.write((json.dumps({'jsonrpc':'2.0','id':1,'method':'session.create','params':{}})+'\n').encode()); p.stdin.flush()
+                    self.assertEqual(json.loads(p.stdout.readline())['result']['incarnation'], 'local-test')
+                    self.assertTrue((home / 'config.yaml').is_file(), 'FRESH_HOME_CONFIG')
+                    p.stdin.close()
+                    p.wait(timeout=5)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
 
     def test_rpc_terminal_after_holding(self): self.rpc_case('fixture','complete')
     def test_rpc_exception_is_error(self): self.rpc_case('exception','error')

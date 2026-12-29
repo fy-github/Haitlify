@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { listBackendProjects } from '../domain/platformBackendRepository'
 import { ElMessage } from 'element-plus'
 import { type GenerationGranularity } from '../domain/caseGenerator'
 import { loadSavedCasesWithBackend, PlatformBackendRequestError, PlatformBackendTransportError, syncCaseOrderingWithBackend } from '../domain/platformBackendRepository'
@@ -17,6 +18,8 @@ interface WorkspaceSyncConflictNotice {
 type HomeWorkspaceStatus = 'ready' | 'loading' | 'empty' | 'unavailable' | 'forbidden' | 'error'
 
 interface Dependencies {
+  workspaceProject: { value: string }
+  isAdmin: () => boolean
   activeProject: ComputedRef<ImportedOpenApiProject | undefined>
   libraryFilter: { project: string; module: string; caseType: string; source: "" | "design" | "default"; keyword: string; }
   beginWorkspaceOperation: (resource: string, templateLease?: boolean) => () => boolean
@@ -54,7 +57,7 @@ const workspaceSyncState = computed<'synced' | 'syncing' | 'conflict'>(() => {
 
 const currentBackendProjectName = () =>
   deps.activeProject.value?.title
-    || (deps.libraryFilter.project !== 'ALL' ? deps.libraryFilter.project : '默认项目')
+    || (deps.libraryFilter.project !== 'ALL' ? deps.libraryFilter.project : deps.workspaceProject.value)
 
 const loadBackendBackedWorkspace = async (
   options: {
@@ -69,7 +72,22 @@ const loadBackendBackedWorkspace = async (
     homeWorkspaceError.value = ''
     const storage = deps.workspaceStorage.capture(isCurrent)
     const fetchImpl = deps.workspaceFetch(isCurrent)
-    const projectName = options.projectName || currentBackendProjectName()
+    let projectName = options.projectName || currentBackendProjectName()
+    if (!options.projectName && !deps.activeProject.value && deps.libraryFilter.project === 'ALL' && !deps.isAdmin()) {
+      // A display fallback is not a request to create a project. Discover the
+      // current user's scope before either the template or case loader runs.
+      const projects = await listBackendProjects({ fetchImpl, throwOnError: true })
+      if (!isCurrent()) return
+      const matches = projects.filter(project => project.name === projectName)
+      const selected = projects.length === 1 ? projects[0] : matches.length === 1 ? matches[0] : undefined
+      if (!selected?.name || !Number.isSafeInteger(selected.id) || selected.id <= 0) {
+        homeWorkspaceStatus.value = projects.length ? 'unavailable' : 'empty'
+        homeWorkspaceError.value = projects.length ? '请选择项目后再同步工作台。' : ''
+        return
+      }
+      projectName = selected.name
+      deps.workspaceProject.value = projectName
+    }
     const [templateResult, caseResult] = await Promise.all([
       deps.templateConfigModule.loadBackend({ fetch: fetchImpl, projectName, isCurrent }, { throwOnError: true }),
       loadSavedCasesWithBackend(storage, projectName, {

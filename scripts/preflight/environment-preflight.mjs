@@ -92,7 +92,11 @@ const ALLOWED_ENVIRONMENT_KEYS = new Map([
   ['mysql', new Set(['MYSQL_ROOT_PASSWORD', 'MYSQL_DATABASE', 'MYSQL_USER', 'MYSQL_PASSWORD'])],
   ['platform', new Set([
     'APP_PORT', 'APP_ENV_ID', 'APP_ENV_PREFLIGHT_HASH', 'APP_ENV_PREFLIGHT_RESULT', 'APP_DB_URL',
-    'APP_DB_USERNAME', 'APP_DB_PASSWORD', 'APP_SECRET_KEY',
+    'APP_DB_USERNAME', 'APP_DB_PASSWORD', 'APP_SECRET_KEY', 'APP_AUTH_BOOTSTRAP_PASSWORD',
+    'APP_ASSISTANT_WORKER_ENABLED', 'APP_ASSISTANT_WORKER_TRANSPORT', 'APP_ASSISTANT_WORKER_COMMAND',
+    'APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED', 'APP_ASSISTANT_MCP_ENABLED',
+    'APP_ASSISTANT_WORKER_VERIFIED_REUSE', 'APP_ASSISTANT_WORKER_ENROLL_IMAGE',
+    'APP_ASSISTANT_WORKER_GATEWAY_URL', 'APP_ASSISTANT_WORKER_GATEWAY_TOKEN', 'APP_ASSISTANT_WORKER_UNIT_ID',
     'APP_WEB_AUTOMATION_RUNNER_ENABLED', 'APP_WEB_AUTOMATION_RUNNER_BASE_URL',
     // Hermes 执行单元（独立容器）：平台用 TCP JSON-RPC 连它，不拿 docker socket。
     'APP_ASSISTANT_HERMES_ENABLED', 'APP_ASSISTANT_HERMES_TRANSPORT',
@@ -3050,6 +3054,38 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
   if (!platform) guardProblems.push('缺少 platform 服务')
   else {
     const env = platform.environment ?? {}
+    const switches = ['APP_ASSISTANT_WORKER_ENABLED', 'APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED', 'APP_ASSISTANT_MCP_ENABLED']
+    const enabled = env.APP_ASSISTANT_WORKER_ENABLED ?? 'false'
+    const reuse = env.APP_ASSISTANT_WORKER_VERIFIED_REUSE ?? 'false'
+    const enrollment = env.APP_ASSISTANT_WORKER_ENROLL_IMAGE ?? ''
+    if (enrollment && (reuse !== 'true' || !/^sha256:[a-f0-9]{64}$/.test(enrollment))) {
+      guardProblems.push('首次登记远程 Worker 需要启用已验证复用并指定完整镜像 ID')
+    }
+    if (!['true', 'false'].includes(reuse) || (reuse === 'true' && enabled !== 'true')) {
+      guardProblems.push('仅已启用远程 Worker 时可以开启清理后复用')
+    }
+    if (!['true', 'false'].includes(enabled) || switches.some(key => (env[key] ?? 'false') !== enabled)) {
+      guardProblems.push('Worker、任务分发和生成 MCP 开关必须一致')
+    }
+    if (enabled === 'true') {
+      if (queryGate || env.APP_ASSISTANT_WORKER_TRANSPORT !== 'remote' || env.APP_ASSISTANT_WORKER_COMMAND) {
+        guardProblems.push('仅完整隔离栈支持远程 Worker，平台容器不能指定宿主命令')
+      }
+      if (!/^[a-zA-Z0-9-]{1,64}$/.test(env.APP_ASSISTANT_WORKER_UNIT_ID ?? '')) {
+        guardProblems.push('Worker 执行单元标识缺失或无效')
+      }
+      const address = env.APP_ASSISTANT_WORKER_GATEWAY_URL ?? ''
+      const gateway = URL.canParse(address) ? new URL(address) : null
+      if (!gateway || gateway.protocol !== 'https:' || gateway.username || gateway.password
+          || gateway.search || gateway.hash || gateway.port === '0' || gateway.pathname === '/') {
+        guardProblems.push('远程 Worker 需要受信 HTTPS 网关地址和路径')
+      }
+      const token = env.APP_ASSISTANT_WORKER_GATEWAY_TOKEN
+      if (!token || token !== envFileValues.HAITLIFY_ISOLATED_WORKER_GATEWAY_TOKEN
+          || token.trim().length < 16 || PLACEHOLDER_VALUE.test(token)) {
+        guardProblems.push('Worker 网关令牌应来自隔离环境文件，且非占位值')
+      }
+    }
     // Both policies use the unchanged service-side isolation guard and database contract.
     if (env.APP_ENV_ID !== 'haitlify-isolated') guardProblems.push('platform 未声明 APP_ENV_ID=haitlify-isolated')
     if (!('APP_ENV_PREFLIGHT_HASH' in env)) {

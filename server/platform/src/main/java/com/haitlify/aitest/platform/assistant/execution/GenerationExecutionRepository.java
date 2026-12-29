@@ -1,5 +1,6 @@
 package com.haitlify.aitest.platform.assistant.execution;
 
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -15,6 +16,35 @@ public final class GenerationExecutionRepository {
     }
     public record Attempt(ExecutionBindingService.Binding binding, String ownerId, String incarnation, String status, String cleanupEpoch) {
         Attempt withStatus(String next, String epoch) { return new Attempt(binding, ownerId, incarnation, next, epoch); }
+    }
+    /** Reconstruct only from committed release records. A missing/ambiguous record fences the slot. */
+    GenerationWorkerGateway.Checkpoint availableCheckpoint(String unit) {
+        var rows = jdbc.query("""
+            select u.unit_id, u.image_digest, u.current_lease_generation,
+                   r.owner_id, r.cleanup_epoch, r.evidence_digest, r.container_id
+              from assistant_execution_worker_units u
+              left join assistant_worker_cleanup_receipts r on r.worker_unit_id=u.unit_id
+                and r.lease_generation=u.current_lease_generation
+              left join assistant_generation_executions e on e.generation_id=r.generation_id
+                and e.binding_id=r.binding_id and e.worker_unit_id=r.worker_unit_id
+                and e.lease_generation=r.lease_generation and e.owner_id=r.owner_id
+                and e.incarnation=r.incarnation and e.cleanup_epoch=r.cleanup_epoch
+                and e.image_digest=u.image_digest and e.policy_version=u.policy_version
+              left join assistant_execution_bindings b on b.id=e.binding_id
+                and b.generation_id=e.generation_id and b.worker_unit_id=u.unit_id
+                and b.lease_generation=e.lease_generation
+             where u.unit_id=? and u.active=true and u.cleanup_confirmed=true
+               and u.current_binding_id is null and u.cleanup_epoch is null
+               and ((u.current_lease_generation=0 and r.receipt_id is null)
+                 or (u.current_lease_generation>0 and e.status='CLEANED' and b.state='CLEANED'
+                  and r.status='CLEANED' and r.verifier_result='VERIFIED'
+                  and r.container_absent=true and r.network_absent=true))
+               and exists (select 1 from assistant_generation_dispatch_intents i
+                    where i.status='PENDING' or (i.status='CLAIMED' and i.lease_expires_at<=?))
+            """, (rs, n) -> new GenerationWorkerGateway.Checkpoint(rs.getString(1), rs.getString(2),
+                rs.getLong(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7)),
+            unit, Instant.now());
+        return rows.size() == 1 ? rows.getFirst() : null;
     }
     public Attempt find(String generation) {
         return jdbc.query("select * from assistant_generation_executions where generation_id=?", (r,n) -> attempt(r), generation).stream().findFirst().orElse(null);
