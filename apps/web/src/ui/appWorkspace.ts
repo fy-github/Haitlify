@@ -566,6 +566,8 @@ const webPreparation = createWebPreparation({
 const { webRunSuites, webRunRetryFailedCount, saveCurrentWebRunSuite, applyWebRunSuite, deleteWebRunSuiteByName, retryFailedWebRunCases, switchAutomationProject, switchWebAutomationModule, loadWebRunCapabilities, clearWebRunLocalMessages, toggleWebAutomationCase, selectFilteredWebAutomationCases, clearWebAutomationSelection, pruneWebAutomationSelection, clearWebAutomationFilters, updateWebAutomationSourceFilter, updateWebAutomationStatusFilter, updateWebAutomationKeyword, updateWebAutomationEnvironment, updateWebAutomationBrowser, updateWebAutomationLoopCount, resolveVisualWebAutomationRunProjectId, captureWebRunStartRequest } = webPreparation
 
 const workspaceSync = createWorkspaceSync({
+  workspaceProject: requirementAnalysisProjectName,
+  isAdmin: () => currentUser.value?.role === 'ADMIN',
   get activeProject() { return activeProject },
   get libraryFilter() { return libraryFilter },
   get beginWorkspaceOperation() { return beginWorkspaceOperation },
