@@ -4,8 +4,8 @@
 
 Use this flow for a disposable test tenant and a newly verified empty worker
 slot. The platform holds no Docker socket or provider key. The Linux gateway
-accepts one lease and stays spent after revoke or an ambiguous failure. A
-fresh process alone cannot certify cleanup or rearm the platform unit.
+accepts a single lease by default. Verified reuse requires explicit configuration
+on both sides. Restarting the gateway cannot certify cleanup or rearm a unit.
 
 ### Build and check the image
 
@@ -50,6 +50,32 @@ the same operation and identity, plus the cleanup epoch on revoke. The host
 issues each pair ACK only after checking both edges. Revocation additionally
 requires a clean child exit with no trailing output.
 
+### Verified sequential reuse
+
+Start with a dedicated, empty evidence directory and no Docker resources
+for the slot. Use one gateway process per slot. Set `verified_reuse` to the
+JSON boolean `true` in the private host configuration, then enable
+`APP_ASSISTANT_WORKER_VERIFIED_REUSE` on the JVM. For the isolated stack use
+`HAITLIFY_ISOLATED_WORKER_VERIFIED_REUSE` in the private environment file.
+Both switches default to off. Keep the two settings aligned.
+
+After publishing a verified draft the dispatcher requests `evidence` and
+then `verify`. Each operation reopens the pending and completion files,
+checks the binding, generation, lease, incarnation, slot and image, and
+queries Docker for the full container ID and all slot-labelled containers,
+networks and volumes. The worker runs with networking disabled, so the
+receipt stores `mode:none` in place of an allocated network ID. The second
+observation must match the first, including the digest, owner and epoch.
+The JVM commits its cleanup receipt, binding and unit release together.
+The next lease must advance exactly once and use a new execution identity.
+
+An ambiguous operation leaves the unit unavailable. A failed database
+commit prevents reallocation even if Docker deletion succeeded. The
+already published draft stays readable. The gateway refuses a directory
+with records from a previous process. Preserve the records for operator
+reconciliation and never manually reset the cleanup flags. This mode
+does not automate crash recovery or multi-host ownership transfer.
+
 ### Opt-in verification
 
 Use an unused local MCP port forwarded from the host and an empty slot with
@@ -57,9 +83,20 @@ no preexisting pending operations. Provide `HAITLIFY_WORKER_MCP_PORT`,
 `HAITLIFY_WORKER_TARGET_URL` (a public synthetic test URL),
 `HAITLIFY_WORKER_IMAGE_ID`, `APP_ASSISTANT_WORKER_UNIT_ID`,
 `APP_ASSISTANT_WORKER_GATEWAY_URL` and `APP_ASSISTANT_WORKER_GATEWAY_TOKEN`.
-The test uses an isolated in-memory H2 database, authenticated MockMvc
-requests, the real MCP HTTP listener and a real remote Worker. It may incur
+The test uses an isolated in-memory H2 database by default, authenticated
+MockMvc requests, the real MCP HTTP listener and a real remote Worker.
+With verified reuse it submits two tasks, checks distinct container IDs,
+and rereads the first draft after the second one finishes. It may incur
 model charges. It never confirms or executes a test case.
+
+For MySQL, create an empty, disposable instance with a loopback port or
+private tunnel. Generate a schema name with `test_` followed by 24 random
+lowercase hexadecimal digits and a dedicated schema-only user of the same
+name. Provide `HAITLIFY_WORKER_TEST_MYSQL_PORT`,
+`HAITLIFY_WORKER_TEST_MYSQL_SCHEMA` and `HAITLIFY_WORKER_TEST_MYSQL_PASSWORD`
+through the test environment. The test runs Flyway and writes synthetic
+projects and drafts. Use a fresh instance per run. Remove the owned
+instance after collecting results.
 
 ```bash
 cd server/platform
@@ -70,11 +107,12 @@ For a separately provisioned isolated Compose stack, use the
 `HAITLIFY_ISOLATED_WORKER_*` settings in `deploy/isolated/.env.example`.
 The opt-in switch enables dispatch and the private MCP route together.
 Run the supported stack preflight and startup entrypoint. Production
-provisioning, TLS termination and automatic slot reuse remain open.
+provisioning, TLS termination and recovery after gateway loss remain open.
 
 Check the generation is READY, dispatch is COMPLETED, the grant is revoked
 and the immutable draft is readable at revision 1. Expect QUARANTINED on
-the execution. Separately verify the matching pending/completed pair with
+the execution by default, or CLEANED after verified reuse. Independently
+verify the matching pending/completed pair with
 `PendingRecord.review` and inspect the daemon for the exact owned container.
 Keep unresolved evidence for reconciliation. Remove only test-owned resources
 after verification. Do not manually reset cleanup flags or prune Docker.

@@ -59,7 +59,7 @@ class RemoteGenerationWorkerGatewayTest {
         server.start();
         url = new URI("http", null, server.getAddress().getAddress().getHostAddress(),
             server.getAddress().getPort(), "/", null, null).toString();
-        gateway = new RemoteGenerationWorkerGateway(url, token, timeout.toMillis());
+        gateway = new RemoteGenerationWorkerGateway(url, token, timeout.toMillis(), false);
     }
 
     @AfterEach void stop() { server.stop(0); }
@@ -73,6 +73,37 @@ class RemoteGenerationWorkerGatewayTest {
             .isEqualTo(new WorkerPoolGateway.CleanupReadback(lease, epoch, SUCCESS, SUCCESS));
         reply = data -> data.replace(epoch, id());
         assertThat(gateway.revoke(lease, epoch).modelProxyRevoked()).isEqualTo(UNKNOWN);
+    }
+
+    @Test void releaseRequiresTwoMatchingObservationsWithTheExpectedIdentity() {
+        String epoch = id();
+        assertThat(gateway.deletionEvidence(lease, epoch)).isEmpty();
+        assertThat(calls.get()).isZero();
+        var verified = new RemoteGenerationWorkerGateway(url, token, timeout.toMillis(), true);
+        String cid = HexFormat.of().formatHex(new SecureRandom().generateSeed(32));
+        String digest = "sha256:" + HexFormat.of().formatHex(new SecureRandom().generateSeed(32));
+        String owner = id().replace("-", "");
+        String pool = id();
+        UnaryOperator<String> exact = data -> {
+            var result = GenerationWorkerProtocol.JSON.readTree(data).asObject();
+            result.put("owner", lease.ownerId()).put("unit", lease.binding().workerUnitId())
+                .put("image", lease.binding().imageDigest());
+            result.putObject("evidence").put("container", cid).put("resourceOwner", owner)
+                .put("pool", pool).put("digest", digest).put("networkMode", "none");
+            return result.toString();
+        };
+        reply = exact;
+        var receipt = verified.deletionEvidence(lease, epoch).orElseThrow();
+        assertThat(verified.verifyDeletion(lease, receipt)).isEqualTo(WorkerCleanupReceiptService.VerificationResult.VERIFIED);
+        assertThat(calls.get()).isEqualTo(2);
+        reply = data -> exact.apply(data).replace(owner, id().replace("-", ""));
+        assertThat(verified.verifyDeletion(lease, receipt)).isEqualTo(WorkerCleanupReceiptService.VerificationResult.FAILED);
+        for (String stale : java.util.List.of(lease.ownerId(), epoch, lease.incarnation(), lease.binding().imageDigest(),
+                lease.binding().workerUnitId(), "none", cid, digest)) {
+            reply = data -> exact.apply(data).replace(stale, id());
+            assertThatThrownBy(() -> verified.verifyDeletion(lease, receipt))
+                .isInstanceOf(IllegalStateException.class);
+        }
     }
 
     @Test void refusesContradictoryMalformedAndStaleReplies() {
@@ -102,7 +133,7 @@ class RemoteGenerationWorkerGatewayTest {
         });
         for (String invalid : java.util.List.of(url + "?x", url + "#x", "http://" + id() + ".invalid/")) {
             assertThatIllegalArgumentException().isThrownBy(() ->
-                new RemoteGenerationWorkerGateway(invalid, token, timeout.toMillis()));
+                new RemoteGenerationWorkerGateway(invalid, token, timeout.toMillis(), false));
         }
     }
 }

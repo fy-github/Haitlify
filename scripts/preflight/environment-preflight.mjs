@@ -95,6 +95,7 @@ const ALLOWED_ENVIRONMENT_KEYS = new Map([
     'APP_DB_USERNAME', 'APP_DB_PASSWORD', 'APP_SECRET_KEY', 'APP_AUTH_BOOTSTRAP_PASSWORD',
     'APP_ASSISTANT_WORKER_ENABLED', 'APP_ASSISTANT_WORKER_TRANSPORT', 'APP_ASSISTANT_WORKER_COMMAND',
     'APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED', 'APP_ASSISTANT_MCP_ENABLED',
+    'APP_ASSISTANT_WORKER_VERIFIED_REUSE',
     'APP_ASSISTANT_WORKER_GATEWAY_URL', 'APP_ASSISTANT_WORKER_GATEWAY_TOKEN', 'APP_ASSISTANT_WORKER_UNIT_ID',
     'APP_WEB_AUTOMATION_RUNNER_ENABLED', 'APP_WEB_AUTOMATION_RUNNER_BASE_URL',
     // Hermes 执行单元（独立容器）：平台用 TCP JSON-RPC 连它，不拿 docker socket。
@@ -3055,6 +3056,10 @@ function checkResolved(opts, resolved, envFileValues, mechanismView) {
     const env = platform.environment ?? {}
     const switches = ['APP_ASSISTANT_WORKER_ENABLED', 'APP_ASSISTANT_EXECUTION_DISPATCH_ENABLED', 'APP_ASSISTANT_MCP_ENABLED']
     const enabled = env.APP_ASSISTANT_WORKER_ENABLED ?? 'false'
+    const reuse = env.APP_ASSISTANT_WORKER_VERIFIED_REUSE ?? 'false'
+    if (!['true', 'false'].includes(reuse) || (reuse === 'true' && enabled !== 'true')) {
+      guardProblems.push('仅已启用远程 Worker 时可以开启清理后复用')
+    }
     if (!['true', 'false'].includes(enabled) || switches.some(key => (env[key] ?? 'false') !== enabled)) {
       guardProblems.push('Worker、任务分发和生成 MCP 开关必须一致')
     }

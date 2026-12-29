@@ -71,7 +71,8 @@ test('远程 Worker 需要匹配的单元、HTTPS 地址及独立令牌，拒绝
   for (const [override, valid] of [
     [{}, true], [{ GATEWAY_TOKEN: '' }, false], [{ UNIT_ID: '' }, false],
     [{ GATEWAY_URL: config.GATEWAY_URL.replace('https:', 'http:') }, false],
-    [{ TRANSPORT: 'stdio' }, false],
+    [{ TRANSPORT: 'stdio' }, false], [{ VERIFIED_REUSE: 'true' }, true],
+    [{ VERIFIED_REUSE: 'true', ENABLED: 'false' }, false], [{ VERIFIED_REUSE: '1' }, false],
   ]) {
     const settings = Object.entries({ ...config, ...override }).map(([key, value]) => `HAITLIFY_ISOLATED_WORKER_${key}=${value}`)
     writeFileSync(env, baseline + settings.join('\n') + '\n')

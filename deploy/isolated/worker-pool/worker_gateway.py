@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -16,13 +17,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from edge import strict_json
-from flow_host import private_file, read_config
+from flow_host import DockerGuest, PendingRecord, private_file, read_config
+from provisioner import POOL
 from protocol import Rejected, validate, validate_public
 
 MAX_BODY = 65536
 PATH = "/v1/worker"
+CLEANUP_OPS = {"evidence", "verify"}
 FIELDS = {"prepare": set(), "status": set(), "activate": {"capability"},
-          "generate": set(), "revoke": {"epoch"}}
+          "generate": set(), "revoke": {"epoch"}, **{op: {"epoch"} for op in CLEANUP_OPS}}
 
 
 def validate_frame(body):
@@ -31,27 +34,76 @@ def validate_frame(body):
     op = body["op"]
     if set(body) != {"op", "identity"} | FIELDS[op]:
         raise Rejected("invalid fields")
-    identity = validate_public(body["identity"], active=op != "revoke")
+    identity = validate_public(body["identity"], active=op not in CLEANUP_OPS and op != "revoke")
     if op == "activate":
         validate(dict(identity, capability=body["capability"]))
-    if op == "revoke" and not (isinstance(body["epoch"], str)
+    if "epoch" in body and not (isinstance(body["epoch"], str)
                                and re.fullmatch("[a-zA-Z0-9-]{1,64}", body["epoch"])):
         raise Rejected("invalid epoch")
     return op, identity
 
 
+class DeletionVerifier:
+    """Check the private record pair and perform a fresh daemon inventory on every call."""
+
+    def __init__(self, directory, settings):
+        self.directory = directory
+        self.guest = DockerGuest(settings)
+        self.settings = settings
+        self.verified = set()
+        self.require_inventory()
+
+    def require_inventory(self, current=frozenset()):
+        names = {p.name for p in self.directory.iterdir() if p.name.startswith(
+            ("worker-pending-", "worker-completed-"))}
+        if names != self.verified | current or current & self.verified:
+            raise Rejected("unexpected worker records")
+        filters = ("--filter", "label=pool=" + POOL, "--filter", "label=slot=" + self.settings["slot"])
+        for args in (("ps", "-aq"), ("network", "ls", "-q"), ("volume", "ls", "-q")):
+            if self.guest.docker(*args, *filters):
+                raise Rejected("slot has residual resources")
+
+    def observe(self, identity, owner, epoch):
+        pending = [p for p in self.directory.glob("worker-pending-*.json") if p.name not in self.verified]
+        if len(pending) != 1:
+            raise Rejected("expected one new pending record")
+        resource_owner = pending[0].stem.removeprefix("worker-pending-")
+        record = PendingRecord.review(self.directory, resource_owner)
+        labels = {k: str(v) for k, v in identity.items()}
+        labels.update(pool=POOL, slot=self.settings["slot"], image=self.settings["image"], owner=resource_owner)
+        cid = record["container_id"]
+        if record["labels"] != labels or self.guest.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + cid):
+            raise Rejected("cleanup evidence mismatch")
+        # The guest uses --network=none, so there is no per-lease Docker network ID.
+        # A labelled network or volume still blocks reuse.
+        names = {pending[0].name, "worker-completed-" + resource_owner + ".json"}
+        self.require_inventory(names)
+        data = dict(record=record, owner=owner, epoch=epoch)
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return dict(container=cid, resourceOwner=resource_owner, pool=POOL, networkMode="none",
+                    digest="sha256:" + digest), names
+
+
 class Slot:
     """A lost acknowledgement quarantines this host until operator reconciliation."""
 
-    def __init__(self, command, lifetime, control):
+    def __init__(self, command, lifetime, control, verifier=None):
         self.command, self.lifetime, self.control = command, lifetime, control
         self.process = self.identity = None
         self.next_op = "prepare"
         self.owner = None
+        self.verifier, self.proof, self.epoch = verifier, None, None
 
     def invoke(self, message, owner):
         op, identity = validate_frame(message)
+        if op in CLEANUP_OPS:
+            return self.cleanup(message, owner)
         if op == "prepare" and self.next_op == op:
+            if self.identity is not None and (identity["lease"] != self.identity["lease"] + 1
+                    or any(identity[key] == self.identity[key] for key in ("binding", "incarnation", "generation"))):
+                raise Rejected("stale worker lease")
+            if self.verifier:
+                self.verifier.require_inventory()
             self.identity = identity
             self.owner = owner
             self.deadline = time.monotonic() + min(self.lifetime, identity["expiry"] - time.time())
@@ -64,14 +116,35 @@ class Slot:
                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             receipt = self.exchange(op, message)
             if op == "revoke":
+                generated = self.next_op == "revoke"
                 self.close()
-            # A terminal host is never rearmed, even if both edges returned a clean ACK.
+                if generated and self.verifier is not None:
+                    self.epoch = message["epoch"]
+                    self.next_op = "evidence"
+                return receipt
             self.next_op = {"prepare": "status", "status": "activate", "activate": "generate",
-                            "generate": "revoke", "revoke": None}[op]
+                            "generate": "revoke"}[op]
             return receipt
         except Exception:
             self.close()
             raise
+
+    def cleanup(self, message, owner):
+        if (self.verifier is None or self.process is not None or self.next_op != message["op"]
+                or message["identity"] != self.identity or owner != self.owner or message["epoch"] != self.epoch):
+            raise Rejected("stale cleanup")
+        self.next_op = None
+        proof, names = self.verifier.observe(self.identity, owner, self.epoch)
+        if message["op"] == "evidence":
+            self.proof = proof
+            self.next_op = "verify"
+        else:
+            if self.proof != proof:
+                raise Rejected("changed evidence")
+            self.verifier.verified.update(names)
+            self.next_op = "prepare"
+        return dict(message, ok=True, evidence=proof, owner=owner,
+                    unit=self.verifier.settings["slot"], image=self.verifier.settings["image"])
 
     def exchange(self, op, message):
         proc = self.process
@@ -126,9 +199,9 @@ class Slot:
 class Gateway(HTTPServer):
     """The loopback listener and one child share one serialized lifecycle."""
 
-    def __init__(self, address, token, command, settings):
+    def __init__(self, address, token, command, settings, verifier=None):
         self.bearer = ("Bearer " + token).encode()
-        self.slot = Slot(command, settings["lifetime_seconds"], settings["control_seconds"])
+        self.slot = Slot(command, settings["lifetime_seconds"], settings["control_seconds"], verifier)
         self.unit, self.image = settings["slot"], settings["image"]
         super().__init__(address, Handler)
 
@@ -201,7 +274,11 @@ def main():
     directory = Path(config).parent
     if directory.is_symlink() or directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077:
         raise SystemExit("use a private gateway configuration directory")
-    with Gateway((host, port), token, [*command, "--config", config], settings) as server:
+    reuse = settings.get("verified_reuse", False)
+    if type(reuse) is not bool:
+        raise SystemExit("invalid verified_reuse")
+    verifier = DeletionVerifier(directory, settings) if reuse else None
+    with Gateway((host, port), token, [*command, "--config", config], settings, verifier) as server:
         server.serve_forever()
 
 

@@ -4,4 +4,14 @@ package com.haitlify.aitest.platform.assistant.execution;
 public interface GenerationWorkerGateway extends WorkerPoolGateway {
     /** A positive turn acknowledgement alone is never evidence of a draft. */
     boolean generate(Lease lease);
+
+    /** A revoke ACK alone never releases a slot. Only a verifier-backed transport can opt in. */
+    default java.util.Optional<WorkerCleanupReceiptService.CleanupReceipt> deletionEvidence(Lease lease, String epoch) {
+        return java.util.Optional.empty();
+    }
+
+    default WorkerCleanupReceiptService.VerificationResult verifyDeletion(
+            Lease lease, WorkerCleanupReceiptService.CleanupReceipt receipt) {
+        return WorkerCleanupReceiptService.VerificationResult.UNKNOWN;
+    }
 }

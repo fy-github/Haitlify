@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
-/** One pre-provisioned unit. No automatic registration, cleanup acknowledgement or attempt replay. */
+/** One pre-provisioned unit. No automatic registration or attempt replay. */
 @Component
 @ConditionalOnProperty(name = {"app.assistant.execution.dispatch.enabled", "haitlify.assistant.worker.enabled"}, havingValue = "true")
 public final class GenerationWorkerDispatcher {
@@ -32,6 +32,7 @@ public final class GenerationWorkerDispatcher {
     private final JdbcTemplate jdbc;
     private final String unit;
     private final Duration ttl;
+    private final PlatformTransactionManager manager;
 
     public GenerationWorkerDispatcher(GenerationDispatchService dispatch, ExecutionBindingService execution,
             JdbcTemplate jdbc, PlatformTransactionManager manager, GenerationWorkerGateway gateway, GenerationDraftTools tools,
@@ -41,6 +42,7 @@ public final class GenerationWorkerDispatcher {
         if (!unit.matches("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}") || ttlSeconds < 1 || ttlSeconds > 300
                 || pollMillis < 100 || pollMillis > 60000) throw new IllegalArgumentException("Invalid generation worker settings");
         this.dispatch = dispatch;
+        this.manager = manager;
         this.execution = execution;
         this.jdbc = jdbc;
         this.repository = new GenerationExecutionRepository(jdbc, manager);
@@ -142,6 +144,7 @@ public final class GenerationWorkerDispatcher {
                 if (ack.modelProxyRevoked() == Outcome.SUCCESS && ack.toolProxyRevoked() == Outcome.SUCCESS) {
                     publish(work, ack.epoch());
                     completed = true;
+                    reconcileDeletion(ack);
                 }
             }
         } catch (RuntimeException failure) {
@@ -156,6 +159,28 @@ public final class GenerationWorkerDispatcher {
                     fail(work, revoking);
                 }
             }
+        }
+    }
+
+    // READY is already committed. If evidence is unavailable, retain the fence.
+    // The second observation runs outside transactions; only the receipt service
+    // may commit the binding, attempt and unit changes together.
+    private void reconcileDeletion(WorkerPoolGateway.CleanupReadback ack) {
+        try {
+            gateway.deletionEvidence(ack.lease(), ack.epoch()).ifPresent(receipt -> {
+                var lease = ack.lease();
+                var binding = lease.binding();
+                require(receipt.ticket().equals(new ExecutionBindingService.CleanupTicket(
+                    binding.workerUnitId(), binding.bindingId(), binding.leaseGeneration(), ack.epoch()))
+                    && receipt.ownerId().equals(lease.ownerId()) && receipt.incarnation().equals(lease.incarnation()));
+                var service = new WorkerCleanupReceiptService(jdbc, manager, execution, repository,
+                    candidate -> gateway.verifyDeletion(ack.lease(), candidate));
+                var result = service.submit(receipt);
+                if (result.status() != WorkerCleanupReceiptService.ReceiptStatus.CLEANED)
+                    log.warn("Generation worker cleanup unverified [{}]", result.status());
+            });
+        } catch (RuntimeException failure) {
+            warn("cleanup verification", failure);
         }
     }
 

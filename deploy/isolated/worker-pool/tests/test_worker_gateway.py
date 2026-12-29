@@ -1,4 +1,5 @@
 """Loopback-only gateway tests. No Docker daemon, provider or model is needed."""
+import contextlib
 import http.client
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ from test_protocol import grant
 
 POOL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(POOL))
-from worker_gateway import Gateway, PATH, Rejected, Slot, validate_frame
+from worker_gateway import DeletionVerifier, Gateway, PATH, POOL as POOL_LABEL, PendingRecord, Rejected, Slot, validate_frame
 
 
 class GatewayTests(unittest.TestCase):
@@ -91,6 +92,77 @@ class GatewayTests(unittest.TestCase):
                 with self.assertRaises(Rejected):
                     validate_frame(dict(op='prepare', identity=dict(self.identity, **change)))
             launch.assert_not_called()
+
+    def completed_slot(self):
+        directory = Path(self.directory.name)
+        docker = patch('worker_gateway.DockerGuest.docker', return_value='')
+        self.addCleanup(docker.stop)
+        self.inventory = docker.start()
+        verifier = DeletionVerifier(directory, self.settings)
+        slot = Slot(self.command, self.settings['lifetime_seconds'], self.settings['control_seconds'], verifier)
+        self.addCleanup(slot.close)
+        self.epoch = secrets.token_hex()
+        self.cid = secrets.token_hex(32)
+        self.labels = dict({name: str(value) for name, value in self.identity.items()},
+                           pool=POOL_LABEL, slot=self.slot, image=self.image, owner=secrets.token_hex(16))
+        with contextlib.ExitStack() as resources:
+            evidence = PendingRecord(directory, resources)
+            evidence.publish(self.labels)
+            evidence.complete(self.cid)
+        slot.identity, slot.owner, slot.epoch = self.identity, self.owner, self.epoch
+        slot.next_op = 'evidence'
+        self.message = dict(op='evidence', identity=self.identity, epoch=self.epoch)
+        return slot
+
+    def test_only_an_exact_pair_and_two_fresh_inventories_rearm_the_slot(self):
+        slot = self.completed_slot()
+        with self.assertRaises(Rejected):
+            slot.invoke(dict(self.message, op='verify'), self.owner)
+        with self.assertRaises(Rejected):
+            slot.invoke(dict(self.message, epoch=secrets.token_hex()), self.owner)
+        with self.assertRaises(Rejected):
+            slot.invoke(self.message, secrets.token_hex())
+        first = slot.invoke(self.message, self.owner)
+        self.assertEqual(first['evidence']['container'], self.cid)
+        self.assertNotEqual(slot.next_op, 'prepare')
+        before = self.inventory.call_count
+        second = slot.invoke(dict(self.message, op='verify'), self.owner)
+        self.assertGreater(self.inventory.call_count, before)
+        self.assertEqual(first['evidence'], second['evidence'])
+        self.assertEqual(slot.next_op, 'prepare')
+        with self.assertRaises(Rejected):
+            slot.invoke(dict(op='prepare', identity=self.identity), self.owner)
+        with self.assertRaises(Rejected):
+            slot.invoke(dict(self.message, op='verify'), self.owner)
+        with self.assertRaises(Rejected):
+            DeletionVerifier(Path(self.directory.name), self.settings)
+
+    def test_late_docker_residue_prevents_reuse(self):
+        for resource in ['network', 'volume', 'ps']:
+            with self.subTest(resource=resource):
+                slot = self.completed_slot()
+                slot.invoke(self.message, self.owner)
+                self.inventory.side_effect = lambda *args: self.cid if args[0] == resource else ''
+                with self.assertRaises(Rejected):
+                    slot.invoke(dict(self.message, op='verify'), self.owner)
+                self.assertIsNone(slot.next_op)
+                for name in slot.verifier.directory.glob('worker-*.json'):
+                    name.unlink()
+
+    def test_replaced_or_missing_evidence_cannot_rearm(self):
+        slot = self.completed_slot()
+        slot.invoke(self.message, self.owner)
+        next(slot.verifier.directory.glob('worker-completed-*.json')).unlink()
+        with self.assertRaises(OSError):
+            slot.invoke(dict(self.message, op='verify'), self.owner)
+        self.assertIsNone(slot.next_op)
+
+    def test_only_configured_resource_identity_is_accepted(self):
+        slot = self.completed_slot()
+        slot.verifier.settings['image'] = 'sha256:' + secrets.token_hex(32)
+        with self.assertRaises(Rejected):
+            slot.invoke(self.message, self.owner)
+        self.assertIsNone(slot.next_op)
 
     def test_malformed_child_never_acknowledged_or_reused(self):
         for mutation in ['reply.update(ok=1)', 'reply.update(extra=True)',

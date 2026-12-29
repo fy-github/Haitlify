@@ -31,7 +31,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** One operator-verified fresh slot. External gateway, model and MCP over real HTTP, disposable H2 only. */
+/** One operator-verified fresh slot. External gateway, model and MCP over real HTTP, isolated H2 or disposable MySQL. */
 @EnabledIfEnvironmentVariable(named = "HAITLIFY_WORKER_LIVE", matches = "true")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
     "server.port=${HAITLIFY_WORKER_MCP_PORT}",
@@ -53,13 +53,31 @@ class RemoteGenerationFlowTest {
     @Value("${HAITLIFY_WORKER_TARGET_URL}") String target;
     @Value("${haitlify.assistant.worker.ttl-seconds}") long ttl;
     @Value("${haitlify.assistant.worker.poll-ms}") long pollMillis;
+    @Value("${haitlify.assistant.worker.verified-reuse:false}") boolean reuse;
     String actor;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("server.address", () -> InetAddress.getLoopbackAddress().getHostAddress());
         String db = UUID.randomUUID().toString();
-        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:" + db + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE");
+        String mysqlPort = System.getenv("HAITLIFY_WORKER_TEST_MYSQL_PORT");
+        if (mysqlPort == null) {
+            registry.add("spring.datasource.url", () -> "jdbc:h2:mem:" + db + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE");
+        } else {
+            // Accept only a freshly provisioned test schema and a dedicated, schema-scoped user.
+            // Never load a production JDBC URL or use the existing isolated stack database.
+            int port = Integer.parseInt(mysqlPort);
+            String schema = System.getenv("HAITLIFY_WORKER_TEST_MYSQL_SCHEMA");
+            String auth = System.getenv("HAITLIFY_WORKER_TEST_MYSQL_PASSWORD");
+            if (port < 1 || port > 65535 || schema == null || !schema.matches("test_[a-f0-9]{24}")
+                    || auth == null || auth.isBlank()) throw new IllegalArgumentException("Temporary MySQL settings required");
+            String host = InetAddress.getLoopbackAddress().getHostAddress();
+            registry.add("spring.datasource.url", () -> "jdbc:mysql://" + host + ":" + port + "/" + schema
+                + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true");
+            registry.add("spring.datasource.driver-class-name", () -> com.mysql.cj.jdbc.Driver.class.getName());
+            registry.add("spring.datasource.username", () -> schema);
+            registry.add("spring.datasource.password", () -> auth);
+        }
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         registry.add("APP_SECRET_KEY", () -> Base64.getEncoder().encodeToString(secret));
@@ -81,6 +99,18 @@ class RemoteGenerationFlowTest {
         actor = jdbc.queryForObject("select username from platform_users where role='ADMIN'", String.class);
         execution.confirmUnitCleaned(execution.registerUnit(
             new ExecutionBindingService.WorkerUnit(unit, image, GenerationWorkerProtocol.POLICY)));
+        var first = generate(1);
+        if (reuse) {
+            var second = generate(2);
+            assertThat(first.id()).isNotEqualTo(second.id());
+            assertThat(call(get(first.path()), 200)).isEqualTo(first.draft());
+            assertThat(jdbc.queryForObject("select count(distinct container_id) from assistant_worker_cleanup_receipts where worker_unit_id=? and status='CLEANED'", Integer.class, unit)).isEqualTo(2);
+        }
+    }
+
+    private record Result(String id, String path, JsonNode draft) {}
+
+    private Result generate(int lease) throws Exception {
         String ref = UUID.randomUUID().toString();
         var project = submit("/api/projects", Map.of("name", ref, "description", ref, "code", ref), 201);
         String base = "/api/assistant/conversations";
@@ -102,6 +132,12 @@ class RemoteGenerationFlowTest {
             if (java.util.Set.of("READY", "FAILED", "UNKNOWN").contains(state)) break;
             Thread.sleep(pollMillis);
         } while (System.nanoTime() < deadline);
+        if (reuse && "READY".equals(state)) {
+            while (System.nanoTime() < deadline && !Boolean.TRUE.equals(jdbc.queryForObject(
+                    "select cleanup_confirmed from assistant_execution_worker_units where unit_id=?", Boolean.class, unit))) {
+                Thread.sleep(pollMillis);
+            }
+        }
         System.out.println("generation evidence " + jdbc.queryForList("""
             select e.status, e.context_digest is not null as got_context,
                 e.created_draft_id is not null as created, e.readback_revision as revision,
@@ -115,14 +151,15 @@ class RemoteGenerationFlowTest {
             select count(*) from assistant_generation_executions e
             join assistant_execution_grants g on g.binding_id=e.binding_id
             join assistant_generation_dispatch_intents i on i.generation_id=e.generation_id
-            where e.generation_id=? and e.status='QUARANTINED' and i.status='COMPLETED'
+            where e.generation_id=? and e.status=? and i.status='COMPLETED' and e.lease_generation=?
               and g.revoked=true and e.readback_revision=1 and e.readback_digest is not null
-            """, Integer.class, id)).isOne();
+            """, Integer.class, id, reuse ? "CLEANED" : "QUARANTINED", lease)).isOne();
         var draft = call(get(url + "/draft"), 200);
         assertThat(draft.required("state").asString()).isEqualTo("DRAFT");
         assertThat(draft.required("revision").asInt()).isOne();
         assertThat(draft.required("spec").required("startUrl").asString()).isEqualTo(target);
         assertThat(submit(requests, body, 202)).isEqualTo(receipt);
         assertThat(call(get(url + "/draft"), 200)).isEqualTo(draft);
+        return new Result(draft.required("draftId").asString(), url + "/draft", draft);
     }
 }

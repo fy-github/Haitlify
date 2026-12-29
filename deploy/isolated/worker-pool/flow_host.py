@@ -695,7 +695,9 @@ class DockerGuest:
         return self.ssh + [shlex.join(['docker', *args])]
 
     def docker(self, *args):
-        result = subprocess.run(self.command(*args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        # Inventory and guest control must use the same Docker context, including
+        # when called from a gateway with a custom DOCKER_HOST in its environment.
+        result = subprocess.run(self.command(*args), env={}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=self.timeout, check=True)
         return result.stdout.decode().removesuffix('\n')
 
@@ -748,7 +750,7 @@ class DockerGuest:
 
     def generate(self, identity, edges):
         self.create(identity, edges.loopback)
-        self.proc = subprocess.Popen(self.command('start', '-ai', self.cid), stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(self.command('start', '-ai', self.cid), env={}, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if self.proc.stdin is None:
             raise Rejected('missing pipe')
